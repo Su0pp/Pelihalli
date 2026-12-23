@@ -2,6 +2,7 @@
 #include "database.h"
 #include "library.h"
 #include "secrets.h"
+#include "stores.h"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -272,7 +273,7 @@ void Online::open(const QString &id)
         return;
     const bool known = e.state == "ready"_L1 || e.state == "none"_L1;
     if (known && (e.chosen || nowSecs() - e.fetched < refreshAfter)) {
-        if (const QString app = steamIdOf(id); !app.isEmpty())
+        if (const QString app = steamIdOf(id); !app.isEmpty() || g->fromStore())
             missingPictures(id, app, { u"cover"_s, u"hero"_s, u"logo"_s });
         return;
     }
@@ -300,6 +301,19 @@ void Online::settle(const QString &id, const QString &state, const QJsonObject &
 {
     if (!m_games->find(id))
         return; // removed meanwhile
+    // An Epic or GOG game that Steam doesn't have: its own store said something about it too
+    if (const Game *g = m_games->find(id); g->fromStore() && json.isEmpty() && (state == "none"_L1 || (state == "failed"_L1 && m_info.value(id).json.isEmpty()))) {
+        if (const QJsonObject own = storeInfo(*g); !own.isEmpty()) {
+            if (state == "failed"_L1) { // shown for now, and looked up again next time
+                m_info[id].json = own;
+                m_info[id].state = u"ready"_s;
+                changed();
+            } else {
+                settle(id, u"ready"_s, own, match);
+            }
+            return;
+        }
+    }
     Entry &e = m_info[id];
     if (state == "failed"_L1) {
         e.state = e.json.isEmpty() ? state : u"ready"_s; // old info is better than none
@@ -313,6 +327,23 @@ void Online::settle(const QString &id, const QString &state, const QJsonObject &
     e.fetched = nowSecs();
     m_db->saveInfo({ id, e.match, json.isEmpty() ? QByteArray() : QJsonDocument(json).toJson(QJsonDocument::Compact), e.fetched, e.chosen });
     changed();
+}
+
+QString Online::storePicture(const Game &g, const QString &kind)
+{
+    const QString url = g.fromStore() ? detailsOf(g).value(kind).toString() : QString();
+    return url.startsWith("https://"_L1) || !qEnvironmentVariableIsEmpty("PELIHALLI_ONLINE_API") ? url : QString();
+}
+
+QJsonObject Online::storeInfo(const Game &g)
+{
+    const QJsonObject d = detailsOf(g);
+    if (d.value("description"_L1).toString().isEmpty() && d.value("developers"_L1).toString().isEmpty())
+        return {};
+    QJsonObject out{ { u"name"_s, g.name }, { u"source"_s, g.source == "epic"_L1 ? u"Epic Games"_s : u"GOG"_s } };
+    for (const QString &k : { u"description"_s, u"developers"_s, u"publishers"_s, u"genres"_s, u"released"_s })
+        out.insert(k, d.value(k));
+    return out;
 }
 
 void Online::lookSteam(const QString &id, const QString &appId)
@@ -367,9 +398,7 @@ void Online::guess(const QString &id, const QString &name)
             }
         }
         auto nothing = [this, id](bool asked) {
-            if (hasGridKey())
-                for (const QString &kind : { u"cover"_s, u"hero"_s, u"logo"_s })
-                    firstFromGrid(id, kind);
+            missingPictures(id, {}, { u"cover"_s, u"hero"_s, u"logo"_s });
             settle(id, asked ? u"none"_s : u"failed"_s);
         };
         if (!hasIgdbKeys()) {
@@ -400,6 +429,11 @@ void Online::fillIn()
             if (g.kind != "tool"_L1 && g.art(u"cover"_s).isEmpty() && !m_tried.contains(g.id)) {
                 m_tried.insert(g.id);
                 apps << g.sourceId;
+            }
+        } else if (g.fromStore()) { // there may be hundreds, so only covers until one is opened
+            if (!g.absent && g.art(u"cover"_s).isEmpty() && !m_tried.contains(g.id)) {
+                m_tried.insert(g.id);
+                missingPictures(g.id, steamIdOf(g.id), { u"cover"_s });
             }
         } else if (m_info.value(g.id).state.isEmpty()) {
             open(g.id);
@@ -539,9 +573,28 @@ void Online::missingPictures(const QString &id, const QString &appId, const QStr
             need << k;
     if (need.isEmpty())
         return;
+    // The store's own cover fits best. For the rest Steam goes first, as its backgrounds have
+    // no title on them.
+    if (const QString own = storePicture(*g, u"cover"_s); need.contains(u"cover"_s) && !own.isEmpty()) {
+        download(id, u"cover"_s, own, false);
+        need.removeOne(u"cover"_s);
+    }
+    if (appId.isEmpty()) {
+        for (const QString &kind : std::as_const(need)) {
+            if (const QString own = storePicture(*g, kind); !own.isEmpty())
+                download(id, kind, own, false);
+            else if (hasGridKey())
+                firstFromGrid(id, kind);
+        }
+        return;
+    }
+    if (need.isEmpty())
+        return;
     assets({ appId }, [this, id, appId, need](const auto &found) {
         for (const QString &kind : need) {
             QString url = found.value(appId).value(kind);
+            if (const Game *game = m_games->find(id); url.isEmpty() && game)
+                url = storePicture(*game, kind);
             // The store doesn't list logos; older games have theirs at a fixed address
             if (url.isEmpty() && kind == "logo"_L1 && !hasGridKey())
                 url = address(u"cdn"_s, "steam/apps/"_L1 + appId + "/logo.png"_L1);
@@ -596,7 +649,9 @@ void Online::gridPictures(const QString &id, const QString &kind, int page, cons
                 done(status, {});
         }, m_gridKey.toUtf8());
     };
-    if (const QString app = steamIdOf(id); !app.isEmpty())
+    if (!g->gridId.isEmpty()) // chosen by hand
+        ask("game/"_L1 + g->gridId, nullptr);
+    else if (const QString app = steamIdOf(id); !app.isEmpty())
         ask("steam/"_L1 + app, byName);
     else
         byName();
@@ -636,8 +691,13 @@ void Online::searchPictures(const QString &id, const QString &kind, bool more)
             m_pictures[u"state"_s] = u"ready"_s;
         emit picturesChanged();
     };
-    const QString app = steamIdOf(id);
-    if (!app.isEmpty() && !more)
+    const Game *g = m_games->find(id);
+    // With another game chosen on SteamGridDB, the stores' pictures of this one are only in the way
+    const bool official = g && g->gridId.isEmpty() && !more;
+    const QString app = official ? steamIdOf(id) : QString();
+    if (const QString own = official ? storePicture(*g, kind) : QString(); !own.isEmpty())
+        m_pictures[u"list"_s] = QVariantList{ QVariantMap{ { u"url"_s, own }, { u"thumb"_s, own }, { u"about"_s, g->source == "epic"_L1 ? u"Epic Games"_s : u"GOG"_s } } };
+    if (!app.isEmpty())
         ++*waiting;
     if (hasGridKey())
         ++*waiting;
@@ -646,7 +706,7 @@ void Online::searchPictures(const QString &id, const QString &kind, bool more)
         add({}, false);
         return;
     }
-    if (!app.isEmpty() && !more) {
+    if (!app.isEmpty()) {
         assets({ app }, [add, app, kind](const auto &found) {
             const QString url = found.value(app).value(kind);
             add(url.isEmpty() ? QVariantList() : QVariantList{ QVariantMap{ { u"url"_s, url }, { u"thumb"_s, url }, { u"about"_s, u"Steam"_s } } }, true);
@@ -674,6 +734,43 @@ void Online::searchPictures(const QString &id, const QString &kind, bool more)
     });
 }
 
+void Online::searchGridGames(const QString &text)
+{
+    const int search = ++m_gridSearch;
+    const bool ask = hasGridKey() && enabled() && !text.trimmed().isEmpty();
+    m_gridGames = { { u"state"_s, ask ? u"loading"_s : u"ready"_s }, { u"list"_s, QVariantList() } };
+    emit gridGamesChanged();
+    if (!ask)
+        return;
+    get(QUrl(address(u"grid"_s, "/search/autocomplete/"_L1 + QString::fromLatin1(QUrl::toPercentEncoding(text.trimmed())))), [this, search](int status, const QByteArray &body) {
+        if (search != m_gridSearch)
+            return;
+        QVariantList found;
+        for (const QJsonValue &v : QJsonDocument::fromJson(body).object().value("data"_L1).toArray()) {
+            const QJsonObject o = v.toObject();
+            const qint64 released = o.value("release_date"_L1).toInteger();
+            QStringList about;
+            if (released)
+                about << QString::number(QDateTime::fromSecsSinceEpoch(released).toUTC().date().year());
+            if (o.value("types"_L1).toArray().contains(u"steam"_s))
+                about << tr("on Steam");
+            found << QVariantMap{ { u"id"_s, QString::number(o.value("id"_L1).toInteger()) }, { u"name"_s, o.value("name"_L1).toString() }, { u"about"_s, about.join(u"  ·  "_s) } };
+        }
+        if (status == 401 || status == 403)
+            emit failed(tr("SteamGridDB didn't accept the key. Check it in Settings."));
+        m_gridGames = { { u"state"_s, status == 200 || status == 404 ? u"ready"_s : u"failed"_s }, { u"list"_s, found } };
+        emit gridGamesChanged();
+    }, m_gridKey.toUtf8());
+}
+
+void Online::setGridGame(const QString &id, const QString &gridId, const QString &name)
+{
+    bool number = false;
+    if (!gridId.isEmpty() && (gridId.toLongLong(&number) <= 0 || !number))
+        return;
+    emit gridGameChosen(id, gridId, gridId.isEmpty() ? QString() : name);
+}
+
 QString Online::folderOf(const QString &id)
 {
     return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/pelihalli/art/"_L1 + QString(id).replace(u':', u'-');
@@ -691,7 +788,8 @@ void Online::useFile(const QString &id, const QString &kind, const QString &path
 void Online::resetPicture(const QString &id, const QString &kind)
 {
     emit pictureReady(id, kind, {}, true);
-    if (const QString app = steamIdOf(id); !app.isEmpty() && enabled())
+    const Game *g = m_games->find(id);
+    if (const QString app = steamIdOf(id); g && enabled() && (!app.isEmpty() || g->fromStore()))
         missingPictures(id, app, { kind });
 }
 

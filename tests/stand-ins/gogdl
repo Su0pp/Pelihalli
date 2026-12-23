@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+# Stands in for gogdl in the tests: the same commands, answers and messages, but no internet
+# and no GOG account. STAND_IN_STEP is the time between progress messages.
+import json, os, signal, sys, time
+
+account, args = sys.argv[2], sys.argv[3:]
+cfg = os.environ["GOGDL_CONFIG_PATH"]
+cmd = args[0]
+def opt(n): return args[args.index(n) + 1] if n in args else None
+def say(text, who="PROGRESS", level="INFO"): print(f"[{who}] {level}: {text}", file=sys.stderr, flush=True)
+def write(p, v): os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(v if isinstance(v, str) else json.dumps(v))
+with open(os.path.join(cfg, "calls.log"), "a") as f: f.write(" ".join(args) + "\n")
+state = json.load(open(os.path.join(cfg, "stand-in.json"))) if os.path.exists(os.path.join(cfg, "stand-in.json")) else {}
+build = state.get("build", "5001")
+
+if cmd == "auth":
+    if opt("--code"):
+        if opt("--code").startswith("refused"): print(json.dumps(dict(error=True))); sys.exit(0)
+        write(account, {"46899977096215655": dict(access_token="gog-token", user_id="77", refresh_token="r")})
+    print(json.dumps(dict(access_token="gog-token", user_id="77")) if os.path.exists(account) else json.dumps(dict(error=True)))
+elif cmd == "info":
+    if opt("--platform") == "linux":
+        print(json.dumps(dict(download_size=700000000, disk_size=1500000000, dlcs=[], languages=["en-US"], folder_name="Lantern Bay", dependencies=[], versionName="1.4")))
+    else:
+        print(json.dumps(dict(size={"*": dict(download_size=900000000, disk_size=2000000000), "en-US": dict(download_size=50000000, disk_size=100000000), "de-DE": dict(download_size=60000000, disk_size=120000000)},
+            dlcs=[dict(id="1002", title="Lantern Bay: The Reef", size={})], buildId=build, languages=["en-US", "de-DE", "pl-PL"], folder_name="Lantern Bay", dependencies=["MSVC2019"], versionEtag="", versionName="2.0", available_branches=[None], builds={})))
+elif cmd in ("download", "update", "repair"):
+    app, root, windows = args[1], opt("--path"), opt("--platform") == "windows"
+    if cmd == "download": root = os.path.join(root, "Lantern Bay")
+    os.makedirs(root, exist_ok=True)
+    resume = os.path.join(root, ".gogdl-resume")
+    start = int(open(resume).read()) if os.path.exists(resume) else 0
+    stopped = []
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(-15))
+    for n in range(start, 41):
+        write(os.path.join(root, "data.bin"), "x" * n); write(resume, str(n))
+        say(f"= Progress: {n * 2.5:.02f} {n * 50000000}/2000000000, Running for: 00:00:{n:02d}, ETA: 00:01:{40 - n:02d}")
+        say(f"= Downloaded: {n * 22:.02f} MiB, Written: {n * 47:.02f} MiB")
+        say(f" + Download\t- {30 + n % 5}.25 MiB/s (raw) / 80.00 MiB/s (decompressed)")
+        time.sleep(float(os.environ.get("STAND_IN_STEP", 0.02)))
+    os.remove(resume)
+    if windows:
+        write(os.path.join(root, f"goggame-{app}.info"), dict(gameId=app, buildId=build, name="Lantern Bay", playTasks=[
+            dict(category="tool", name="Settings", path="Settings.exe", type="FileTask"), dict(category="document", name="Site", link="x", type="URLTask"),
+            dict(isPrimary=True, category="game", name="Lantern Bay", path="bin\\Lantern.exe", workingDir="BIN", arguments='-game "data\\main file.dat"', type="FileTask")]))
+        for f in ("Bin/lantern.exe", "Settings.exe"): write(os.path.join(root, f), "MZ")
+        write(os.path.join(cfg, "heroic_gogdl", "manifests", app), dict(version=2, baseProductId=app, dependencies=["MSVC2019"], scriptInterpreter=True, installDirectory="Lantern Bay",
+            HGLInstallLanguage=opt("--lang"), HGLdlcs=[dict(id="1002", title="The Reef")] if "--with-dlcs" in args else [],
+            products=[dict(productId=app, name="Lantern Bay", temp_executable=""), dict(productId="1002", name="The Reef", temp_executable=""), dict(productId="1003", name="Not owned", temp_executable="")]))
+    else:
+        write(os.path.join(root, "start.sh"), "#!/bin/sh\nexec sleep 30\n"); write(os.path.join(root, "gameinfo"), "Lantern Bay\n1.4\n")
+elif cmd == "redist":
+    root = opt("--path"); ids = opt("--ids").split(",")
+    depots = [dict(dependencyId="ISI", executable=dict(path="__redist/ISI/scriptinterpreter.exe", arguments="")),
+              dict(dependencyId="MSVC2019", executable=dict(path="__redist/MSVC2019/VC_redist.x64.exe", arguments="/install /quiet /norestart")),
+              dict(dependencyId="DOSBOX", executable=dict(path="", arguments=""))]
+    for d in depots:
+        if d["dependencyId"] in ids and d["executable"]["path"]: write(os.path.join(root, d["executable"]["path"]), "MZ")
+    write(os.path.join(root, ".gogdl-redist-manifest"), dict(depots=depots, build_id="1", HGLInstalled=ids))

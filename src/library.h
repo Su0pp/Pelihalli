@@ -5,6 +5,7 @@
 #include "online.h"
 #include "processes.h"
 #include "steam.h"
+#include "stores.h"
 
 #include <QAbstractListModel>
 #include <QElapsedTimer>
@@ -13,6 +14,7 @@
 #include <QNetworkAccessManager>
 #include <QProcessEnvironment>
 #include <QQmlEngine>
+#include <QSet>
 #include <QSortFilterProxyModel>
 #include <QTimer>
 
@@ -25,7 +27,8 @@ class GameModel : public QAbstractListModel
 public:
     enum Role {
         IdRole = Qt::UserRole + 1, SourceRole, NameRole, InstalledRole, SizeRole, CoverRole, HeroRole, LogoRole,
-        PlaytimeRole, LastPlayedRole, AddedRole, FavoriteRole, HiddenRole, StateRole, KindRole
+        PlaytimeRole, LastPlayedRole, AddedRole, FavoriteRole, HiddenRole, StateRole, KindRole,
+        GoneRole, UpdateRole
     };
 
     using QAbstractListModel::QAbstractListModel;
@@ -54,7 +57,7 @@ class GameFilter : public QSortFilterProxyModel
     QML_ELEMENT
     // "all", "installed" or "favorites"
     Q_PROPERTY(QString view MEMBER m_view WRITE setView NOTIFY changed)
-    // "", "steam" or "own"
+    // "", "steam", "epic", "gog" or "own"
     Q_PROPERTY(QString source MEMBER m_source WRITE setSource NOTIFY changed)
     // "game", "soundtrack" or "tool"
     Q_PROPERTY(QString kind MEMBER m_kind WRITE setKind NOTIFY changed)
@@ -97,6 +100,7 @@ class Library : public QObject
     QML_SINGLETON
     Q_PROPERTY(GameModel *games READ games CONSTANT)
     Q_PROPERTY(Online *online READ online CONSTANT)
+    Q_PROPERTY(Stores *stores READ stores CONSTANT)
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY scanningChanged) // the first scan is done
     Q_PROPERTY(QString steamFolder READ steamFolder NOTIFY steamChanged)
@@ -112,6 +116,7 @@ public:
 
     GameModel *games() { return &m_model; }
     Online *online() { return &m_online; }
+    Stores *stores() { return &m_stores; }
     bool scanning() const { return m_scanning; }
     bool ready() const { return m_ready; }
     QString steamFolder() const { return m_steam.root; }
@@ -124,6 +129,9 @@ public:
     // passes `revision` along: reading it is what makes the binding run again.
     Q_INVOKABLE QVariantMap get(const QString &id, int revision = 0) const;
 
+    // Whether there are games from a source to show
+    Q_INVOKABLE bool hasSource(const QString &source, int revision = 0) const;
+
     Q_INVOKABLE void rescan();
     // Asks Steam's Web API for every owned game. With `quiet` only errors are reported.
     Q_INVOKABLE void fetchOwned(bool quiet = false);
@@ -133,13 +141,15 @@ public:
     // Plays a game, or has Steam install it. Returns "" when started, "notExecutable" when
     // the file first needs permission to run, or "error" (after failed() with the reason).
     Q_INVOKABLE QString play(const QString &id);
-    Q_INVOKABLE void stop(const QString &id); // own games
+    Q_INVOKABLE void stop(const QString &id); // all but Steam's
     Q_INVOKABLE bool makeExecutable(const QString &id);
 
     Q_INVOKABLE void setFavorite(const QString &id, bool on);
     Q_INVOKABLE void setHidden(const QString &id, bool on);
     // Moves an entry among the games, soundtracks or tools for good.
     Q_INVOKABLE void setKind(const QString &id, const QString &kind);
+    // Launch options, as in Steam: "VARIABLE=1 wrapper %command% -option"
+    Q_INVOKABLE void setOptions(const QString &id, const QString &options);
     // Which Proton a Windows game uses; see Game::proton.
     Q_INVOKABLE void setProton(const QString &id, const QString &choice);
     // Puts every game that uses this build back to the default.
@@ -163,6 +173,7 @@ public:
     void track(const Processes::Running &running, qint64 now, qint64 elapsed);
     void mergeScan(const QList<Game> &installed);
     void mergeOwned(const QList<Game> &owned);
+    void mergeStore(const QString &store, const QSet<QString> &ids, const QList<Game> &games);
 
 signals:
     void scanningChanged();
@@ -175,6 +186,11 @@ private:
     struct Session : Database::Session { qint64 seconds = 0; bool seenOnce = false; bool resumed = false; };
     // umu-run with a game's prefix and Proton set in `env`; empty (after failed()) when it can't
     QString prepareWindows(const Game &game, QProcessEnvironment &env);
+    static bool isWindowsGame(const Game &game);
+    static QProcessEnvironment gameEnvironment(const QString &token);
+    void setUp(const QString &id, const QString &token, const Stores::Launch &launch, qsizetype step);
+    void stopPreparing(const QString &id);
+    bool start(const Game &game, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &env);
     static QString prefixOf(const QString &id);
     static Game merged(const Game &old, Game fresh);
     void update(const Game &game);
@@ -187,6 +203,7 @@ private:
     Database m_db;
     GameModel m_model;
     Online m_online{ &m_db, &m_model };
+    Stores m_stores{ &m_model };
     Steam::Install m_steam;
     Steam::User m_user;
     QString m_steamKey;
@@ -194,6 +211,7 @@ private:
     int m_revision = 0;
 
     QHash<QString, Session> m_sessions; // by game id
+    QHash<QString, QString> m_preparing; // store games on their way: the session's token
     QHash<QString, qint64> m_starting;  // Steam games asked for, and when
     QElapsedTimer m_clock;              // monotonic, so it stands still while asleep
     qint64 m_counted = 0;               // ms of m_clock already given to track()

@@ -16,6 +16,8 @@ Item {
     required property string gameState
     required property string kind
     required property double diskSize
+    required property bool hasUpdate
+    readonly property var job: Library.stores.jobs[gameId]
 
     property real coverWidth: 180
     property bool current: false      // has the keyboard's or controller's focus
@@ -49,7 +51,7 @@ Item {
                 color: Theme.tint(plain.accent, 0.2)
                 lobesA: 6 + root.gameName.length % 5
                 depthA: 0.09
-                Icon { anchors.centerIn: parent; path: root.kind === "soundtrack" ? Icons.music : root.kind === "tool" ? Icons.tools : root.gameSource === "steam" ? Icons.steam : Icons.controller; size: parent.width * 0.5; color: plain.accent }
+                Icon { anchors.centerIn: parent; path: root.kind === "soundtrack" ? Icons.music : root.kind === "tool" ? Icons.tools : Theme.sourceIcon(root.gameSource); size: parent.width * 0.5; color: plain.accent }
             }
             Text {
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14; bottomMargin: 20 }
@@ -79,12 +81,27 @@ Item {
             visible: root.current || root.active
         }
 
-        // Badges: favourite, not installed
+        // Being downloaded
+        Rectangle {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
+            visible: !!root.job && root.job.action !== "uninstall"
+            height: 8; radius: 4
+            color: Theme.tint(Theme.bgDark, 0.82)
+            Rectangle {
+                x: 2; y: 2
+                width: Math.max(height, (parent.width - 4) * (root.job ? root.job.progress : 0))
+                height: 4; radius: 2
+                color: Theme.blue
+                Behavior on width { NumberAnimation { duration: Theme.medium } }
+            }
+        }
+
+        // Badges: favourite, update, not installed
         Row {
             anchors { right: parent.right; top: parent.top; margins: 10 }
             spacing: 6
             Repeater {
-                model: [[root.favorite, Icons.star, Theme.yellow], [!root.installed, Icons.download, Theme.text]]
+                model: [[root.favorite, Icons.star, Theme.yellow], [root.hasUpdate, Icons.update, Theme.green], [!root.installed, Icons.download, Theme.text]]
                 Rectangle {
                     required property var modelData
                     visible: modelData[0]
@@ -108,12 +125,13 @@ Item {
         }
         Text {
             width: parent.width
-            text: root.gameState === "running" ? qsTr("Playing now")
+            text: root.job ? Theme.jobText(root.job, false)
+                : root.gameState === "running" ? qsTr("Playing now")
                 : root.gameState === "starting" ? qsTr("Starting…")
                 : root.gameState === "stopping" ? qsTr("Stopping…")
                 : root.kind === "game" || root.playtime > 0 ? Theme.duration(root.playtime)
                 : root.diskSize > 0 ? Qt.locale().formattedDataSize(root.diskSize) : root.installed ? qsTr("Installed") : qsTr("Not installed")
-            color: root.active ? Theme.green : Theme.textMuted
+            color: root.job ? Theme.blue : root.active ? Theme.green : Theme.textMuted
             elide: Text.ElideRight
             font { family: Theme.font; pixelSize: Theme.textSmall }
         }

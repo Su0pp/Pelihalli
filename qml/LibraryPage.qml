@@ -5,7 +5,9 @@ Item {
     id: page
     property string title
     property string view: "all"
-    property string source: "" // "", "steam" or "own"
+    property string source: "" // "", "steam", "epic", "gog" or "own"
+    // The stores there are games from
+    readonly property var sources: ["steam", "epic", "gog", "own"].filter(s => Library.hasSource(s, Library.revision))
     readonly property string kind: kinds.current
     signal openGame(string id)
     signal gameMenu(string id, Item item, real x, real y)
@@ -66,7 +68,7 @@ Item {
             Text {
                 width: parent.width
                 text: Library.scanning && !Library.ready ? qsTr("Looking for games…")
-                    : page.countText(filter.count) + (page.source === "steam" ? qsTr(", from Steam") : page.source === "own" ? qsTr(", your own") : "")
+                    : page.countText(filter.count) + (page.source === "" ? "" : page.source === "own" ? qsTr(", your own") : qsTr(", from %1").arg(Theme.sourceName(page.source)))
                 color: Theme.textMuted
                 elide: Text.ElideRight
                 font { family: Theme.font; pixelSize: Theme.textSmall }
@@ -107,7 +109,7 @@ Item {
             .concat([["recent", qsTr("Last played")], ["name", qsTr("Name")], ["playtime", qsTr("Most played")], ["added", qsTr("Newly added")]]
                     .map(o => ({ action: o[0], text: o[1], icon: Settings.order === o[0] ? Icons.check : "" })))
             .concat([{ separator: true }, { header: qsTr("Show") }])
-            .concat([["", qsTr("Everything")], ["steam", qsTr("From Steam")], ["own", qsTr("My own")]]
+            .concat([["", qsTr("Everything")]].concat(page.sources.map(s => [s, s === "own" ? qsTr("My own") : qsTr("From %1").arg(Theme.sourceName(s))]))
                     .map(o => ({ action: "source:" + o[0], text: o[1], icon: page.source === o[0] ? Icons.check : "" })))
         onTriggered: a => {
             if (a.startsWith("source:")) page.source = a.slice(7)
@@ -204,8 +206,8 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             visible: !empty.searching && (page.kind === "game" || page.view === "favorites")
             text: page.view === "favorites" ? qsTr("Press Ctrl+D or X on a game to keep it here.")
-                : Library.steamFolder === "" ? qsTr("Steam wasn't found. Install it and its games show up here automatically, or add a game of your own.")
-                : qsTr("Games you install in Steam show up here automatically. You can also add your own.")
+                : Library.steamFolder === "" ? qsTr("Steam wasn't found. Install it and its games show up here automatically. You can also sign in to Epic Games or GOG in Settings, or add a game of your own.")
+                : qsTr("Games you install in Steam show up here automatically. You can also sign in to Epic Games or GOG in Settings, or add your own.")
             color: Theme.textMuted
             wrapMode: Text.Wrap
             lineHeight: 1.2

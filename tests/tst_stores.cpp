@@ -1,0 +1,440 @@
+#include "../src/library.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace Qt::StringLiterals;
+
+// Epic and GOG, with the stand-ins in tests/stand-ins for the two programs and a small server
+// for GOG's lists.
+class TestStores : public QObject
+{
+    Q_OBJECT
+    QTemporaryDir m_home;
+    QTcpServer m_server;
+    QHash<QByteArray, QByteArray> m_pages; // path → body; what's missing is a 404
+    QByteArrayList m_asked;
+
+    QString home(const char *rest = "") const { return m_home.path() + QLatin1String(rest); }
+    void write(const QString &path, const QByteArray &data)
+    {
+        QDir().mkpath(QFileInfo(path).path());
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(data);
+    }
+    static QByteArray read(const QString &path)
+    {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    }
+    static const Game *game(Library &l, const char *id) { return l.games()->find(QLatin1String(id)); }
+    static QString step(Library &l, const char *id) { return l.stores()->jobs()[QLatin1String(id)].toMap()[u"step"_s].toString(); }
+    static QString text(const QSignalSpy &spy) { return spy.isEmpty() ? QString() : spy.last().first().toString(); }
+
+private slots:
+    void initTestCase()
+    {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        qputenv("HOME", m_home.path().toUtf8());
+        qputenv("XDG_DATA_HOME", home("/.local/share").toUtf8());
+        qputenv("XDG_CONFIG_HOME", home("/.config").toUtf8());
+        qputenv("XDG_STATE_HOME", home("/.local/state").toUtf8());
+        QSettings().setValue(u"online"_s, false); // pictures have a test of their own
+        qputenv("PELIHALLI_TOOLS", STAND_INS);
+        write(home("/bin/umu-run"), "#!/bin/sh\nprintf '%s\\n' \"$GAMEID|$STORE|$WINEPREFIX|$PWD|$*\" >> \"$HOME/umu.log\"\ncase \"$*\" in *lantern.exe*|*Fern.exe*) sleep 8;; esac\n");
+        QFile::setPermissions(home("/bin/umu-run"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        qputenv("PATH", home("/bin:").toUtf8() + qgetenv("PATH"));
+
+        QVERIFY(m_server.listen(QHostAddress::LocalHost));
+        qputenv("PELIHALLI_STORES_API", "http://127.0.0.1:" + QByteArray::number(m_server.serverPort()));
+        connect(&m_server, &QTcpServer::newConnection, this, [this] {
+            QTcpSocket *s = m_server.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [this, s] {
+                const QByteArray got = s->readAll(), path = got.split(' ').value(1);
+                m_asked << path + (got.contains("Bearer gog-token") ? " +token" : "");
+                const bool found = m_pages.contains(path);
+                const QByteArray out = m_pages.value(path);
+                s->write(QByteArray(found ? "HTTP/1.1 200 OK" : "HTTP/1.1 404 No") + "\r\nConnection: close\r\nContent-Length: " + QByteArray::number(out.size()) + "\r\n\r\n" + out);
+                s->disconnectFromHost();
+            });
+        });
+        m_pages["/users/users/77"] = R"({"id":"77","username":"mossy"})";
+        m_pages["/library/users/77/releases"] = R"({"items":[{"platform_id":"gog","external_id":"1001","owned":true},{"platform_id":"steam","external_id":"620"},
+            {"platform_id":"gog","external_id":"1002","owned":true}],"next_page_token":"a b"})";
+        m_pages["/library/users/77/releases?page_token=a%20b"] = R"({"items":[{"platform_id":"gog","external_id":"1004"}]})";
+        m_pages["/gamesdb/platforms/gog/external_releases/1001"] = R"({"type":"game","title":{"*":"Lantern Bay"},"summary":{"*":"Light the coast."},
+            "first_release_date":"2021-03-14T00:00:00+0000","supported_operating_systems":[{"slug":"windows"},{"slug":"linux"},{"slug":"osx"}],
+            "game":{"visible_in_library":true,"developers":[{"name":"Tidewater"}],"publishers":[{"name":"Tidewater"}],"genres":[{"name":{"*":"Adventure"}}],
+            "vertical_cover":{"url_format":"https:\/\/images.example/v{formatter}.{ext}"},"background":{"url_format":"https:\/\/images.example/b{formatter}.{ext}"}}})";
+        m_pages["/gamesdb/platforms/gog/external_releases/1002"] = R"({"type":"dlc","title":{"*":"The Reef"},"game":{"visible_in_library":true}})";
+        m_pages["/api/products/1004"] = R"({"id":1004,"title":"Old Mill","game_type":"game","content_system_compatibility":{"windows":true,"linux":false}})";
+        m_pages["/content/products/1001/os/windows/builds?generation=2&_version=2"] = R"({"items":[{"build_id":"9999","branch":"beta"},{"build_id":"5001","branch":null}]})";
+        m_pages["/umu/umu_api.php?codename=1001&store=gog"] = R"([{"title":"Lantern Bay","umu_id":"umu-4242"}])";
+        m_pages["/umu/umu_api.php?codename=fern&store=egs"] = "[]";
+    }
+
+    void codes_data()
+    {
+        QTest::addColumn<QString>("store");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("code");
+        QTest::addColumn<bool>("strict");
+        const QString hex = u"0123456789abcdef0123456789abcdef"_s;
+        QTest::newRow("epic page") << u"epic"_s << QString("{\"warning\":\"x\",\"redirectUrl\":\"https://localhost/launcher/authorized?code=" + hex + "\",\n \"authorizationCode\" : \"" + hex + "\",\"sid\":null}") << hex << true;
+        QTest::newRow("epic code") << u"epic"_s << QString(" \"" + hex + "\"\n") << hex << false;
+        QTest::newRow("something else copied") << u"epic"_s << hex << QString() << true;
+        QTest::newRow("epic not signed in") << u"epic"_s << u"{\"authorizationCode\":null}"_s << QString() << false;
+        QTest::newRow("gog address") << u"gog"_s << u"https://embed.gog.com/on_login_success?origin=client&code=Ab-c_1234567890xyz&x=1"_s << u"Ab-c_1234567890xyz"_s << true;
+        QTest::newRow("gog code") << u"gog"_s << u"code=Ab-c_1234567890xyz&x"_s << u"Ab-c_1234567890xyz"_s << false;
+        QTest::newRow("gog other page") << u"gog"_s << u"https://www.gog.com/en/account?code=Ab-c_1234567890xyz"_s << QString() << false;
+        QTest::newRow("option") << u"gog"_s << u"--auth-config-path /etc"_s << QString() << false;
+    }
+    void codes()
+    {
+        QFETCH(QString, store);
+        QFETCH(QString, text);
+        QFETCH(bool, strict);
+        QTEST(Stores::codeIn(store, text, strict), "code");
+    }
+
+    void lines()
+    {
+        Stores::Progress p = Stores::parseProgress(u"[DLManager] INFO: = Progress: 12.50% (5/40), Running for 00:00:05, ETA: 01:02:03"_s);
+        QCOMPARE(p.part, 0.125);
+        QCOMPARE(p.left, 3723);
+        QCOMPARE(Stores::parseProgress(u"[PROGRESS] INFO: = Progress: 99.90 5/6, Running for: 00:00:05, ETA: 00:00:01"_s).part, 0.999);
+        QCOMPARE(Stores::parseProgress(u"[PROGRESS] INFO:  + Download\t- 21.50 MiB/s (raw) / 60.00 MiB/s (decompressed)"_s).speed, 21.5);
+        QCOMPARE(Stores::parseProgress(u"Verification progress: 3/12 (25.0%) [100.0 MiB/s]\t"_s).part, 0.25);
+        QCOMPARE(Stores::parseProgress(u"[DLManager] INFO:  - Downloaded: 5.00 MiB"_s).part, -1.0);
+        // Never an address with a token in it
+        const QString said = Stores::lastError(u"[cli] INFO: fine\n[cli] ERROR: Failed with url: /oauth/token?token=secret https://x/y?code=abc (timeout)\nbye"_s);
+        QVERIFY(said.contains("timeout"_L1) && !said.contains("secret"_L1) && !said.contains("abc"_L1));
+        QCOMPARE(Stores::splitArguments(u"-a \"b c\" d=\"e f\" \"\""_s), QStringList({ u"-a"_s, u"b c"_s, u"d=e f"_s, QString() }));
+    }
+
+    void deleting()
+    {
+        QVERIFY(QDir().mkpath(home("/Games/One")) && QDir().mkpath(home("/Documents")));
+        QVERIFY(Stores::safeToDelete(home("/Games/One")));
+        for (const QString &no : { u"/"_s, u"/usr"_s, u"relative/path"_s, home(), QFileInfo(home()).path(), home("/.local"), home("/.local/share"), home("/Documents"), home("/nothing") })
+            QVERIFY2(!Stores::safeToDelete(no), qPrintable(no));
+        QFile::link(home("/Documents"), home("/Games/link"));
+        QVERIFY(!Stores::safeToDelete(home("/Games/link")));
+        QCOMPARE(Stores::findPath(home(), u"games\\ONE"_s), home("/Games/One"));
+        QCOMPARE(Stores::findPath(home(), u"Games\\..\\..\\etc"_s), QString());
+    }
+
+    void epic()
+    {
+        const QString config = home("/.config/pelihalli/epic"), folder = home("/Games/FernHollow");
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        Stores *s = lib.stores();
+        QSignalSpy failed(&lib, &Library::failed), message(&lib, &Library::message);
+        auto account = [&] { return s->accounts()[u"epic"_s].toMap(); };
+        QCOMPARE(account()[u"state"_s].toString(), u"out"_s);
+        QVERIFY(!s->signIn(u"epic"_s, u"hello"_s));
+        QVERIFY(s->signIn(u"epic"_s, u"refused-0123456789abcdef"_s));
+        QTRY_COMPARE(failed.count(), 1);
+        QCOMPARE(account()[u"state"_s].toString(), u"out"_s);
+        QVERIFY(s->signIn(u"epic"_s, u"{\"authorizationCode\":\"0123456789abcdef\"}"_s));
+        QTRY_VERIFY(game(lib, "epic:Fern"));
+        QCOMPARE(account()[u"name"_s].toString(), u"Mossfoot"_s);
+        const auto who = QFile::ReadGroup | QFile::ReadOther | QFile::ExeGroup | QFile::ExeOther;
+        QVERIFY(!(QFileInfo(config).permissions() & who)); // the tokens are in there
+
+        // Phone games and mods aren't listed, games of other launchers are
+        QTRY_VERIFY(!account()[u"listing"_s].toBool());
+        QVERIFY(game(lib, "epic:0a1b2c") && game(lib, "epic:Madcap"));
+        QCOMPARE(lib.games()->games().size(), 3);
+        QCOMPARE(game(lib, "epic:Fern")->name, u"Fern Hollow"_s);
+        QVERIFY(!game(lib, "epic:Fern")->installed);
+        s->ask(u"epic:Madcap"_s, u"windows"_s);
+        QCOMPARE(s->offer()[u"state"_s].toString(), u"failed"_s);
+        QVERIFY(s->offer()[u"error"_s].toString().contains("EA App"_L1));
+
+        s->ask(u"epic:Fern"_s, u"windows"_s);
+        QTRY_COMPARE(s->offer()[u"state"_s].toString(), u"ready"_s);
+        QCOMPARE(s->offer()[u"disk"_s].toDouble(), 3221225472.0);
+        QCOMPARE(s->offer()[u"dlc"_s].toList(), QVariantList{ u"Fern Hollow: Winter"_s });
+
+        // Not over somebody's files
+        write(folder + "/thesis.odt"_L1, "x");
+        failed.clear();
+        s->install(u"epic:Fern"_s, home("/Games"), u"windows"_s, {}, true);
+        QCOMPARE(failed.count(), 1);
+        QVERIFY(QFile::remove(folder + "/thesis.odt"_L1));
+
+        // Stopped halfway, and continued from there
+        qputenv("STAND_IN_STEP", "0.1");
+        failed.clear();
+        s->install(u"epic:Fern"_s, home("/Games"), u"windows"_s, {}, true);
+        QTRY_VERIFY(s->jobs()[u"epic:Fern"_s].toMap()[u"progress"_s].toDouble() > 0.1);
+        QCOMPARE(step(lib, "epic:Fern"), u"downloading"_s);
+        QVERIFY(s->jobs()[u"epic:Fern"_s].toMap()[u"speed"_s].toDouble() > 1e7);
+        QCOMPARE(lib.play(u"epic:Fern"_s), QString()); // not now
+        QCOMPARE(lib.games()->state(u"epic:Fern"_s), QString());
+        s->cancel(u"epic:Fern"_s);
+        QCOMPARE(step(lib, "epic:Fern"), u"stopping"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+        QCOMPARE(failed.count(), 0);
+        QVERIFY(!game(lib, "epic:Fern")->installed);
+        QVERIFY(lib.get(u"epic:Fern"_s)[u"partial"_s].toBool());
+        QVERIFY(read(config + "/tmp/Fern.resume"_L1).toInt() > 3);
+        qputenv("STAND_IN_STEP", "0.01");
+        s->resume(u"epic:Fern"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+        QVERIFY(game(lib, "epic:Fern")->installed);
+        QCOMPARE(game(lib, "epic:Fern")->path, folder);
+        QVERIFY(text(message).contains("ready to play"_L1));
+        const QByteArrayList calls = read(config + "/calls.log"_L1).trimmed().split('\n');
+        QCOMPARE(calls.last(), "install Fern --platform Windows --base-path " + home("/Games").toUtf8() + " --skip-sdl --with-dlcs");
+
+        // First start: the Epic key and the game's own requirement, once
+        QCOMPARE(lib.play(u"epic:Fern"_s), QString());
+        QCOMPARE(lib.games()->state(u"epic:Fern"_s), u"starting"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"epic:Fern"_s), u"running"_s, 10000);
+        const QByteArray prefix = home("/.local/share/pelihalli/prefixes/epic-Fern").toUtf8(), at = folder.toUtf8();
+        QByteArrayList ran;
+        QTRY_VERIFY((ran = read(home("/umu.log")).trimmed().split('\n')).size() == 3);
+        QCOMPARE(ran[0], "umu-default|egs|" + prefix + "|" + at + "/Binaries|reg add HKEY_CLASSES_ROOT\\com.epicgames.launcher /f");
+        QCOMPARE(ran[1], "umu-default|egs|" + prefix + "|" + at + "|" + at + "/prereq.exe /quiet /log file");
+        QCOMPARE(ran[2], "umu-default|egs|" + prefix + "|" + at + "/Binaries|" + at + "/Binaries/Fern.exe -nosplash -AUTH_LOGIN=unused -AUTH_PASSWORD=one-time -epicapp=Fern");
+        failed.clear();
+        s->uninstall(u"epic:Fern"_s); // it's running
+        QCOMPARE(failed.count(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(game(lib, "epic:Fern")->playtime >= 2, 9000);
+        lib.stop(u"epic:Fern"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"epic:Fern"_s), QString(), 9000);
+        // The token isn't kept anywhere of ours
+        QVERIFY(!read(home("/.local/state/pelihalli/logs/epic-Fern.log")).contains("one-time"));
+        QVERIFY(!read(home("/.local/share/pelihalli/library.db")).contains("one-time"));
+
+        // Without internet it still starts, without the set-up this time
+        write(config + "/stand-in.json"_L1, R"({"offline":true,"version":"1.0"})");
+        QFile::remove(home("/umu.log"));
+        lib.play(u"epic:Fern"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(read(home("/umu.log")).contains("Fern.exe"), 10000);
+        QCOMPARE(read(home("/umu.log")).count('\n'), 1);
+        QVERIFY(text(message).contains("offline"_L1));
+        lib.stop(u"epic:Fern"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"epic:Fern"_s), QString(), 9000);
+
+        // An update appears, the disk is full, then it works
+        write(config + "/stand-in.json"_L1, R"({"version":"1.1","full":true})");
+        QVERIFY(!lib.get(u"epic:Fern"_s)[u"update"_s].toBool());
+        s->refresh(u"epic"_s);
+        QTRY_VERIFY(lib.get(u"epic:Fern"_s)[u"update"_s].toBool());
+        failed.clear();
+        s->update(u"epic:Fern"_s);
+        QTRY_COMPARE(failed.count(), 1);
+        QVERIFY2(text(failed).contains("Not enough available disk space"_L1), qPrintable(text(failed)));
+        write(config + "/stand-in.json"_L1, R"({"version":"1.1"})");
+        s->update(u"epic:Fern"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(!lib.get(u"epic:Fern"_s)[u"update"_s].toBool(), 10000);
+        QTRY_VERIFY(s->jobs().isEmpty());
+        s->repair(u"epic:Fern"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+        QCOMPARE(failed.count(), 1);
+
+        s->uninstall(u"epic:Fern"_s);
+        QTRY_VERIFY(s->jobs().isEmpty());
+        QVERIFY(!game(lib, "epic:Fern")->installed && !QFile::exists(folder));
+        QVERIFY(game(lib, "epic:Fern")->playtime >= 2);
+
+        // Signed out, the games leave but aren't forgotten
+        GameFilter shown;
+        shown.setSourceModel(lib.games());
+        QCOMPARE(shown.count(), 3);
+        lib.setFavorite(u"epic:Fern"_s, true);
+        s->signOut(u"epic"_s);
+        QTRY_COMPARE(shown.count(), 0);
+        QCOMPARE(account()[u"state"_s].toString(), u"out"_s);
+        s->signIn(u"epic"_s, u"0123456789abcdef0123"_s);
+        QTRY_COMPARE(shown.count(), 3);
+        QVERIFY(game(lib, "epic:Fern")->favorite);
+        s->signOut(u"epic"_s);
+        QTRY_COMPARE(shown.count(), 0);
+    }
+
+    void gog()
+    {
+        const QString config = home("/.config/pelihalli/gog"), folder = home("/Games/Lantern Bay");
+        QFile::remove(home("/umu.log"));
+        {
+            Library lib;
+            QTRY_VERIFY(lib.ready());
+            Stores *s = lib.stores();
+            QSignalSpy failed(&lib, &Library::failed), message(&lib, &Library::message);
+            QVERIFY(s->signIn(u"gog"_s, u"https://embed.gog.com/on_login_success?origin=client&code=refused-1234567890"_s));
+            QTRY_COMPARE(failed.count(), 1);
+            QVERIFY(s->signIn(u"gog"_s, u"https://embed.gog.com/on_login_success?origin=client&code=abcdefgh12345678"_s));
+            QTRY_VERIFY(game(lib, "gog:1001") && game(lib, "gog:1004"));
+            QCOMPARE(s->accounts()[u"gog"_s].toMap()[u"name"_s].toString(), u"mossy"_s);
+            QVERIFY(!game(lib, "gog:1002")); // DLC
+            QVERIFY(!game(lib, "gog:620"));
+            QVERIFY(m_asked.contains("/library/users/77/releases +token"));
+            QVERIFY(m_asked.contains("/gamesdb/platforms/gog/external_releases/1001")); // which has no business with it
+            QCOMPARE(game(lib, "gog:1004")->name, u"Old Mill"_s);
+            QCOMPARE(lib.get(u"gog:1001"_s)[u"platforms"_s].toList(), QVariantList({ u"windows"_s, u"linux"_s }));
+
+            // The same page again: nothing is asked about twice, extras included
+            QTRY_VERIFY(!s->accounts()[u"gog"_s].toMap()[u"listing"_s].toBool());
+            m_asked.clear();
+            s->refresh(u"gog"_s);
+            QTRY_VERIFY(m_asked.contains("/library/users/77/releases?page_token=a%20b +token"));
+            QTRY_VERIFY(!s->accounts()[u"gog"_s].toMap()[u"listing"_s].toBool());
+            for (const QByteArray &a : std::as_const(m_asked))
+                QVERIFY2(!a.startsWith("/gamesdb") && !a.startsWith("/api"), a);
+
+            s->ask(u"gog:1001"_s, u"windows"_s);
+            QTRY_COMPARE(s->offer()[u"state"_s].toString(), u"ready"_s);
+            QCOMPARE(s->offer()[u"disk"_s].toDouble(), 2100000000.0);
+            QCOMPARE(s->offer()[u"languages"_s].toList().size(), 3);
+            QCOMPARE(s->offer()[u"languages"_s].toList()[1].toMap()[u"label"_s].toString(), u"Deutsch"_s);
+            s->ask(u"gog:1001"_s, u"windows"_s, u"de-DE"_s);
+            QTRY_COMPARE(s->offer()[u"disk"_s].toDouble(), 2120000000.0);
+
+            failed.clear();
+            s->install(u"gog:1001"_s, home("/Games"), u"windows"_s, u"de-DE"_s, true);
+            QTRY_COMPARE(step(lib, "gog:1001"), u"downloading"_s);
+            QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+            QVERIFY2(failed.isEmpty(), qPrintable(text(failed)));
+            QCOMPARE(game(lib, "gog:1001")->version, u"5001"_s);
+            QVERIFY(game(lib, "gog:1001")->installed && game(lib, "gog:1001")->path == folder);
+            QVERIFY(read(config + "/calls.log"_L1).contains("redist --ids MSVC2019,ISI --path "));
+            QTRY_VERIFY(m_asked.contains("/umu/umu_api.php?codename=1001&store=gog"));
+            QTRY_VERIFY(game(lib, "gog:1001")->details.contains("umu-4242"));
+
+            lib.setOptions(u"gog:1001"_s, u"HELLO=1 %command% -fast"_s);
+            lib.play(u"gog:1001"_s);
+            QByteArrayList ran;
+            QTRY_VERIFY_WITH_TIMEOUT((ran = read(home("/umu.log")).trimmed().split('\n')).size() == 4, 10000);
+            const QByteArray prefix = home("/.local/share/pelihalli/prefixes/gog-1001").toUtf8(), redist = home("/.local/share/pelihalli/gog/redist").toUtf8();
+            const QByteArray z = "Z:" + folder.toUtf8().replace('/', '\\');
+            // GOG's set-up for the game and the owned DLC, in the chosen language
+            for (int i = 0; i < 2; ++i)
+                QCOMPARE(ran[i], "umu-4242|gog|" + prefix + "|" + folder.toUtf8() + "|" + redist + "/__redist/ISI/scriptinterpreter.exe /VERYSILENT /DIR=" + z
+                         + " /Language=German /LANG=German /ProductId=" + (i ? "1002" : "1001") + " /galaxyclient /buildId=5001 /versionName=5001 /lang-code=de-DE"
+                           " /nodesktopshorctut /nodesktopshortcut /supportDir=Z:" + home("/.local/share/pelihalli/gog/support/1001").toUtf8().replace('/', '\\'));
+            QCOMPARE(ran[2], "umu-4242|gog|" + prefix + "|" + folder.toUtf8() + "|" + redist + "/__redist/MSVC2019/VC_redist.x64.exe /install /quiet /norestart");
+            // The main task, whatever the case of its folders
+            QCOMPARE(ran[3], "umu-4242|gog|" + prefix + "|" + folder.toUtf8() + "/Bin|" + folder.toUtf8() + "/Bin/lantern.exe -game data/main file.dat -fast");
+            QTRY_COMPARE(lib.games()->state(u"gog:1001"_s), u"running"_s);
+            lib.stop(u"gog:1001"_s);
+            QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"gog:1001"_s), QString(), 9000);
+        }
+        // A newer build; betas don't count
+        m_pages["/content/products/1001/os/windows/builds?generation=2&_version=2"] = R"({"items":[{"build_id":"9999","branch":"beta"},{"build_id":"5002","branch":null}]})";
+        write(config + "/stand-in.json"_L1, R"({"build":"5002"})");
+        {
+            Library lib; // looks by itself when it opens
+            QTRY_VERIFY(lib.get(u"gog:1001"_s)[u"update"_s].toBool());
+            QCOMPARE(lib.get(u"gog:1001"_s)[u"options"_s].toString(), u"HELLO=1 %command% -fast"_s);
+            Stores *s = lib.stores();
+            QSignalSpy failed(&lib, &Library::failed);
+            s->update(u"gog:1001"_s);
+            QTRY_VERIFY_WITH_TIMEOUT(game(lib, "gog:1001")->version == "5002"_L1, 10000);
+            QTRY_VERIFY(s->jobs().isEmpty());
+            QVERIFY(!lib.get(u"gog:1001"_s)[u"update"_s].toBool());
+            QVERIFY(read(config + "/calls.log"_L1).contains("update 1001 --path " + folder.toUtf8() + " --platform windows --support "));
+
+            s->uninstall(u"gog:1001"_s);
+            QTRY_VERIFY(s->jobs().isEmpty());
+            QVERIFY(!game(lib, "gog:1001")->installed && !QFile::exists(folder));
+            QVERIFY(!QFile::exists(config + "/heroic_gogdl/manifests/1001"_L1));
+
+            // The Linux version starts by itself
+            s->ask(u"gog:1001"_s, u"linux"_s);
+            QTRY_COMPARE(s->offer()[u"state"_s].toString(), u"ready"_s);
+            QCOMPARE(s->offer()[u"disk"_s].toDouble(), 1500000000.0);
+            s->install(u"gog:1001"_s, u"~/Games"_s, u"linux"_s, u"en-US"_s, false);
+            QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+            QCOMPARE(game(lib, "gog:1001")->version, u"1.4"_s);
+            QVERIFY(!lib.get(u"gog:1001"_s)[u"windows"_s].toBool());
+            QFile::remove(home("/umu.log"));
+            lib.setOptions(u"gog:1001"_s, {});
+            lib.play(u"gog:1001"_s);
+            QTRY_COMPARE(lib.games()->state(u"gog:1001"_s), u"running"_s);
+            QTest::qWait(2500);
+            QCOMPARE(lib.games()->state(u"gog:1001"_s), u"running"_s);
+            lib.stop(u"gog:1001"_s);
+            QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"gog:1001"_s), QString(), 9000);
+            QVERIFY(!QFile::exists(home("/umu.log")));
+
+            // Closed in the middle of a download, and what it left is removed
+            s->ask(u"gog:1004"_s, u"windows"_s);
+            QTRY_COMPARE(s->offer()[u"state"_s].toString(), u"ready"_s);
+            qputenv("STAND_IN_STEP", "0.1");
+            s->install(u"gog:1004"_s, home("/Other"), u"windows"_s, u"en-US"_s, false);
+            QTRY_VERIFY(s->jobs()[u"gog:1004"_s].toMap()[u"progress"_s].toDouble() > 0.05);
+        }
+        qputenv("STAND_IN_STEP", "0.01");
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        QVERIFY(!game(lib, "gog:1004")->installed);
+        QVERIFY(lib.get(u"gog:1004"_s)[u"partial"_s].toBool());
+        lib.stores()->uninstall(u"gog:1004"_s);
+        QTRY_VERIFY(!QFile::exists(home("/Other/Lantern Bay")));
+        QTRY_COMPARE(game(lib, "gog:1004")->path, QString());
+        lib.stores()->signOut(u"gog"_s);
+        QVERIFY(!QFile::exists(config + "/account.json"_L1));
+        QVERIFY(game(lib, "gog:1001")->installed); // still here and still starts
+        GameFilter shown;
+        shown.setSourceModel(lib.games());
+        QCOMPARE(shown.count(), 1);
+    }
+
+    // The programs come from GitHub, and only with the right checksum
+    void fetchesPrograms()
+    {
+        if (QStandardPaths::findExecutable(u"python3"_s).isEmpty())
+            QSKIP("needs python3");
+        qunsetenv("PELIHALLI_TOOLS");
+        QFile f(QLatin1String(STAND_INS) + "/legendary"_L1);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray program = f.readAll(), sum = QCryptographicHash::hash(program, QCryptographicHash::Sha256).toHex();
+        const QByteArray at = qgetenv("PELIHALLI_STORES_API"), page = "/github/repos/legendary-gl/legendary/releases/tags/0.21.1";
+        auto release = [&](const QByteArray &digest) {
+            QByteArray list;
+            for (const char *file : { "legendary_linux_x64", "legendary_linux_arm64" })
+                list += QByteArray(list.isEmpty() ? "" : ",") + "{\"name\":\"" + file + "\",\"browser_download_url\":\"" + at + "/file\",\"digest\":\"" + digest + "\"}";
+            return "{\"assets\":[" + list + "]}";
+        };
+        m_pages["/file"] = program;
+        const QString path = home("/.local/share/pelihalli/tools/legendary-0.21.1");
+        Library lib;
+        QSignalSpy failed(&lib, &Library::failed);
+        const QString code = u"0123456789abcdef0123"_s;
+        lib.stores()->signIn(u"epic"_s, code); // GitHub is away
+        QTRY_VERIFY(!failed.isEmpty() && !lib.stores()->accounts()[u"epic"_s].toMap()[u"state"_s].toString().startsWith("work"_L1));
+        failed.clear();
+        m_pages[page] = release("sha256:" + QByteArray(64, '0'));
+        QVERIFY(lib.stores()->signIn(u"epic"_s, code));
+        QTRY_VERIFY(!failed.isEmpty() && !lib.stores()->accounts()[u"epic"_s].toMap()[u"state"_s].toString().startsWith("work"_L1));
+        QVERIFY(failed.first().first().toString().contains("checksum"_L1));
+        QVERIFY(!QFile::exists(path));
+        failed.clear();
+        m_pages[page] = release("sha256:" + sum);
+        write(home("/.local/share/pelihalli/tools/legendary-0.1"), "old");
+        QVERIFY(lib.stores()->signIn(u"epic"_s, code));
+        QTRY_COMPARE(lib.stores()->accounts()[u"epic"_s].toMap()[u"state"_s].toString(), u"in"_s);
+        QVERIFY(failed.isEmpty());
+        QVERIFY(QFileInfo(path).isExecutable());
+        QVERIFY(!QFile::exists(home("/.local/share/pelihalli/tools/legendary-0.1")));
+    }
+};
+
+QTEST_MAIN(TestStores)
+#include "tst_stores.moc"

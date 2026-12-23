@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-// Preferences: Steam, colours, the library, and controllers.
+// Preferences: Steam and the other stores, colours, the library, and controllers.
 Flickable {
     id: page
     contentHeight: col.implicitHeight + Theme.edge + 72
@@ -10,6 +10,7 @@ Flickable {
     WheelScroll { flickable: page }
 
     signal setUpPad()
+    signal signIn(string store)
 
     function reset() { contentY = 0 }
     function toEnd() { contentY = Math.max(0, contentHeight - height) } // to what can't be focused down there
@@ -69,6 +70,9 @@ Flickable {
             }
         }
 
+        StoreCard { store: "epic"; accent: Theme.blue; lobes: 9; hoverLobes: 7; onSignIn: page.signIn(store) }
+        StoreCard { store: "gog"; accent: Theme.purple; lobes: 6; hoverLobes: 9; onSignIn: page.signIn(store) }
+
         Card {
             Layout.fillWidth: true
             title: qsTr("Info and artwork")
@@ -79,7 +83,7 @@ Flickable {
 
             SettingRow {
                 title: qsTr("Look games up online")
-                description: qsTr("Descriptions, screenshots and missing pictures. The names of your own games are sent to find them.")
+                description: qsTr("Descriptions, screenshots and missing pictures. The names of your own, Epic and GOG games are sent to find them.")
                 Switch { checked: Settings.online; onToggled: Settings.online = !Settings.online }
             }
             SettingRow {
@@ -124,7 +128,7 @@ Flickable {
             title: qsTr("Appearance")
             subtitle: ColorScheme.fromWallpaper ? qsTr("Following your wallpaper") : qsTr("Tokyo Night")
             icon: Icons.palette
-            accent: Theme.purple
+            accent: Theme.orange
             lobes: 9; hoverLobes: 6
 
             SettingRow {
@@ -139,12 +143,12 @@ Flickable {
             SettingRow {
                 title: qsTr("Cover size")
                 description: qsTr("%1 pixels wide").arg(Settings.coverSize)
-                Slider { from: 120; to: 320; stepSize: 20; value: Settings.coverSize; accent: Theme.purple; onMoved: v => Settings.coverSize = v }
+                Slider { from: 120; to: 320; stepSize: 20; value: Settings.coverSize; accent: Theme.orange; onMoved: v => Settings.coverSize = v }
             }
             SettingRow {
                 title: qsTr("Scroll speed")
                 description: qsTr("%1×").arg(Settings.scrollSpeed.toLocaleString(Qt.locale(), "f", 2))
-                Slider { from: 0.5; to: 3; stepSize: 0.25; value: Settings.scrollSpeed; accent: Theme.purple; onMoved: v => Settings.scrollSpeed = v }
+                Slider { from: 0.5; to: 3; stepSize: 0.25; value: Settings.scrollSpeed; accent: Theme.orange; onMoved: v => Settings.scrollSpeed = v }
             }
             SettingRow {
                 title: qsTr("Start in full screen")
@@ -173,7 +177,7 @@ Flickable {
             title: qsTr("Controller")
             subtitle: Input.padName !== "" ? Input.padName : Input.unknownPads.length ? qsTr("%1 needs setting up").arg(Input.unknownPads[0]) : qsTr("None connected")
             icon: Icons.controller
-            accent: Theme.orange
+            accent: Theme.red
             lobes: 7; hoverLobes: 9
 
             SettingRow {

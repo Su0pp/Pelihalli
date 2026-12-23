@@ -11,6 +11,9 @@ Rectangle {
     readonly property var shots: info.screenshots ?? []
     readonly property bool shown: gameId !== ""
     readonly property bool own: game.source === "own"
+    readonly property bool steam: game.source === "steam"
+    readonly property bool fromStore: shown && !own && !steam
+    readonly property var job: Library.stores.jobs[gameId]
     // Soundtracks and Proton itself have nothing to start: their button opens the folder
     readonly property bool opens: !!game.installed && !game.startable
     readonly property string state_: game.state ?? ""
@@ -113,17 +116,28 @@ Rectangle {
                 kind: "filled"
                 large: true
                 property bool atTop: true
-                accent: page.state_ === "running" || page.state_ === "stopping" ? (page.own ? Theme.red : Theme.green) : Theme.blue
-                icon: page.state_ !== "" ? (page.own ? Icons.stop : Icons.controller) : page.opens ? Icons.folder : page.game.installed ? Icons.play : Icons.download
-                text: page.state_ === "starting" ? qsTr("Starting…")
+                enabled: !page.job || (page.job.step !== "stopping" && page.job.action !== "uninstall")
+                accent: page.state_ === "running" || page.state_ === "stopping" ? (page.steam ? Theme.green : Theme.red) : page.job ? Theme.red : Theme.blue
+                icon: page.job ? Icons.stop : page.state_ !== "" ? (page.steam ? Icons.controller : Icons.stop) : page.opens ? Icons.folder : page.game.installed ? Icons.play : Icons.download
+                text: page.job ? (page.job.step === "waiting" ? qsTr("Don't wait") : qsTr("Stop"))
+                    : page.state_ === "starting" ? qsTr("Starting…")
                     : page.state_ === "stopping" ? qsTr("Force stop")
-                    : page.state_ === "running" ? (page.own ? qsTr("Stop") : qsTr("Playing now"))
-                    : page.opens ? qsTr("Open folder") : page.game.installed ? (page.game.kind === "tool" ? qsTr("Start") : qsTr("Play")) : qsTr("Install in Steam")
+                    : page.state_ === "running" ? (page.steam ? qsTr("Playing now") : qsTr("Stop"))
+                    : page.opens ? qsTr("Open folder") : page.game.installed ? (page.game.kind === "tool" ? qsTr("Start") : qsTr("Play")) : page.steam ? qsTr("Install in Steam") : page.game.partial ? qsTr("Continue installing") : qsTr("Install")
                 onClicked: {
-                    if (page.opens) Library.openFolder(page.gameId)
+                    if (page.job) Library.stores.cancel(page.gameId)
+                    else if (page.opens) Library.openFolder(page.gameId)
                     else if (page.state_ === "") page.play(page.gameId)
-                    else if (page.own) Library.stop(page.gameId)
+                    else if (!page.steam) Library.stop(page.gameId)
                 }
+            }
+            Button {
+                property bool atTop: true
+                large: true
+                visible: !!page.game.update && !page.job && page.state_ === ""
+                icon: Icons.update
+                text: qsTr("Update")
+                onClicked: { Library.stores.update(page.gameId); playButton.forceActiveFocus(Qt.TabFocusReason) }
             }
             IconButton {
                 property bool atTop: true
@@ -144,18 +158,39 @@ Rectangle {
                 onClicked: page.menu(page.gameId, more, 0, more.height + 8)
             }
         }
+        Column {
+            width: Math.min(parent.width, 560)
+            spacing: 8
+            visible: !!page.job
+            Text {
+                text: page.job ? Theme.jobText(page.job, true) : ""
+                color: Theme.textDim
+                font { family: Theme.font; pixelSize: Theme.textBody }
+            }
+            Rectangle {
+                width: parent.width
+                height: 8; radius: 4
+                color: Theme.surfaceHighest
+                Rectangle {
+                    width: Math.max(height, parent.width * (page.job ? page.job.progress : 0))
+                    height: parent.height; radius: 4
+                    color: Theme.blue
+                    Behavior on width { NumberAnimation { duration: Theme.medium } }
+                }
+            }
+        }
         Flow {
             width: parent.width
             spacing: 10
             StatChip { visible: page.game.kind === "game" || (page.game.playtime ?? 0) > 0; icon: Icons.clock; label: qsTr("Playtime"); value: Theme.duration(page.game.playtime ?? 0) }
             StatChip { visible: page.game.kind === "game" || (page.game.lastPlayed ?? 0) > 0; icon: Icons.calendar; label: qsTr("Last played"); value: Theme.when(page.game.lastPlayed ?? 0) }
-            StatChip { visible: (page.game.size ?? 0) > 0; icon: Icons.disk; label: qsTr("Size"); value: Qt.locale().formattedDataSize(page.game.size ?? 0) }
-            StatChip { icon: page.own ? Icons.controller : Icons.steam; label: qsTr("From"); value: page.own ? qsTr("My own") : qsTr("Steam") }
+            StatChip { visible: (page.game.size ?? 0) > 0 && !!page.game.installed; icon: Icons.disk; label: qsTr("Size"); value: Qt.locale().formattedDataSize(page.game.size ?? 0) }
+            StatChip { icon: Theme.sourceIcon(page.game.source); label: qsTr("From"); value: Theme.sourceName(page.game.source) }
             StatChip { visible: !!page.game.windows; icon: Icons.proton; label: qsTr("Runs with"); value: Proton.nameOf(page.game.proton || Settings.defaultProton) }
         }
         Text {
             width: parent.width
-            visible: page.own
+            visible: !page.steam && (page.game.path ?? "") !== ""
             text: page.game.path ?? ""
             color: Theme.textFaint
             elide: Text.ElideMiddle
@@ -208,7 +243,7 @@ Rectangle {
                 color: Theme.textMuted
                 font { family: Theme.font; pixelSize: Theme.textBody }
             }
-            Button { visible: page.own && page.info.state === "none" && page.info.match !== "none"; icon: Icons.search; text: qsTr("Find the game"); onClicked: page.match(page.gameId) }
+            Button { visible: !page.steam && page.info.state === "none" && page.info.match !== "none"; icon: Icons.search; text: qsTr("Find the game"); onClicked: page.match(page.gameId) }
         }
         Flickable {
             id: strip

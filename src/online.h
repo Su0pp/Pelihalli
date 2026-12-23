@@ -36,6 +36,9 @@ class Online : public QObject
     Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
     // { state: "" | "loading" | "ready" | "failed", list: [{ name, about, source, ref, thumb }] }
     Q_PROPERTY(QVariantMap matches READ matches NOTIFY matchesChanged)
+    // Games on SteamGridDB with a name like the one searched for:
+    // { state, list: [{ id, name, about }] }
+    Q_PROPERTY(QVariantMap gridGames READ gridGames NOTIFY gridGamesChanged)
     // { state, kind, more, list: [{ url, thumb, about }] }
     Q_PROPERTY(QVariantMap pictures READ pictures NOTIFY picturesChanged)
 
@@ -48,6 +51,7 @@ public:
     bool hasIgdbKeys() const { return !m_igdbId.isEmpty(); }
     int revision() const { return m_revision; }
     QVariantMap matches() const { return m_matches; }
+    QVariantMap gridGames() const { return m_gridGames; }
     QVariantMap pictures() const { return m_pictures; }
 
     // What's known about a game: { state: "" | "loading" | "ready" | "none" | "failed", match,
@@ -63,6 +67,10 @@ public:
     // Choosing by hand which game an own one is. `ref` is "steam:<id>", "igdb:<id>" or "none".
     Q_INVOKABLE void searchMatches(const QString &text);
     Q_INVOKABLE void setMatch(const QString &id, const QString &ref);
+
+    // Which of SteamGridDB's games to show pictures of. An empty `gridId` finds it by itself again.
+    Q_INVOKABLE void searchGridGames(const QString &text);
+    Q_INVOKABLE void setGridGame(const QString &id, const QString &gridId, const QString &name);
 
     // Choosing a picture. `kind` is "cover", "hero" or "logo".
     Q_INVOKABLE void searchPictures(const QString &id, const QString &kind, bool more = false);
@@ -84,6 +92,8 @@ signals:
     void revisionChanged();
     void matchesChanged();
     void picturesChanged();
+    void gridGamesChanged();
+    void gridGameChosen(const QString &id, const QString &gridId, const QString &name);
     // A picture was saved; `chosen` when picked by hand. An empty path clears it.
     void pictureReady(const QString &id, const QString &kind, const QString &path, bool chosen);
     void message(const QString &text);
@@ -112,6 +122,9 @@ private:
     void assets(const QStringList &appIds, const std::function<void(const QHash<QString, QHash<QString, QString>> &)> &done);
     void missingPictures(const QString &id, const QString &appId, const QStringList &kinds);
     void gridPictures(const QString &id, const QString &kind, int page, const std::function<void(int status, const QJsonObject &)> &done);
+    // What the game's own store has: Epic and GOG games come with addresses of pictures
+    static QString storePicture(const Game &game, const QString &kind);
+    static QJsonObject storeInfo(const Game &game);
     void firstFromGrid(const QString &id, const QString &kind);
     void download(const QString &id, const QString &kind, const QString &url, bool chosen);
     void nextDownload();
@@ -137,7 +150,8 @@ private:
     QList<Download> m_downloads;
     int m_downloading = 0;
 
-    QVariantMap m_matches, m_pictures;
+    QVariantMap m_matches, m_pictures, m_gridGames;
+    int m_gridSearch = 0;
     int m_matchSearch = 0, m_pictureSearch = 0; // so late answers to an older search are dropped
     int m_picturePage = 0;
 };

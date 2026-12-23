@@ -2,16 +2,33 @@ import QtQuick
 import QtQuick.Dialogs
 
 // Asks for a file: the system's own dialog with a mouse or keyboard, a built-in list that
-// works with a controller otherwise.  pick(title, kinds, startFile, path => …)
+// works with a controller otherwise.  pick(title, kinds, startFile, path => …) and
+// pickFolder(title, start, path => …)
 Item {
     id: root
     property var done: null
     property var kinds: []
     property string folder
     property var entries: []
+    property bool folders: false
 
+    function pickFolder(title, start, callback) {
+        done = callback
+        kinds = []
+        folders = true
+        if (Input.device === "gamepad") {
+            list.title = title
+            go(FileBrowser.folderOf(start + "/x"))
+            list.open()
+        } else {
+            systemFolder.title = title
+            systemFolder.currentFolder = "file://" + encodeURI(FileBrowser.folderOf(start + "/x"))
+            systemFolder.open()
+        }
+    }
     function pick(title, extensions, start, callback) {
         done = callback
+        folders = false
         kinds = extensions
         if (Input.device === "gamepad") {
             list.title = title
@@ -28,7 +45,7 @@ Item {
     function go(path) {
         folder = path
         const up = FileBrowser.parentOf(path)
-        entries = (up !== path ? [{ name: "..", path: up, dir: true }] : []).concat(FileBrowser.list(path, kinds))
+        entries = (up !== path ? [{ name: "..", path: up, dir: true }] : []).concat(FileBrowser.list(path, kinds).filter(e => e.dir || !folders))
         view.currentIndex = up !== path && entries.length > 1 ? 1 : 0 // past "Up"
         view.positionViewAtBeginning()
     }
@@ -41,6 +58,11 @@ Item {
     FileDialog {
         id: system
         onAccepted: root.done(decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, "")))
+    }
+
+    FolderDialog {
+        id: systemFolder
+        onAccepted: root.done(decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, "")))
     }
 
     Dialog {
@@ -106,6 +128,13 @@ Item {
                 }
                 MouseArea { id: hover; anchors.fill: parent; hoverEnabled: Input.device === "mouse"; onClicked: root.choose(entry.modelData) }
             }
+        }
+        Button {
+            anchors.right: parent.right
+            visible: root.folders
+            kind: "filled"
+            text: qsTr("Use this folder")
+            onClicked: { list.close(); root.done(root.folder) }
         }
     }
 }

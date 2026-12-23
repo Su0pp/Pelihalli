@@ -78,6 +78,24 @@ QtObject {
 
     function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
 
+    // Where a game comes from
+    function sourceName(s) { return ({ steam: "Steam", epic: "Epic Games", gog: "GOG" })[s] ?? qsTr("My own") }
+    function sourceIcon(s) { return ({ steam: Icons.steam, epic: Icons.epic, gog: Icons.gog })[s] ?? Icons.controller }
+    // What a store is doing with a game, from Library.stores.jobs
+    function jobText(job, long) {
+        const percent = Math.floor(job.progress * 100)
+        if (job.step === "waiting") return qsTr("Waiting for its turn")
+        if (job.step === "stopping") return qsTr("Stopping…")
+        if (job.action === "uninstall") return qsTr("Uninstalling…")
+        if (job.step === "preparing") return qsTr("Preparing…")
+        if (job.step === "finishing") return qsTr("Fetching what it needs…")
+        if (job.step === "checking") return qsTr("Checking files, %1 %").arg(percent)
+        if (!long) return qsTr("Downloading, %1 %").arg(percent)
+        const left = job.left < 0 ? "" : job.left < 60 ? qsTr("less than a minute left") : job.left < 5400 ? qsTr("%1 min left").arg(Math.round(job.left / 60))
+                   : qsTr("%1 h left").arg((job.left / 3600).toLocaleString(Qt.locale(), "f", 1))
+        return [qsTr("Downloading, %1 %").arg(percent), job.speed > 0 ? qsTr("%1/s").arg(Qt.locale().formattedDataSize(job.speed, 1)) : "", left].filter(t => t).join("  ·  ")
+    }
+
     // "Not played", "35 min", "12.4 h", "1 204 h"
     function duration(secs) {
         if (secs <= 0) return qsTr("Not played")

@@ -1,0 +1,175 @@
+#pragma once
+
+#include "game.h"
+
+#include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QPointer>
+#include <QProcess>
+#include <QQmlEngine>
+#include <QSet>
+#include <QStringList>
+#include <QVariantMap>
+
+#include <functional>
+#include <memory>
+
+class GameModel;
+
+// Epic Games and GOG: signing in, listing what you own, installing, updating and starting.
+//
+// Two programs do the talking to the stores: Legendary for Epic and gogdl for GOG, both
+// from the people around the Heroic launcher. Pelihalli fetches them from their releases the
+// first time a store is used and checks them against the published checksum. You sign in on
+// the store's own page in your browser and bring back a one-time code, so Pelihalli never
+// sees a password. What the programs keep about the account is in ~/.config/pelihalli/<store>,
+// a folder only you can open.
+class Stores : public QObject
+{
+    Q_OBJECT
+    QML_ANONYMOUS
+    // store → { state: "out" | "working" | "in", name, listing }
+    Q_PROPERTY(QVariantMap accounts READ accounts NOTIFY accountsChanged)
+    // game id → { action: "install" | "update" | "repair" | "uninstall", step: "waiting" | "preparing" |
+    //             "downloading" | "checking" | "finishing" | "stopping", progress: 0–1, speed, left }
+    Q_PROPERTY(QVariantMap jobs READ jobs NOTIFY jobsChanged)
+    // For the install window: { id, platform, state: "loading" | "ready" | "failed", error,
+    //                           download, disk, dlc: [names], languages: [{ label, value }] }
+    Q_PROPERTY(QVariantMap offer READ offer NOTIFY offerChanged)
+
+public:
+    explicit Stores(const GameModel *games, QObject *parent = nullptr);
+    ~Stores() override;
+
+    QVariantMap accounts() const;
+    QVariantMap jobs() const;
+    QVariantMap offer() const { return m_offer; }
+
+    // Opens the store's sign-in page and gets its program ready meanwhile.
+    Q_INVOKABLE void openSignIn(const QString &store);
+    // Signs in with what was copied from the page: the code, the address or the whole text.
+    // False when there's no code in it.
+    Q_INVOKABLE bool signIn(const QString &store, const QString &text);
+    // The same with the clipboard, but only when it holds exactly what that page gives.
+    Q_INVOKABLE bool signInFromClipboard(const QString &store);
+    Q_INVOKABLE void signOut(const QString &store);
+    // Lists the account's games. With `quiet` only failures that matter are reported.
+    Q_INVOKABLE void refresh(const QString &store, bool quiet = false);
+    // What's on disk, without asking the stores.
+    void scan();
+
+    // Sizes and choices for the install window, into `offer`.
+    Q_INVOKABLE void ask(const QString &id, const QString &platform, const QString &language = {});
+    Q_INVOKABLE void install(const QString &id, const QString &folder, const QString &platform, const QString &language, bool dlc);
+    Q_INVOKABLE void resume(const QString &id); // an unfinished download, the way it was chosen
+    Q_INVOKABLE void update(const QString &id);
+    Q_INVOKABLE void repair(const QString &id);
+    Q_INVOKABLE void uninstall(const QString &id); // also what an unfinished download left
+    Q_INVOKABLE void cancel(const QString &id);
+    bool busy(const QString &id) const;
+    Q_INVOKABLE static double freeSpace(const QString &folder);
+    Q_INVOKABLE static QString defaultFolder();
+
+    // Everything needed to start an installed game.
+    struct Step { QStringList command; QString workdir; };
+    struct Launch
+    {
+        QStringList command; // the program first; Windows programs still need Proton in front
+        QString workdir;
+        QHash<QString, QString> env;
+        QList<Step> setup;   // Windows programs to run once in a new prefix, before the first start
+        QString setupKey;    // changes when the setup has to run again
+    };
+    void prepare(const QString &id, const std::function<void(const Launch &launch, const QString &error)> &done);
+
+    // Public for the tests
+    struct Progress { double part = -1; double speed = -1; int left = -1; };
+    static QString codeIn(const QString &store, const QString &text, bool strict = false);
+    static QList<Game> parseEpic(const QByteArray &json, bool *ok);
+    static void applyEpicInstalled(QList<Game> &games, const QByteArray &installedJson);
+    static Game parseGog(const QByteArray &json, const QString &id); // no id when it isn't a game
+    static Progress parseProgress(const QString &line);
+    static Launch epicLaunch(const QByteArray &json, QString *error);
+    static Launch gogLaunch(const Game &game, const QByteArray &manifest, const QByteArray &redist, const QString &redistDir, const QString &supportDir, QString *error);
+    static QString findPath(const QString &base, QString relative); // Windows paths don't mind upper and lower case
+    static bool safeToDelete(const QString &path);
+    static QStringList splitArguments(const QString &line);
+    static QString lastError(const QString &output); // what a program said went wrong, without addresses
+
+signals:
+    void accountsChanged();
+    void jobsChanged();
+    void offerChanged();
+    // The account's whole list: ids of all games, and the ones there's something new to say about
+    void listed(const QString &store, const QSet<QString> &ids, const QList<Game> &games);
+    void edited(const Game &game);
+    void message(const QString &text);
+    void failed(const QString &text);
+
+private:
+    struct Result { int code = -1; QByteArray out; QString err; };
+    struct Account { QString name; bool working = false, listing = false; };
+    struct Job
+    {
+        QString id, action, step = QStringLiteral("waiting");
+        QStringList arguments;
+        double progress = 0, speed = 0;
+        int left = -1;
+        QPointer<QProcess> process;
+        bool cancelled = false;
+    };
+    using Lines = std::function<void(const QString &)>;
+    using Done = std::function<void(const Result &)>;
+    using Json = std::function<void(int status, const QByteArray &body)>;
+
+    static QString dataFolder(const QString &name);
+    static QString configFolder(const QString &store);
+    static QString address(const QString &service, const QString &path);
+    bool signedIn(const QString &store) const { return !m_accounts.value(store).name.isEmpty(); }
+    void readAccounts();
+    void web(const QUrl &url, const Json &done, const QByteArray &token = {});
+
+    // The programs
+    void tool(const QString &store, const std::function<void(const QString &path)> &done);
+    void toolReady(const QString &store, const QString &path);
+    void run(const QString &store, const QStringList &arguments, const Done &done, const Lines &line = {}, QPointer<QProcess> *process = nullptr);
+    static void interrupt(QProcess *process, const QString &store);
+
+    void listEpic(bool quiet);
+    void listGog(bool quiet);
+    void gogToken(const std::function<void(const QByteArray &token, const QString &user)> &done);
+    void gogPage(const QString &user, const QByteArray &token, const QString &page, const std::shared_ptr<QStringList> &ids, const std::function<void(bool)> &done);
+    // Looks up what GOG's list only has as numbers, a few at a time. `missing` counts the ones
+    // to ask about again another day.
+    struct Lookup
+    {
+        QStringList left, others;
+        QList<Game> found;
+        int open = 0, missing = 0;
+        std::function<void(const QList<Game> &found, int missing)> done;
+    };
+    void gogDetails(const std::shared_ptr<Lookup> &lookup);
+    void gogUpdates(const QByteArray &token);
+    void umuId(const QString &id);
+
+    void add(const QString &id, const QString &action, const QStringList &arguments);
+    void next();
+    void finish(const std::shared_ptr<Job> &job, const QString &error);
+    void gogExtras(const std::shared_ptr<Job> &job); // what a Windows game needs besides itself
+    void removeFolder(const QString &path);
+    void edit(const QString &id, const std::function<void(Game &)> &change);
+
+    const GameModel *m_games;
+    QNetworkAccessManager m_net;
+    QHash<QString, Account> m_accounts;
+    QHash<QString, QList<std::function<void(const QString &)>>> m_wanted; // waiting for a program to arrive
+    QList<QPointer<QProcess>> m_running;
+    QList<std::shared_ptr<Job>> m_jobs; // the first is being worked on
+    QVariantMap m_offer;
+    int m_asked = 0;
+};
+
+// JSON kept in Game::details
+inline QJsonObject detailsOf(const Game &g) { return QJsonDocument::fromJson(g.details).object(); }

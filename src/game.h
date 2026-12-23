@@ -1,13 +1,14 @@
 #pragma once
 
+#include <QByteArray>
 #include <QString>
 
-// One entry in the library. `id` is "steam:<appid>" or "own:<uuid>".
+// One entry in the library. `id` is "steam:<appid>", "epic:<app name>", "gog:<product id>" or "own:<uuid>".
 struct Game
 {
     QString id;
-    QString source;      // "steam" or "own"
-    QString sourceId;    // Steam app id
+    QString source;      // "steam", "epic", "gog" or "own"
+    QString sourceId;    // the id its store uses
     QString name;
     QString kind = QStringLiteral("game"); // "game", "soundtrack" or "tool"
     bool kindOwn = false;                  // chosen by hand, so scans leave it alone
@@ -18,15 +19,25 @@ struct Game
     // The same three, chosen by hand or found online. Chosen wins, found is the last resort.
     QString chosenCover, chosenHero, chosenLogo;
     QString foundCover, foundHero, foundLogo;
-    // Own games
+    // Own games: the file to start. Epic and GOG games: the folder, also of an unfinished download.
     QString path, options, workdir;
     QString proton;      // folder of a Proton build, "GE-Proton" for the newest, or "" for the default
+    // Epic and GOG games
+    QString platform;    // "windows" or "linux", once chosen
+    QString version, newest; // installed, and offered by the store; as the store writes them
+    bool absent = false; // no longer in the account, or signed out
+    QByteArray details;  // JSON: what the store told about it, and choices made when installing
+    // The SteamGridDB game to take pictures from, chosen by hand; empty finds it by itself
+    QString gridId, gridName;
     // History
     qint64 playtime = 0;   // seconds
     qint64 lastPlayed = 0; // seconds since 1970, 0 = never
     qint64 added = 0;
     bool favorite = false;
     bool hidden = false;
+
+    bool fromStore() const { return source == QLatin1String("epic") || source == QLatin1String("gog"); }
+    bool hasUpdate() const { return installed && !newest.isEmpty() && !version.isEmpty() && newest != version; }
 
     // The picture to show. `kind` is "cover", "hero" or "logo".
     QString art(QStringView kind) const

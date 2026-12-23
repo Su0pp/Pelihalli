@@ -6,15 +6,18 @@ Dialog {
     property string gameId
     property string kind: "cover"
     property FilePicker picker
+    readonly property var game: Library.get(gameId, Library.revision)
+    signal chooseGame(string id)
     readonly property var online: Library.online
     readonly property var found: online.pictures
     readonly property var list: found.kind === kind ? found.list ?? [] : []
     readonly property var shape: ({ cover: [150, 225], hero: [390, 126], logo: [260, 120] })[kind]
     width: Math.min(parent ? parent.width - 80 : 900, 900)
-    title: qsTr("Artwork for %1").arg(Library.get(gameId).name ?? "")
+    title: qsTr("Artwork for %1").arg(game.name ?? "")
 
     function choose(id) { gameId = id; show("cover"); open() }
     function show(k) { kind = k; scroller.contentY = 0; online.searchPictures(gameId, k) }
+    function reload() { show(kind) }
     function use(url) { online.usePicture(gameId, kind, url); close() }
 
     Row {
@@ -43,10 +46,25 @@ Dialog {
             }
         }
     }
+    // SteamGridDB sometimes has several games of nearly the same name
+    Row {
+        width: parent.width
+        spacing: 12
+        visible: root.online.hasGridKey
+        Button { id: other; icon: Icons.search; text: qsTr("Choose the game"); onClicked: root.chooseGame(root.gameId) }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, parent.width - other.width - 12)
+            text: root.game.gridName ? qsTr("From SteamGridDB's “%1”").arg(root.game.gridName) : qsTr("The game on SteamGridDB is found automatically")
+            color: Theme.textMuted
+            elide: Text.ElideRight
+            font { family: Theme.font; pixelSize: Theme.textBody }
+        }
+    }
     Flickable {
         id: scroller
         width: parent.width
-        height: Math.min(500, root.maxHeight - 270)
+        height: Math.min(500, root.maxHeight - 326)
         contentHeight: flow.implicitHeight + 100
         clip: true
         boundsBehavior: Flickable.StopAtBounds

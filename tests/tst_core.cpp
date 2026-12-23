@@ -371,9 +371,11 @@ private slots:
                     out = got->contains("Bearer tok") && body.contains("fields name,summary") ? R"([{"id":9,"name":"Old Thing","summary":"Gone.","first_release_date":0,
                           "involved_companies":[{"company":{"name":"A"},"developer":true},{"company":{"name":"B"},"publisher":true}],"total_rating":71.6}])" : R"([{"id":9,"name":"Old Thing"}])";
                 else if (path.startsWith("/grid/search"))
-                    { status = got->contains("Bearer key") ? 200 : 401; out = R"({"success":true,"data":[{"id":5,"name":"Other"},{"id":6,"name":"Half-Life"}]})"; }
+                    { status = got->contains("Bearer key") ? 200 : 401; out = R"({"success":true,"data":[{"id":5,"name":"Half-Life: Legacy Edition","release_date":1096934400,"types":["steam"]},{"id":6,"name":"Half-Life"}]})"; }
                 else if (path.startsWith("/grid/grids/steam/70"))
                     out = R"({"success":true,"page":0,"total":60,"limit":50,"data":[{"url":")" + at + R"(/pic/one","thumb":"x","author":{"name":"Ann"}}]})";
+                else if (path.startsWith("/grid/grids/game/5?"))
+                    out = R"({"success":true,"page":0,"total":1,"limit":50,"data":[{"url":"y","thumb":"x","author":{"name":"Bo"}}]})";
                 else if (path.startsWith("/cdn/") && !path.contains("logo"))
                     out = png;
                 else if (path.startsWith("/pic/"))
@@ -427,6 +429,36 @@ private slots:
             QVERIFY(!game(lib, id)->chosenCover.isEmpty());
             o->resetPicture(id, u"cover"_s);
             QCOMPARE(game(lib, id)->art(u"cover"), before);
+
+            // SteamGridDB can have several games for one, and the right one is up to you
+            o->searchGridGames(u"half life"_s);
+            QTRY_COMPARE(o->gridGames()[u"state"_s].toString(), u"ready"_s);
+            const QVariantMap legacy = o->gridGames()[u"list"_s].toList().value(0).toMap();
+            QCOMPARE(legacy[u"about"_s].toString(), u"2004  ·  on Steam"_s);
+            o->setGridGame(id, legacy[u"id"_s].toString(), legacy[u"name"_s].toString());
+            QCOMPARE(lib.get(id)[u"gridName"_s].toString(), u"Half-Life: Legacy Edition"_s);
+            o->searchPictures(id, u"cover"_s);
+            QTRY_COMPARE(o->pictures()[u"state"_s].toString(), u"ready"_s);
+            QCOMPARE(o->pictures()[u"list"_s].toList().size(), 1); // only that game's
+            QCOMPARE(o->pictures()[u"list"_s].toList()[0].toMap()[u"about"_s].toString(), u"Bo"_s);
+            o->setGridGame(id, u"5/../x"_s, u"x"_s); // not a number
+            QCOMPARE(lib.get(id)[u"gridId"_s].toString(), u"5"_s);
+            o->setGridGame(id, {}, {});
+            o->searchPictures(id, u"cover"_s);
+            QTRY_COMPARE(o->pictures()[u"state"_s].toString(), u"ready"_s);
+            QCOMPARE(o->pictures()[u"list"_s].toList().size(), 2);
+
+            // A game from Epic brings its cover and a description; Steam doesn't know this one
+            Game shop;
+            shop.id = u"epic:Zed"_s; shop.source = u"epic"_s; shop.sourceId = u"Zed"_s; shop.name = u"Zed"_s;
+            shop.details = QByteArray(R"({"description":"All letters.","developers":"Z","cover":"PIC"})").replace("PIC", at + "/pic/zed");
+            lib.mergeStore(u"epic"_s, { shop.id }, { shop });
+            QTRY_VERIFY(!game(lib, shop.id)->foundCover.isEmpty()); // without being opened
+            QCOMPARE(o->info(shop.id)[u"state"_s].toString(), QString());
+            o->open(shop.id);
+            QTRY_COMPARE_WITH_TIMEOUT(o->info(shop.id)[u"state"_s].toString(), u"ready"_s, 15000);
+            QCOMPARE(o->info(shop.id)[u"source"_s].toString(), u"Epic Games"_s);
+            QCOMPARE(o->info(shop.id)[u"description"_s].toString(), u"All letters."_s);
 
             // A game Steam no longer sells comes from IGDB
             o->setIgdbKeys(u"id"_s, u"bad"_s);

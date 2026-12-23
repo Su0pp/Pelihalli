@@ -51,6 +51,12 @@ Window {
     }
 
     function play(id) {
+        const g = Library.get(id)
+        if (!g.installed && (g.source === "epic" || g.source === "gog")) {
+            if (g.partial) Library.stores.resume(id)
+            else installDialog.ask(id)
+            return
+        }
         if (Library.play(id) !== "notExecutable") return
         confirm.icon = Icons.shield
         confirm.accent = Theme.yellow
@@ -60,17 +66,25 @@ Window {
     }
     function openMenu(id, item, x, y) {
         const g = Library.get(id)
-        const own = g.source === "own"
+        const own = g.source === "own", store = g.source === "epic" || g.source === "gog"
+        const job = Library.stores.jobs[id], idle = !g.state && !job
         menu.gameId = id
         menu.anchor = { item: item, x: x, y: y }
         menu.items = [
-            { text: g.state ? qsTr("Playing now") : !g.installed ? qsTr("Install in Steam") : g.kind === "tool" ? qsTr("Start") : qsTr("Play"), icon: g.installed ? Icons.play : Icons.download, action: "play", enabled: !g.state && (g.startable || !g.installed) },
+            { text: g.state ? qsTr("Playing now") : job ? qsTr("Stop") : !g.installed ? (!store ? qsTr("Install in Steam") : g.partial ? qsTr("Continue installing") : qsTr("Install…")) : g.kind === "tool" ? qsTr("Start") : qsTr("Play"), icon: job ? Icons.stop : g.installed ? Icons.play : Icons.download, action: job ? "stopJob" : "play", enabled: !g.state && (g.startable || !g.installed) },
             { text: g.favorite ? qsTr("Remove from favourites") : qsTr("Add to favourites"), icon: g.favorite ? Icons.star : Icons.starOutline, action: "favorite" },
             { text: g.hidden ? qsTr("Stop hiding") : qsTr("Hide"), icon: g.hidden ? Icons.eye : Icons.eyeOff, action: "hide" },
             { text: qsTr("Open folder"), icon: Icons.folder, action: "folder", enabled: !!g.installed }
             , { text: qsTr("Artwork…"), icon: Icons.brush, action: "art" }
             , { text: qsTr("Move to…"), icon: Icons.move, action: "kinds" }
-        ].concat(own ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
+        ].concat(store ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
+                        { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" },
+                        { text: qsTr("Find the game…"), icon: Icons.search, action: "match" }],
+                        g.update ? [{ text: qsTr("Update"), icon: Icons.update, action: "update", enabled: idle }] : [],
+                        g.installed ? [{ text: qsTr("Check files"), icon: Icons.wrench, action: "repair", enabled: idle }, { separator: true },
+                                       { text: qsTr("Uninstall"), icon: Icons.trash, action: "uninstall", danger: true, enabled: idle }] : [],
+                        g.partial ? [{ separator: true }, { text: qsTr("Delete the download"), icon: Icons.trash, action: "uninstall", danger: true, enabled: idle }] : [])
+                     : own ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
                         { text: qsTr("Find the game…"), icon: Icons.search, action: "match" },
                         { text: qsTr("Edit"), icon: Icons.pencil, action: "edit" }, { separator: true },
                         { text: qsTr("Remove from library"), icon: Icons.trash, action: "remove", danger: true, enabled: !g.state }])
@@ -139,6 +153,7 @@ Window {
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
                 visible: win.page === 4
                 onSetUpPad: padSetup.begin()
+                onSignIn: store => signIn.begin(store)
             }
             ProtonPage {
                 id: proton
@@ -203,6 +218,18 @@ Window {
             const id = gameId, g = Library.get(id)
             switch (action) {
             case "play": win.play(id); break
+            case "stopJob": Library.stores.cancel(id); break
+            case "update": Library.stores.update(id); break
+            case "repair": Library.stores.repair(id); break
+            case "options": optionsDialog.edit(id); break
+            case "uninstall":
+                confirm.icon = Icons.trash
+                confirm.accent = Theme.red
+                confirm.ask(g.installed ? qsTr("Uninstall %1?").arg(g.name) : qsTr("Delete the download of %1?").arg(g.name),
+                            (g.source === "gog" || !g.installed ? qsTr("The folder %1 is deleted with everything in it.").arg(g.path) : qsTr("Its files in %1 are deleted.").arg(g.path))
+                            + (g.installed && g.windows ? " " + qsTr("Its Windows folder stays, where most games keep their saves.") : "") + " " + qsTr("The game stays in your library."),
+                            g.installed ? qsTr("Uninstall") : qsTr("Delete"), () => Library.stores.uninstall(id))
+                break
             case "favorite": Library.setFavorite(id, !g.favorite); break
             case "hide":
                 Library.setHidden(id, !g.hidden)
@@ -257,7 +284,11 @@ Window {
         }
     }
     ComponentsDialog { id: components }
-    ArtDialog { id: artDialog; picker: files }
+    ArtDialog { id: artDialog; picker: files; onChooseGame: id => gridGames.ask(id) }
+    GridGameDialog { id: gridGames; onChosen: artDialog.reload() }
+    SignInDialog { id: signIn }
+    InstallDialog { id: installDialog; picker: files }
+    OptionsDialog { id: optionsDialog }
     MatchDialog { id: matchDialog }
     ScreenshotViewer { id: viewer }
     PadSetup { id: padSetup }

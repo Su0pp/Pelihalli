@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+# Stands in for Legendary in the tests: the same commands, answers and messages, but no
+# internet and no Epic account. STAND_IN_STEP is the time between progress messages.
+import json, os, re, signal, sys, time
+
+cfg = os.environ["LEGENDARY_CONFIG_PATH"]
+args = [a for a in sys.argv[1:] if a != "-y"]
+cmd = args[0]
+path = lambda n: os.path.join(cfg, n)
+def load(n, otherwise):
+    try: return json.load(open(path(n)))
+    except OSError: return otherwise
+def save(n, v): json.dump(v, open(path(n), "w"))
+def say(level, text, who="cli"): print(f"[{who}] {level}: {text}", file=sys.stderr, flush=True)
+def opt(n): return args[args.index(n) + 1] if n in args else None
+with open(path("calls.log"), "a") as f: f.write(" ".join(args) + "\n")
+
+newest = load("stand-in.json", {}).get("version", "1.0")
+pics = os.environ.get("STAND_IN_PICTURES", "https://cdn.example/")
+def game(app, title, **more):
+    attributes = {k: dict(type="STRING", value=v) for k, v in more.get("attributes", {}).items()}
+    return dict(app_name=app, app_title=title, asset_infos=more.get("assets", dict(Windows=dict(app_name=app, build_version=newest))), base_urls=[],
+        metadata=dict(id=app + "Item", namespace="ns" + app, title=title, description=more.get("description", title), developer=more.get("developer", "Mossy Path"),
+            categories=[dict(path=p) for p in more.get("categories", ["public", "games", "applications"])], customAttributes=attributes,
+            releaseInfo=[dict(appId=app, platform=more.get("platform", ["Windows"]))],
+            keyImages=[dict(type=t, url=pics + u) for t, u in (("DieselGameBox", more.get("hero", "hero2.jpg")), ("DieselGameBoxTall", more.get("cover", "cover2.jpg")))]),
+        dlcs=more.get("dlcs", []), sidecar=None, achievements=None)
+games = [
+    game("Fern", "Fern Hollow", attributes=dict(FolderName="FernHollow", CanRunOffline="true"), description="Tend a forgotten valley, one season at a time.", dlcs=[game("FernDlc", "Fern Hollow: Winter")]),
+    game("0a1b2c", "Orbit Cargo", cover="cover3.jpg", hero="hero3.jpg", developer="Slow Rocket"),
+    game("Madcap", "Madcap Racing", cover="cover4.jpg", hero="hero4.jpg", assets={}, attributes=dict(ThirdPartyManagedApp="The EA App")),
+    game("Pocket", "Pocket Thing", assets=dict(Android=dict(build_version="1")), platform=["Android", "iOS"]),
+    game("SomeMod", "A mod", categories=["mods"]),
+]
+
+if cmd == "auth":
+    if "--delete" in args:
+        if os.path.exists(path("user.json")): os.remove(path("user.json"))
+        say("INFO", "User data deleted.")
+    elif opt("--code").startswith("refused"):
+        say("ERROR", "Login attempt failed, please see log for details."); sys.exit(0)
+    else:
+        save("user.json", dict(displayName="Mossfoot", account_id="abc123", access_token="secret-token"))
+        say("INFO", 'Successfully logged in as "Mossfoot"')
+    sys.exit(0)
+if not os.path.exists(path("user.json")) and "--offline" not in args:
+    say("ERROR", "Login failed, cannot continue!"); sys.exit(1)
+installed = load("installed.json", {})
+if cmd == "list":
+    print(json.dumps(games))
+elif cmd == "info":
+    print(json.dumps(dict(game={}, install={}, manifest=dict(disk_size=3221225472, download_size=1610612736))))
+elif cmd in ("install", "repair"):
+    app = args[1]
+    g = next(x for x in games if x["app_name"] == app)
+    old = installed.get(app)
+    root = old["install_path"] if old else os.path.join(opt("--base-path"), g["metadata"]["customAttributes"].get("FolderName", dict(value=app))["value"])
+    os.makedirs(root, exist_ok=True)
+    if cmd == "repair":
+        for n in range(5):
+            sys.stdout.write(f"Verification progress: {n}/4 ({n * 25:.01f}%) [100.0 MiB/s]\t\r"); sys.stdout.flush(); time.sleep(float(os.environ.get("STAND_IN_STEP", 0.02)))
+    if load("stand-in.json", {}).get("full"):
+        print(" ! Failure: Not enough available disk space! 1.00 GiB < 3.00 GiB")
+        say("CRITICAL", "Installation cannot proceed, exiting."); sys.exit(1)
+    resume = os.path.join(cfg, "tmp", app + ".resume"); os.makedirs(os.path.dirname(resume), exist_ok=True)
+    start = int(open(resume).read()) if os.path.exists(resume) else 0
+    say("INFO", f'Preparing download for "{g["app_title"]}" ({app})...')
+    try:
+        for n in range(start, 41):
+            open(os.path.join(root, "data.pak"), "w").write("x" * n); open(resume, "w").write(str(n))
+            say("INFO", f"= Progress: {n * 2.5:.02f}% ({n}/40), Running for 00:00:{n:02d}, ETA: 00:01:{40 - n:02d}", "DLManager")
+            say("INFO", f" - Downloaded: {n * 38.4:.02f} MiB, Written: {n * 76.8:.02f} MiB", "DLManager")
+            say("INFO", f" + Download\t- {20 + n % 7}.50 MiB/s (raw) / 60.00 MiB/s (decompressed)", "DLManager")
+            time.sleep(float(os.environ.get("STAND_IN_STEP", 0.02)))
+    except KeyboardInterrupt:
+        say("WARNING", "Immediate exit requested!", "DLManager"); sys.exit(1)
+    os.remove(resume)
+    os.makedirs(os.path.join(root, "Binaries"), exist_ok=True); open(os.path.join(root, "Binaries", "Fern.exe"), "w").write("MZ")
+    open(os.path.join(root, "prereq.exe"), "w").write("MZ")
+    installed[app] = dict(app_name=app, title=g["app_title"], version=newest, install_path=root, install_size=3221225472, platform="Windows", executable="binaries/fern.exe",
+                          can_run_offline=True, launch_parameters="-nosplash", prereq_info=dict(ids=["x"], name="VC", path="prereq.exe", args='/quiet "/log file"'))
+    save("installed.json", installed)
+    say("INFO", "Finished installation process in 3.00 seconds.")
+elif cmd == "uninstall":
+    root = installed.pop(args[1])["install_path"]
+    for d, _, files in os.walk(root, topdown=False):
+        for f in files: os.remove(os.path.join(d, f))
+        os.rmdir(d)
+    save("installed.json", installed); say("INFO", "Game has been uninstalled.")
+elif cmd == "launch":
+    if load("stand-in.json", {}).get("offline") and "--offline" not in args:
+        say("ERROR", "HTTPSConnectionPool(host='x', port=443): Max retries exceeded with url: /account/api/oauth/token?token=secret"); sys.exit(1)
+    i = installed[args[1]]
+    print(json.dumps(dict(game_parameters=["-nosplash"], game_executable=i["executable"], game_directory=i["install_path"], egl_parameters=["-AUTH_LOGIN=unused", "-AUTH_PASSWORD=one-time", "-epicapp=" + args[1]],
+        launch_command=[], working_directory=i["install_path"], user_parameters=[], environment=dict(FERN="1"), pre_launch_command="", pre_launch_wait=False)))

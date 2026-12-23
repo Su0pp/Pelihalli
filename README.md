@@ -9,8 +9,9 @@
   Built with C++, Qt&nbsp;6 and QML.
 </p>
 
-Pelihalli (Finnish for *arcade*) shows your Steam games and games you add yourself in one
-library, starts them, and keeps track of how long you've played. Every menu works with a
+Pelihalli (Finnish for *arcade*) shows your games from Steam, Epic Games and GOG, and games
+you add yourself, in one library. It installs and starts them and keeps track of how long you've
+played. Every menu works with a
 controller, a keyboard or a mouse.
 
 ## Features
@@ -20,25 +21,35 @@ controller, a keyboard or a mouse.
   and logos Steam has already downloaded, and any artwork you've set yourself in Steam
 - Steam games you own but haven't installed, with your own Steam Web API key
 - Your own games: programs, scripts, AppImages and Windows `.exe` files
+- Your Epic Games and GOG games
 - Search, sorting (last played, name, most played, newly added), favourites and hidden games
 - Separate views for games, soundtracks and tools, going by what Steam says each one is. Anything
   can be moved by hand
 - Notices when Steam installs or removes a game
 
+**Epic Games and GOG**
+- Sign in on the store's own page in your browser. Pelihalli never sees your password
+- Install to any folder, with or without DLC, and in the language you choose (GOG)
+- Downloads can be stopped and continued later, also after closing Pelihalli
+- Updates, checking files, and uninstalling
+- The Linux version of GOG games that have one, or the Windows version with Proton
+- Launch options and a Proton version for each game
+
 **Info and artwork**
-- Descriptions, developers, genres, scores and screenshots from Steam's store, also for your own
-  games when they're sold there. No key needed
+- Descriptions, developers, genres, scores and screenshots from Steam's store, also for the
+  others when they're sold there. No key needed
 - Missing covers, backgrounds and logos are downloaded
-- Pick other artwork from SteamGridDB, or use a picture of your own
+- Pick other artwork from SteamGridDB, or use a picture of your own. When SteamGridDB has several
+  games of nearly the same name, choose which one to see pictures of
 - Info from IGDB for games Steam doesn't sell
 - Each game is looked up once and remembered. All of it can be turned off
 
 **Playing**
 - Steam games start through Steam, so its own settings, overlay and cloud saves apply
-- Steam-style launch options for your own games, such as `MANGOHUD=1 gamemoderun %command% -w`
+- Steam-style launch options for the others, such as `MANGOHUD=1 gamemoderun %command% -w`
 - Windows games run with Proton through umu-launcher, each with a prefix of its own
 - Run installers, Wine settings and winetricks components in a game's prefix
-- Playtime for both, also when a Steam game is started outside Pelihalli. Time the computer
+- Playtime for all of them, also when a Steam game is started outside Pelihalli. Time the computer
   spends asleep isn't counted
 
 **Proton**
@@ -72,7 +83,8 @@ Optional, at run time:
 | Package | For |
 | --- | --- |
 | `steam` | Steam games |
-| `umu-launcher` | Windows games you add yourself |
+| `python` 3.10 or newer | Epic Games and GOG |
+| `umu-launcher` | Windows games that aren't from Steam |
 | `qt6-svg` | The window icon |
 | `qt6-imageformats` | WebP covers |
 
@@ -122,6 +134,23 @@ This installs the program, its desktop entry and its icon under `/usr/local` (ch
 The buttons are named after an Xbox controller; the others use the same positions, except that
 Nintendo controllers keep A as confirm.
 
+### Epic Games and GOG
+
+Choose *Sign in* under the store in Settings and follow the three steps. You sign in in your browser
+and copy what the last page shows; Pelihalli picks it up from the clipboard when you come back.
+
+[Legendary](https://github.com/legendary-gl/legendary) talks to Epic Games and
+[gogdl](https://github.com/Heroic-Games-Launcher/heroic-gogdl) to GOG. Pelihalli downloads them from
+their releases the first time they're needed and checks them against the published checksums.
+
+What isn't supported yet:
+
+- Cloud saves of Epic Games and GOG. Saves stay on this computer
+- Games on Epic that install through the EA app or Ubisoft Connect. They're listed, but can't be
+  installed
+- Using games already installed with another launcher
+- GOG Galaxy's achievements and multiplayer, and the Epic overlay
+
 ### Optional keys
 
 All of them are free and are added in Settings.
@@ -139,11 +168,14 @@ All of them are free and are added in Settings.
 | `~/.config/pelihalli/pelihalli.conf` | Settings |
 | `~/.config/pelihalli/steam-api-key` | Your Steam Web API key, readable only by you |
 | `~/.config/pelihalli/steamgriddb-key`, `igdb-keys` | Keys for SteamGridDB and IGDB, readable only by you |
+| `~/.config/pelihalli/epic/`, `gog/` | Your sign-in and what's installed, readable only by you |
 | `~/.config/pelihalli/controllers.txt` | Controllers you've set up, as SDL mappings |
 | `~/.local/share/pelihalli/library.db` | Library and playtime |
 | `~/.local/share/pelihalli/art/` | Downloaded and chosen artwork |
 | `~/.local/share/pelihalli/prefixes/` | Proton prefixes of Windows games |
-| `~/.local/state/pelihalli/logs/` | Output of the last run of each of your own games |
+| `~/.local/share/pelihalli/tools/` | Legendary and gogdl |
+| `~/.local/share/pelihalli/gog/` | What GOG games need for their first start, such as Visual C++ |
+| `~/.local/state/pelihalli/logs/` | Output of the last run of each game not from Steam, and of its first set-up |
 
 Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else there is written to.
 
@@ -152,9 +184,13 @@ Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else th
 - **A game closes right after starting:** look at its log (above).
 - **Every button press counts twice, or the pointer moves with the stick:** Steam is turning the
   controller into a mouse and keyboard. Turn off its desktop layout in Steam's controller settings.
-- **One of your own games has the wrong info, or none:** choose *Find the game…* in its menu.
-- **A session is missing from your playtime:** when Pelihalli is closed during one of your own
-  games, open it again before the game ends to have the whole session counted.
+- **An Epic or GOG game doesn't start:** try another Proton version (*Proton and Windows…* in its
+  menu), then *Check files*. Its logs (above) say more.
+- **The first start takes long:** the Windows components a game needs are set up then, once.
+- **A store says its sign-in isn't accepted any more:** sign out and in again in Settings.
+- **A game has the wrong info, or none:** choose *Find the game…* in its menu.
+- **A session is missing from your playtime:** when Pelihalli is closed during a game that isn't
+  from Steam, open it again before the game ends to have the whole session counted.
 
 - **A Steam game should use another Proton version or launch options:** Steam keeps those itself.
   Choose *Steam properties* in the game's menu.
@@ -164,9 +200,12 @@ Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else th
 ## Privacy
 
 With *Look games up online* on, Pelihalli asks Steam's store about your Steam games by number and
-sends the names of your own games to Steam's store. With keys added, it asks SteamGridDB and IGDB
-the same way. The Proton page asks GitHub (and dawn.wine if GitHub fails) for versions. Nothing
-else is sent anywhere.
+sends the names of your other games to Steam's store. With keys added, it asks SteamGridDB and IGDB
+the same way. The Proton page asks GitHub (and dawn.wine if GitHub fails) for versions.
+
+Signed in to Epic Games or GOG, their servers are asked for your games, updates and downloads, with
+your account. For an installed game, its number at the store is sent to umu-launcher's public list
+of game fixes. Nothing else is sent anywhere.
 
 ## Development
 
@@ -177,6 +216,7 @@ src/          C++
   appinfo     what each Steam app is, from Steam's binary app list
   proton      Proton versions: finding, downloading, removing
   online      info and artwork: Steam's store, SteamGridDB, IGDB
+  stores      Epic Games and GOG, through Legendary and gogdl
   processes   finding running games in /proc, launch options
   database    SQLite storage
   input       controllers (SDL), turned into key presses
@@ -184,7 +224,8 @@ src/          C++
   nav         moving the focus with the arrow keys
   colorscheme wallpaper colours (OKLCH)
 qml/          the interface; Theme.qml holds colours, shapes and motion
-tests/        tests, with a made-up Steam folder and a virtual controller
+tests/        tests, with a made-up Steam folder, a virtual controller, and stand-ins for
+              Legendary and gogdl
 ```
 
 ```sh
@@ -205,5 +246,6 @@ the implied warranty of merchantability or fitness for a particular purpose. See
 [LICENSE](LICENSE) file for details.
 
 The icons in `qml/Icons.qml` come from [Material Design Icons](https://pictogrammers.com/library/mdi/)
-by Pictogrammers, under the Apache License 2.0. Pelihalli isn't affiliated with Valve,
+by Pictogrammers, under the Apache License 2.0, and the Epic Games one from
+[Simple Icons](https://simpleicons.org) (CC0). Pelihalli isn't affiliated with Valve, Epic Games, GOG,
 SteamGridDB or IGDB.
