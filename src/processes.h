@@ -1,0 +1,28 @@
+#pragma once
+
+#include <QHash>
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+// Finding and starting games' processes.
+//
+// Pelihalli's own launches carry PELIHALLI_SESSION=<token> in their environment. Everything
+// a game starts inherits it, so launchers that hand over to another process are still
+// followed, and a game is recognised again after Pelihalli itself has been restarted.
+// Steam runs every game under `reaper SteamLaunch AppId=<id> -- …`, which shows games
+// started from Steam as well.
+namespace Processes {
+
+struct Running
+{
+    QHash<QString, QList<qint64>> tokens; // session token → process ids
+    QHash<QString, QList<qint64>> steam;  // app id → process ids
+};
+Running scan(const QString &proc = QStringLiteral("/proc"));
+
+// Puts Steam-style launch options around a command: "%command%" stands for the command
+// itself, and options without it are added at the end. The result is for /bin/sh.
+QString shellCommand(const QString &options, const QStringList &command);
+
+} // namespace Processes

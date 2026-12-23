@@ -1,0 +1,39 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  arch:
+    name: Arch Linux (latest Qt)
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel cmake ninja git \
+            qt6-base qt6-declarative qt6-svg sdl3 ttf-dejavu
+      # Plain git instead of actions/checkout, which can't fetch from SHA-256 repositories.
+      - name: Check out
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git clone --quiet --no-checkout --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || git fetch --quiet origin "$GITHUB_REF"
+          git checkout --quiet --detach "$GITHUB_SHA"
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      # Loads the whole interface once: errors in the QML only show up here.
+      - name: Start it
+        shell: bash
+        run: |
+          export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PELIHALLI_KEYS="Down F16 F16 F16 wait:500 shot:window.png"
+          timeout 60 ./build/pelihalli 2>&1 | tee start.log
+          test -s window.png
+          ! grep -E "TypeError|ReferenceError|SyntaxError|is not a type|Unable to assign" start.log

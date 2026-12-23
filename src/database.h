@@ -1,0 +1,43 @@
+#pragma once
+
+#include "game.h"
+
+#include <QList>
+#include <QSqlDatabase>
+#include <QString>
+
+// The library on disk (SQLite): games, and one row per play session.
+class Database
+{
+public:
+    // A session that is still open, or was when Pelihalli last ran.
+    struct Session
+    {
+        QString token;
+        QString gameId;
+        qint64 started = 0;
+        qint64 seen = 0;  // last time the game was seen running
+        qint64 base = 0;  // the game's playtime when the session started
+    };
+
+    ~Database();
+    // Opens or creates the file; ":memory:" for tests. False with error() set when it can't.
+    bool open(const QString &path);
+    QString error() const { return m_error; }
+
+    QList<Game> games() const;
+    bool save(const Game &game);
+    bool saveAll(const QList<Game> &games);
+    bool remove(const QString &id); // the game and its sessions
+
+    bool startSession(const Session &s);
+    bool touchSession(const QString &token, qint64 seen);
+    bool endSession(const QString &token, qint64 seen);
+    QList<Session> openSessions() const;
+
+private:
+    bool run(const QString &sql, const QVariantList &args = {});
+    QString m_name;
+    QString m_error;
+    QSqlDatabase m_db;
+};

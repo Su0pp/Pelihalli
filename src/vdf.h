@@ -1,0 +1,25 @@
+#pragma once
+
+#include <QByteArray>
+#include <QList>
+#include <QString>
+
+// Valve's text KeyValues format, used by Steam's .vdf and .acf files.
+// Names are matched without regard to case, because Steam itself isn't consistent
+// ("apps" in one version, "Apps" in another).
+struct Vdf
+{
+    QString name;
+    QString value;        // empty for a section
+    QList<Vdf> children;  // empty for a plain value
+
+    // The child with this name, or an empty node when there is none, so lookups can be chained.
+    const Vdf &operator[](QStringView key) const;
+    bool isNull() const { return name.isEmpty() && children.isEmpty(); }
+    qint64 number(QStringView key) const { return (*this)[key].value.toLongLong(); }
+    QString text(QStringView key) const { return (*this)[key].value; }
+
+    // The returned node holds the file's top-level entries. Broken input gives what could be read.
+    static Vdf parse(const QByteArray &data);
+    static Vdf load(const QString &path);
+};

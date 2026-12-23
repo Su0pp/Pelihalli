@@ -1,0 +1,55 @@
+#pragma once
+
+#include <QObject>
+#include <QQmlEngine>
+#include <QSettings>
+
+// Preferences for the interface, kept in ~/.config/pelihalli/pelihalli.conf.
+class Settings : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    // "wallpaper" or "tokyonight"
+    Q_PROPERTY(QString colorMode READ colorMode WRITE setColorMode NOTIFY changed)
+    // Width of a cover in the library, in pixels
+    Q_PROPERTY(int coverSize READ coverSize WRITE setCoverSize NOTIFY changed)
+    // Mouse-wheel scrolling speed, 0.5×–3×
+    Q_PROPERTY(double scrollSpeed READ scrollSpeed WRITE setScrollSpeed NOTIFY changed)
+    Q_PROPERTY(QString order READ order WRITE setOrder NOTIFY changed)
+    Q_PROPERTY(bool showHidden READ showHidden WRITE setShowHidden NOTIFY changed)
+    Q_PROPERTY(bool startFullscreen READ startFullscreen WRITE setStartFullscreen NOTIFY changed)
+    Q_PROPERTY(QString version READ version CONSTANT)
+    Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
+public:
+    explicit Settings(QObject *parent = nullptr) : QObject(parent) {}
+
+    QString colorMode() const { return get("colorMode", QStringLiteral("wallpaper")).toString(); }
+    void setColorMode(const QString &v) { set("colorMode", v); }
+    int coverSize() const { return qBound(120, get("coverSize", 180).toInt(), 320); }
+    void setCoverSize(int v) { set("coverSize", v); }
+    double scrollSpeed() const { return qBound(0.5, get("scrollSpeed", 1.5).toDouble(), 3.0); }
+    void setScrollSpeed(double v) { set("scrollSpeed", v); }
+    QString order() const { return get("order", QStringLiteral("recent")).toString(); }
+    void setOrder(const QString &v) { set("order", v); }
+    bool showHidden() const { return get("showHidden", false).toBool(); }
+    void setShowHidden(bool v) { set("showHidden", v); }
+    bool startFullscreen() const { return get("startFullscreen", false).toBool(); }
+    void setStartFullscreen(bool v) { set("startFullscreen", v); }
+    QString version() const { return QStringLiteral(PROJECT_VERSION_STRING); }
+    QString qtVersion() const { return QString::fromLatin1(qVersion()); }
+
+signals:
+    void changed();
+
+private:
+    QVariant get(const char *key, const QVariant &fallback) const { return m_settings.value(QLatin1String(key), fallback); }
+    void set(const char *key, const QVariant &v)
+    {
+        if (m_settings.value(QLatin1String(key)) == v)
+            return;
+        m_settings.setValue(QLatin1String(key), v);
+        emit changed();
+    }
+    QSettings m_settings;
+};

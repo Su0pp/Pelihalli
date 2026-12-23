@@ -1,0 +1,843 @@
+#include "library.h"
+
+#include <QCollator>
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QNetworkReply>
+#include <QPointer>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QThreadPool>
+#include <QUrlQuery>
+#include <QUuid>
+
+#include <csignal>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+constexpr int idlePoll = 5000, playingPoll = 2000;
+constexpr qint64 startGrace = 90;   // seconds Steam gets to bring a game up
+constexpr qint64 ownStartGrace = 6; // seconds an own game may take to show up in /proc
+
+QString dataDir() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/pelihalli"_L1; }
+QString keyFile() { return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/pelihalli/steam-api-key"_L1; }
+qint64 nowSecs() { return QDateTime::currentSecsSinceEpoch(); }
+
+} // namespace
+
+// ---- GameModel
+
+const Game *GameModel::find(const QString &id) const
+{
+    const auto it = m_rows.constFind(id);
+    return it == m_rows.cend() ? nullptr : &m_games.at(*it);
+}
+
+QVariant GameModel::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() >= m_games.size())
+        return {};
+    const Game &g = m_games.at(index.row());
+    switch (role) {
+    case IdRole: return g.id;
+    case SourceRole: return g.source;
+    case Qt::DisplayRole:
+    case NameRole: return g.name;
+    case InstalledRole: return g.installed;
+    case SizeRole: return g.size;
+    case CoverRole: return g.cover;
+    case HeroRole: return g.hero;
+    case LogoRole: return g.logo;
+    case PlaytimeRole: return g.playtime;
+    case LastPlayedRole: return g.lastPlayed;
+    case AddedRole: return g.added;
+    case FavoriteRole: return g.favorite;
+    case HiddenRole: return g.hidden;
+    case StateRole: return m_states.value(g.id);
+    }
+    return {};
+}
+
+// "state" and "source" would hide properties every QML item has, hence the longer names.
+QHash<int, QByteArray> GameModel::roleNames() const
+{
+    return { { IdRole, "gameId" }, { SourceRole, "gameSource" }, { NameRole, "gameName" }, { InstalledRole, "installed" },
+             { SizeRole, "diskSize" }, { CoverRole, "cover" }, { HeroRole, "hero" }, { LogoRole, "logo" },
+             { PlaytimeRole, "playtime" }, { LastPlayedRole, "lastPlayed" }, { AddedRole, "added" },
+             { FavoriteRole, "favorite" }, { HiddenRole, "concealed" }, { StateRole, "gameState" } };
+}
+
+void GameModel::put(const Game &game)
+{
+    const auto it = m_rows.constFind(game.id);
+    if (it == m_rows.cend()) {
+        const int row = int(m_games.size());
+        beginInsertRows({}, row, row);
+        m_games << game;
+        m_rows.insert(game.id, row);
+        endInsertRows();
+    } else if (m_games.at(*it) != game) {
+        m_games[*it] = game;
+        const QModelIndex i = index(int(*it));
+        emit dataChanged(i, i);
+    }
+}
+
+void GameModel::remove(const QString &id)
+{
+    const auto it = m_rows.constFind(id);
+    if (it == m_rows.cend())
+        return;
+    const int row = int(*it);
+    beginRemoveRows({}, row, row);
+    m_games.removeAt(row);
+    m_states.remove(id);
+    m_rows.clear();
+    for (qsizetype i = 0; i < m_games.size(); ++i)
+        m_rows.insert(m_games.at(i).id, i);
+    endRemoveRows();
+}
+
+void GameModel::setState(const QString &id, const QString &state)
+{
+    if (m_states.value(id) == state || !m_rows.contains(id))
+        return;
+    if (state.isEmpty())
+        m_states.remove(id);
+    else
+        m_states.insert(id, state);
+    const QModelIndex i = index(int(m_rows.value(id)));
+    emit dataChanged(i, i, { StateRole });
+}
+
+// ---- GameFilter
+
+GameFilter::GameFilter(QObject *parent) : QSortFilterProxyModel(parent)
+{
+    setDynamicSortFilter(true);
+    sort(0);
+    connect(this, &QAbstractItemModel::rowsInserted, this, &GameFilter::countChanged);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, &GameFilter::countChanged);
+    connect(this, &QAbstractItemModel::modelReset, this, &GameFilter::countChanged);
+}
+
+template <typename T> void GameFilter::set(T &member, const T &value)
+{
+    if (member == value)
+        return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    beginFilterChange();
+    member = value;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+    member = value;
+    invalidateFilter();
+#endif
+    emit changed();
+}
+
+void GameFilter::setView(const QString &v) { set(m_view, v); }
+void GameFilter::setSource(const QString &v) { set(m_source, v); }
+void GameFilter::setSearch(const QString &v) { set(m_search, v); }
+void GameFilter::setShowHidden(bool v) { set(m_showHidden, v); }
+
+void GameFilter::setOrder(const QString &v)
+{
+    if (m_order == v)
+        return;
+    m_order = v;
+    invalidate();
+    emit changed();
+}
+
+QString GameFilter::idAt(int row) const { return index(row, 0).data(GameModel::IdRole).toString(); }
+
+int GameFilter::rowOf(const QString &id) const
+{
+    for (int i = 0; i < rowCount(); ++i)
+        if (idAt(i) == id)
+            return i;
+    return -1;
+}
+
+bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const
+{
+    const QModelIndex i = sourceModel()->index(row, 0, parent);
+    if (!m_showHidden && i.data(GameModel::HiddenRole).toBool())
+        return false;
+    if (m_view == "installed"_L1 && !i.data(GameModel::InstalledRole).toBool())
+        return false;
+    if (m_view == "favorites"_L1 && !i.data(GameModel::FavoriteRole).toBool())
+        return false;
+    if (!m_source.isEmpty() && i.data(GameModel::SourceRole).toString() != m_source)
+        return false;
+    // Every word has to be somewhere in the name
+    const QString name = i.data(GameModel::NameRole).toString();
+    for (const QString &word : m_search.split(u' ', Qt::SkipEmptyParts))
+        if (!name.contains(word, Qt::CaseInsensitive))
+            return false;
+    return true;
+}
+
+bool GameFilter::lessThan(const QModelIndex &a, const QModelIndex &b) const
+{
+    const int role = m_order == "recent"_L1 ? GameModel::LastPlayedRole
+                   : m_order == "playtime"_L1 ? GameModel::PlaytimeRole
+                   : m_order == "added"_L1 ? GameModel::AddedRole : 0;
+    if (role) { // largest first
+        const qint64 x = a.data(role).toLongLong(), y = b.data(role).toLongLong();
+        if (x != y)
+            return x > y;
+    }
+    static const QCollator collator = [] {
+        QCollator c{ QLocale() }; // the "C" collation wouldn't know numbers
+        c.setNumericMode(true); // "Portal 2" before "Portal 10"
+        c.setCaseSensitivity(Qt::CaseInsensitive);
+        return c;
+    }();
+    return collator.compare(a.data(GameModel::NameRole).toString(), b.data(GameModel::NameRole).toString()) < 0;
+}
+
+// ---- Library
+
+Library::Library(QObject *parent) : QObject(parent)
+{
+    QDir().mkpath(dataDir());
+    if (!m_db.open(dataDir() + "/library.db"_L1)) {
+        const QString why = m_db.error();
+        QTimer::singleShot(0, this, [this, why] { emit failed(tr("The library couldn't be opened: %1").arg(why)); });
+    }
+    for (const Game &g : m_db.games())
+        m_model.put(g);
+    for (const Database::Session &s : m_db.openSessions()) {
+        Session session;
+        static_cast<Database::Session &>(session) = s;
+        session.resumed = true;
+        if (const Game *g = m_model.find(s.gameId)) {
+            session.base = g->playtime; // as of when it was last seen
+            m_sessions.insert(s.gameId, session);
+        } else {
+            m_db.endSession(s.token, s.seen);
+        }
+    }
+
+    QFile key(keyFile());
+    if (key.open(QIODevice::ReadOnly))
+        m_steamKey = QString::fromLatin1(key.readAll()).trimmed();
+
+    m_rescanTimer.setSingleShot(true);
+    m_rescanTimer.setInterval(3000);
+    connect(&m_rescanTimer, &QTimer::timeout, this, &Library::rescan);
+    connect(&m_watch, &QFileSystemWatcher::directoryChanged, &m_rescanTimer, qOverload<>(&QTimer::start));
+
+    m_clock.start();
+    m_pollTimer.setInterval(idlePoll);
+    connect(&m_pollTimer, &QTimer::timeout, this, &Library::poll);
+    m_pollTimer.start();
+
+    rescan(); // then the owned games, once the account is known
+    poll();
+}
+
+Library::~Library() { flush(); }
+
+bool Library::umuFound() const { return !QStandardPaths::findExecutable(u"umu-run"_s).isEmpty(); }
+
+QVariantMap Library::get(const QString &id, int) const
+{
+    const Game *g = m_model.find(id);
+    if (!g)
+        return {};
+    return { { u"id"_s, g->id }, { u"source"_s, g->source }, { u"sourceId"_s, g->sourceId }, { u"name"_s, g->name },
+             { u"installed"_s, g->installed }, { u"size"_s, g->size }, { u"cover"_s, g->cover }, { u"hero"_s, g->hero },
+             { u"logo"_s, g->logo }, { u"path"_s, g->path }, { u"options"_s, g->options },
+             { u"playtime"_s, g->playtime }, { u"lastPlayed"_s, g->lastPlayed }, { u"favorite"_s, g->favorite },
+             { u"hidden"_s, g->hidden }, { u"state"_s, m_model.state(id) } };
+}
+
+void Library::update(const Game &game) { put({ game }); }
+
+void Library::put(const QList<Game> &games)
+{
+    QList<Game> changed;
+    for (const Game &g : games) {
+        const Game *old = m_model.find(g.id);
+        if (!old || *old != g)
+            changed << g;
+    }
+    if (changed.isEmpty())
+        return;
+    if (!m_db.saveAll(changed))
+        emit failed(tr("The library couldn't be saved: %1").arg(m_db.error()));
+    for (const Game &g : changed)
+        m_model.put(g);
+    ++m_revision;
+    emit revisionChanged();
+}
+
+// Takes what Steam knows and keeps what only Pelihalli knows. Playtime is the larger of the
+// two: Steam's own number arrives late (it's written when Steam feels like it), and a
+// session measured here is already in Steam's number once that catches up.
+Game Library::merged(const Game &old, Game fresh)
+{
+    fresh.playtime = std::max(old.playtime, fresh.playtime);
+    fresh.lastPlayed = std::max(old.lastPlayed, fresh.lastPlayed);
+    fresh.added = old.added;
+    fresh.favorite = old.favorite;
+    fresh.hidden = old.hidden;
+    return fresh;
+}
+
+void Library::mergeScan(const QList<Game> &found)
+{
+    QList<Game> out;
+    QSet<QString> seen;
+    const qint64 now = nowSecs();
+    for (const Game &g : found) {
+        seen.insert(g.id);
+        const Game *old = m_model.find(g.id);
+        Game next = old ? merged(*old, g) : g;
+        if (!old)
+            next.added = now;
+        out << next;
+    }
+    for (const Game &g : m_model.games()) {
+        if (g.source == "steam"_L1 && g.installed && !seen.contains(g.id)) {
+            Game next = g; // uninstalled, but still yours
+            next.installed = false;
+            next.size = 0;
+            out << next;
+        }
+    }
+    put(out);
+}
+
+void Library::mergeOwned(const QList<Game> &owned)
+{
+    QList<Game> out;
+    const qint64 now = nowSecs();
+    for (const Game &g : owned) {
+        const Game *old = m_model.find(g.id);
+        Game next = old ? *old : g;
+        next.playtime = std::max(next.playtime, g.playtime);
+        next.lastPlayed = std::max(next.lastPlayed, g.lastPlayed);
+        if (!old) {
+            next.added = now;
+            Steam::applyPictures(next, m_steam.root, m_user);
+        }
+        out << next;
+    }
+    put(out);
+}
+
+void Library::rescan()
+{
+    if (m_scanning) {
+        m_scanAgain = true;
+        return;
+    }
+    m_scanning = true;
+    emit scanningChanged();
+
+    struct Result { Steam::Install install; Steam::User user; QList<Game> games; };
+    // Games that aren't installed get their pictures looked up again too: Steam downloads
+    // them as you browse your library there.
+    QList<Game> others;
+    for (const Game &g : m_model.games())
+        if (g.source == "steam"_L1)
+            others << g;
+    QPointer<Library> self(this);
+    QThreadPool::globalInstance()->start([self, others]() {
+        Result r;
+        r.install = Steam::find(QDir::homePath());
+        QList<Game> pictures;
+        if (r.install.isValid()) {
+            r.user = Steam::currentUser(r.install.root);
+            r.games = Steam::installedGames(r.install.root, r.user);
+            QSet<QString> installed;
+            for (const Game &g : r.games)
+                installed.insert(g.id);
+            for (Game g : others) {
+                if (installed.contains(g.id))
+                    continue;
+                Steam::applyPictures(g, r.install.root, r.user);
+                pictures << g;
+            }
+            Steam::applyPlaytime(pictures, r.install.root, r.user);
+        }
+        QMetaObject::invokeMethod(qApp, [self, r, pictures]() {
+            if (!self)
+                return;
+            Library *me = self;
+            me->m_steam = r.install;
+            me->m_user = r.user;
+            // Without Steam (say, a drive that isn't mounted) everything stays as it was.
+            if (r.install.isValid()) {
+                me->mergeScan(r.games);
+                QList<Game> out;
+                for (const Game &p : pictures) {
+                    if (const Game *now = me->m_model.find(p.id)) {
+                        Game g = *now;
+                        g.cover = p.cover;
+                        g.hero = p.hero;
+                        g.logo = p.logo;
+                        g.playtime = std::max(g.playtime, p.playtime);
+                        g.lastPlayed = std::max(g.lastPlayed, p.lastPlayed);
+                        out << g;
+                    }
+                }
+                me->put(out);
+            }
+            const bool first = !me->m_ready;
+            me->m_scanning = false;
+            me->m_ready = true;
+            me->watchSteam();
+            emit me->steamChanged();
+            emit me->scanningChanged();
+            if (first)
+                me->fetchOwned(true);
+            if (std::exchange(me->m_scanAgain, false))
+                me->m_rescanTimer.start();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Library::watchSteam()
+{
+    if (!m_steam.isValid())
+        return;
+    const QStringList watched = m_watch.directories();
+    QStringList paths;
+    for (const QString &d : Steam::libraryFolders(m_steam.root))
+        if (!watched.contains(d))
+            paths << d;
+    if (!paths.isEmpty())
+        m_watch.addPaths(paths);
+}
+
+void Library::setSteamKey(const QString &key)
+{
+    const QString k = key.trimmed();
+    static const QRegularExpression valid(u"^[0-9A-Fa-f]{32}$"_s);
+    if (!k.isEmpty() && !valid.match(k).hasMatch()) {
+        emit failed(tr("That doesn't look like a Steam Web API key. It has 32 characters, 0–9 and A–F."));
+        return;
+    }
+    if (k.isEmpty()) {
+        QFile::remove(keyFile());
+    } else {
+        QDir().mkpath(QFileInfo(keyFile()).path());
+        QSaveFile f(keyFile());
+        if (!f.open(QIODevice::WriteOnly) || !f.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
+            || f.write(k.toLatin1()) < 0 || !f.commit()) {
+            emit failed(tr("The key couldn't be saved."));
+            return;
+        }
+    }
+    m_steamKey = k;
+    emit steamChanged();
+    if (!k.isEmpty())
+        fetchOwned();
+}
+
+void Library::fetchOwned(bool quiet)
+{
+    if (m_steamKey.isEmpty() || m_user.id64.isEmpty()) {
+        if (!quiet)
+            emit failed(m_steamKey.isEmpty() ? tr("Add your Steam Web API key first.") : tr("Sign in to Steam first, so Pelihalli knows which account is yours."));
+        return;
+    }
+    // PELIHALLI_STEAM_API points this at a test server.
+    QUrl url(qEnvironmentVariable("PELIHALLI_STEAM_API", u"https://api.steampowered.com"_s) + "/IPlayerService/GetOwnedGames/v1/"_L1);
+    url.setQuery(QUrlQuery{ { u"key"_s, m_steamKey }, { u"steamid"_s, m_user.id64 }, { u"include_appinfo"_s, u"1"_s },
+                            { u"include_played_free_games"_s, u"1"_s }, { u"format"_s, u"json"_s } });
+    QNetworkRequest request(url);
+    request.setTransferTimeout(20000);
+    QNetworkReply *reply = m_net.get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, quiet] {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        // Qt's own error text would show the address, and the key is in it.
+        if (status == 401 || status == 403) {
+            emit failed(tr("Steam didn't accept the Web API key. Check it in Settings."));
+            return;
+        }
+        if (reply->error() != QNetworkReply::NoError) {
+            if (!quiet)
+                emit failed(status ? tr("Steam answered with an error (%1). Try again later.").arg(status)
+                                   : tr("Steam couldn't be reached."));
+            return;
+        }
+        bool ok = false;
+        const QList<Game> owned = Steam::parseOwned(reply->readAll(), &ok);
+        if (!ok) {
+            emit failed(tr("Steam didn't share the list of games. Check that the key belongs to the account you're signed in with."));
+            return;
+        }
+        mergeOwned(owned);
+        if (!quiet)
+            emit message(tr("%n game(s) in your Steam library", nullptr, int(owned.size())));
+    });
+}
+
+// ---- Playing
+
+QString Library::logPath(const QString &id) const
+{
+    const QString state = qEnvironmentVariable("XDG_STATE_HOME", QDir::homePath() + "/.local/state"_L1);
+    const QString dir = state + "/pelihalli/logs"_L1;
+    QDir().mkpath(dir);
+    return dir + u'/' + QString(id).replace(u':', u'-') + ".log"_L1;
+}
+
+bool Library::isWindowsProgram(const QString &path)
+{
+    const QString ext = QFileInfo(path).suffix().toLower();
+    return ext == "exe"_L1 || ext == "msi"_L1 || ext == "bat"_L1;
+}
+
+QString Library::play(const QString &id)
+{
+    const Game *found = m_model.find(id);
+    if (!found || !m_model.state(id).isEmpty())
+        return {};
+    const Game g = *found;
+    auto fail = [this](const QString &why) { emit failed(why); return u"error"_s; };
+
+    if (g.source == "steam"_L1) {
+        if (!m_steam.isValid())
+            return fail(tr("Steam wasn't found on this computer."));
+        const QStringList cmd = Steam::command(m_steam, g.installed ? u"rungameid"_s : u"install"_s, g.sourceId);
+        if (QStandardPaths::findExecutable(cmd.first()).isEmpty())
+            return fail(tr("The “%1” command wasn't found.").arg(cmd.first()));
+        QProcess p;
+        p.setProgram(cmd.first());
+        p.setArguments(cmd.mid(1));
+        // Steam prints a lot, and may keep running after this
+        p.setStandardOutputFile(QProcess::nullDevice());
+        p.setStandardErrorFile(QProcess::nullDevice());
+        if (!p.startDetached())
+            return fail(tr("Steam couldn't be started."));
+        if (g.installed) {
+            m_starting.insert(id, nowSecs());
+            m_model.setState(id, u"starting"_s);
+            ++m_revision;
+            emit revisionChanged();
+            m_pollTimer.start(playingPoll);
+        } else {
+            emit message(tr("Steam is opening the install window for %1").arg(g.name));
+        }
+        return {};
+    }
+
+    const QFileInfo file(g.path);
+    if (!file.isFile())
+        return fail(tr("%1 isn't there any more.").arg(g.path));
+    const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(u"PELIHALLI_SESSION"_s, token);
+    QStringList cmd;
+    if (isWindowsProgram(g.path)) {
+        const QString umu = QStandardPaths::findExecutable(u"umu-run"_s);
+        if (umu.isEmpty())
+            return fail(tr("Windows games need umu-launcher. Install it and try again."));
+        // Each game has a Windows folder of its own
+        const QString prefix = dataDir() + "/prefixes/"_L1 + id.section(u':', 1);
+        QDir().mkpath(prefix);
+        if (!env.contains(u"WINEPREFIX"_s))
+            env.insert(u"WINEPREFIX"_s, prefix);
+        if (!env.contains(u"GAMEID"_s))
+            env.insert(u"GAMEID"_s, u"umu-default"_s);
+        cmd << umu;
+    } else if (!file.isExecutable()) {
+        return u"notExecutable"_s;
+    }
+    cmd << file.absoluteFilePath();
+
+    QProcess p;
+    p.setProgram(u"/bin/sh"_s);
+    p.setArguments({ u"-c"_s, Processes::shellCommand(g.options, cmd) });
+    p.setWorkingDirectory(g.workdir.isEmpty() ? file.absolutePath() : g.workdir);
+    p.setProcessEnvironment(env);
+    p.setStandardInputFile(QProcess::nullDevice());
+    p.setStandardOutputFile(logPath(id));
+    p.setProcessChannelMode(QProcess::MergedChannels);
+    if (!p.startDetached())
+        return fail(tr("%1 couldn't be started.").arg(g.name));
+
+    Session s;
+    s.token = token;
+    s.gameId = id;
+    s.started = s.seen = nowSecs();
+    s.base = g.playtime;
+    m_sessions.insert(id, s);
+    m_db.startSession(s);
+    Game played = g;
+    played.lastPlayed = s.started;
+    m_model.setState(id, u"running"_s);
+    update(played);
+    m_pollTimer.start(playingPoll);
+    return {};
+}
+
+bool Library::makeExecutable(const QString &id)
+{
+    const Game *g = m_model.find(id);
+    if (!g || g->source != "own"_L1)
+        return false;
+    QFile f(g->path);
+    if (f.setPermissions(f.permissions() | QFile::ExeOwner | QFile::ExeUser))
+        return true;
+    emit failed(tr("The file's permissions couldn't be changed."));
+    return false;
+}
+
+void Library::stop(const QString &id)
+{
+    if (!m_sessions.contains(id) || !id.startsWith("own:"_L1))
+        return;
+    // Looked up now rather than from the last poll, so a reused process id is never hit
+    const QList<qint64> pids = Processes::scan().tokens.value(m_sessions.value(id).token);
+    const bool again = m_model.state(id) == "stopping"_L1;
+    for (qint64 pid : pids)
+        ::kill(pid_t(pid), again ? SIGKILL : SIGTERM);
+    m_model.setState(id, u"stopping"_s);
+    ++m_revision;
+    emit revisionChanged();
+    m_pollTimer.start(500);
+}
+
+void Library::poll()
+{
+    if (m_polling || (m_sessions.isEmpty() && m_starting.isEmpty() && !m_steam.isValid()))
+        return;
+    m_polling = true;
+    QPointer<Library> self(this);
+    QThreadPool::globalInstance()->start([self]() {
+        const Processes::Running running = Processes::scan();
+        QMetaObject::invokeMethod(qApp, [self, running]() {
+            if (!self)
+                return;
+            self->m_polling = false;
+            const qint64 ms = self->m_clock.elapsed();
+            // Whole seconds; the remainder stays on the clock for next time
+            const qint64 elapsed = (ms - self->m_counted) / 1000;
+            self->m_counted += elapsed * 1000;
+            self->track(running, nowSecs(), elapsed);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Library::track(const Processes::Running &running, qint64 now, qint64 elapsed)
+{
+    bool changed = false;
+    QList<Game> updates;
+
+    // Steam games that have come up, whether started here or in Steam
+    for (auto it = running.steam.cbegin(); it != running.steam.cend(); ++it) {
+        const QString id = "steam:"_L1 + it.key();
+        const Game *g = m_model.find(id);
+        if (!g || m_sessions.contains(id))
+            continue;
+        Session s;
+        s.token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        s.gameId = id;
+        s.started = s.seen = now;
+        s.base = g->playtime;
+        s.seconds = -elapsed; // it started some time after the last look, so this round doesn't count
+        m_sessions.insert(id, s);
+        m_db.startSession(s);
+    }
+
+    for (auto it = m_sessions.begin(); it != m_sessions.end();) {
+        Session &s = *it;
+        const QString id = it.key();
+        const bool steam = id.startsWith("steam:"_L1);
+        const bool alive = steam ? running.steam.contains(id.mid(6)) : running.tokens.contains(s.token);
+        const Game *g = m_model.find(id);
+        if (alive && g) {
+            // Picked up again after Pelihalli was closed: it kept running all along
+            s.seconds += s.resumed ? std::max<qint64>(0, now - s.seen) : elapsed;
+            s.resumed = false;
+            s.seenOnce = true;
+            s.seen = now;
+            Game next = *g;
+            next.playtime = std::max(next.playtime, s.base + s.seconds);
+            next.lastPlayed = now;
+            if (next != *g)
+                m_model.put(next); // saved by flush()
+            m_starting.remove(id);
+            if (m_model.state(id) != "stopping"_L1)
+                m_model.setState(id, u"running"_s);
+            changed = true;
+            ++it;
+            continue;
+        }
+        if (g && !steam && !s.seenOnce && !s.resumed && now - s.started < ownStartGrace) {
+            ++it;
+            continue;
+        }
+        const bool stopped = m_model.state(id) == "stopping"_L1;
+        const bool shortLived = !steam && !s.resumed && !stopped && s.seconds < 5;
+        m_db.endSession(s.token, s.seen);
+        if (g) {
+            updates << *g;
+            m_model.setState(id, QString());
+            if (shortLived)
+                emit failed(tr("%1 closed right after starting. Its output is in %2").arg(g->name, logPath(id)));
+        }
+        changed = true;
+        if (steam)
+            QTimer::singleShot(15000, this, &Library::rescan); // Steam has its own number by then
+        it = m_sessions.erase(it);
+    }
+    if (!updates.isEmpty())
+        m_db.saveAll(updates);
+
+    for (auto it = m_starting.begin(); it != m_starting.end();) {
+        if (now - *it > startGrace) { // cancelled in Steam, or it never started
+            m_model.setState(it.key(), QString());
+            it = m_starting.erase(it);
+            changed = true;
+        } else {
+            ++it;
+        }
+    }
+
+    if (now - m_lastFlush >= 30)
+        flush();
+    m_pollTimer.setInterval(m_sessions.isEmpty() && m_starting.isEmpty() ? idlePoll : playingPoll);
+    if (changed) {
+        ++m_revision;
+        emit revisionChanged();
+    }
+}
+
+void Library::flush()
+{
+    m_lastFlush = nowSecs();
+    QList<Game> games;
+    for (const Session &s : std::as_const(m_sessions)) {
+        if (s.resumed)
+            continue;
+        m_db.touchSession(s.token, s.seen);
+        if (const Game *g = m_model.find(s.gameId))
+            games << *g;
+    }
+    if (!games.isEmpty())
+        m_db.saveAll(games);
+}
+
+// ---- Editing
+
+void Library::setFavorite(const QString &id, bool on)
+{
+    if (const Game *g = m_model.find(id)) {
+        Game next = *g;
+        next.favorite = on;
+        update(next);
+    }
+}
+
+void Library::setHidden(const QString &id, bool on)
+{
+    if (const Game *g = m_model.find(id)) {
+        Game next = *g;
+        next.hidden = on;
+        update(next);
+    }
+}
+
+QString Library::nameFromPath(const QString &path)
+{
+    QString name = QFileInfo(path).completeBaseName();
+    // "Celeste.x86_64" → "Celeste", "start.sh" → the folder's name
+    static const QRegularExpression arch(u"[-_. ](x86[-_]64|x64|amd64|linux(32|64)?|win(32|64)?|x86)$"_s,
+                                         QRegularExpression::CaseInsensitiveOption);
+    for (QString before; before != name;) {
+        before = name;
+        name.remove(arch);
+    }
+    static const QRegularExpression generic(u"^(start|run|launch|launcher|game|play|setup)$"_s,
+                                            QRegularExpression::CaseInsensitiveOption);
+    if (generic.match(name).hasMatch())
+        name = QFileInfo(path).dir().dirName();
+    name = name.replace(u'_', u' ').trimmed();
+    if (name == name.toLower()) // "pixel quest" → "Pixel Quest"
+        for (qsizetype i = 0; i < name.size(); ++i)
+            if (i == 0 || name.at(i - 1) == u' ')
+                name[i] = name.at(i).toUpper();
+    return name;
+}
+
+QString Library::saveOwn(const QString &id, const QVariantMap &fields)
+{
+    QString path = fields.value(u"path"_s).toString().trimmed();
+    if (path.startsWith("file://"_L1))
+        path = QUrl(path).toLocalFile();
+    if (path.startsWith("~/"_L1))
+        path = QDir::homePath() + path.mid(1);
+    if (!QFileInfo(path).isFile()) {
+        emit failed(path.isEmpty() ? tr("Choose the game's file first.") : tr("%1 isn't a file.").arg(path));
+        return {};
+    }
+    Game g;
+    if (const Game *old = m_model.find(id)) {
+        g = *old;
+    } else {
+        g.id = "own:"_L1 + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        g.source = u"own"_s;
+        g.added = nowSecs();
+    }
+    g.path = QFileInfo(path).absoluteFilePath();
+    g.name = fields.value(u"name"_s).toString().trimmed();
+    if (g.name.isEmpty())
+        g.name = nameFromPath(g.path);
+    g.options = fields.value(u"options"_s).toString().trimmed();
+    QString cover = fields.value(u"cover"_s).toString().trimmed();
+    if (cover.startsWith("file://"_L1))
+        cover = QUrl(cover).toLocalFile();
+    g.cover = cover;
+    g.installed = true;
+    update(g);
+    return g.id;
+}
+
+void Library::removeOwn(const QString &id)
+{
+    if (!id.startsWith("own:"_L1) || !m_model.state(id).isEmpty())
+        return;
+    m_db.remove(id);
+    m_model.remove(id);
+    ++m_revision;
+    emit revisionChanged();
+}
+
+void Library::openFolder(const QString &id)
+{
+    const Game *g = m_model.find(id);
+    if (!g)
+        return;
+    QString dir;
+    if (g->source == "own"_L1) {
+        dir = QFileInfo(g->path).absolutePath();
+    } else {
+        for (const QString &f : Steam::libraryFolders(m_steam.root)) {
+            const QString installDir = Steam::installDir(f, g->sourceId);
+            if (!installDir.isEmpty())
+                dir = installDir;
+        }
+    }
+    if (dir.isEmpty() || !QDir(dir).exists())
+        emit failed(tr("The folder wasn't found."));
+    else
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+}

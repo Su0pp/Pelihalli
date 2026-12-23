@@ -1,0 +1,146 @@
+import QtQuick
+import QtQuick.Layouts
+
+// Preferences: Steam, colours, the library, and controllers.
+Flickable {
+    id: page
+    contentHeight: col.implicitHeight + Theme.edge + 72
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+    WheelScroll { flickable: page }
+
+    function reset() { contentY = 0 }
+    function toEnd() { contentY = Math.max(0, contentHeight - height) } // to what can't be focused down there
+
+    ColumnLayout {
+        id: col
+        x: 6
+        y: 6
+        width: Math.min(page.width - Theme.edge - 6, 980)
+        spacing: Theme.pad
+
+        Text {
+            Layout.topMargin: Theme.edge
+            Layout.bottomMargin: 4
+            text: qsTr("Settings")
+            color: Theme.text
+            font { family: Theme.font; pixelSize: Theme.textHeadline; weight: Font.Medium }
+        }
+
+        Card {
+            Layout.fillWidth: true
+            title: qsTr("Steam")
+            subtitle: Library.steamFolder === "" ? qsTr("Not found on this computer")
+                    : Library.steamUser !== "" ? qsTr("Signed in as %1").arg(Library.steamUser) : Library.steamFolder
+            icon: Icons.steam
+            accent: Theme.cyan
+            lobes: 8; hoverLobes: 10
+
+            SettingRow {
+                title: qsTr("Installed games")
+                description: qsTr("Found automatically, on every drive Steam uses.")
+                Button { icon: Icons.refresh; text: Library.scanning ? qsTr("Looking…") : qsTr("Look again"); enabled: !Library.scanning; onClicked: Library.rescan() }
+            }
+            SettingRow {
+                title: qsTr("All the games you own")
+                description: Library.hasSteamKey ? qsTr("Your Web API key is saved in a file only you can read.")
+                                                 : qsTr("To list games that aren't installed, Steam needs your own Web API key. It's free: create one on Steam's page and paste it here.")
+                Row {
+                    spacing: 8
+                    Button { visible: Library.hasSteamKey; icon: Icons.refresh; text: qsTr("Refresh"); onClicked: Library.fetchOwned() }
+                    Button { visible: Library.hasSteamKey; kind: "text"; text: qsTr("Remove key"); onClicked: Library.setSteamKey("") }
+                    Button { visible: !Library.hasSteamKey; icon: Icons.open; text: qsTr("Get a key"); onClicked: Qt.openUrlExternally("https://steamcommunity.com/dev/apikey") }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !Library.hasSteamKey
+                spacing: 8
+                TextEntry { id: key; Layout.fillWidth: true; secret: true; icon: Icons.key; placeholder: qsTr("Steam Web API key"); onAccepted: save.clicked() }
+                Button {
+                    id: save
+                    kind: "filled"
+                    text: qsTr("Save")
+                    enabled: key.text.trim() !== ""
+                    onClicked: { Library.setSteamKey(key.text); if (Library.hasSteamKey) { key.text = ""; Nav.first(page) } }
+                }
+            }
+        }
+
+        Card {
+            Layout.fillWidth: true
+            title: qsTr("Appearance")
+            subtitle: ColorScheme.fromWallpaper ? qsTr("Following your wallpaper") : qsTr("Tokyo Night")
+            icon: Icons.palette
+            accent: Theme.purple
+            lobes: 9; hoverLobes: 6
+
+            SettingRow {
+                title: qsTr("Colour scheme")
+                description: qsTr("Wallpaper turns Tokyo Night towards the colours of the wallpaper NewShell or hyprpaper set on this screen.")
+                Segmented {
+                    options: [{ label: qsTr("Wallpaper"), value: "wallpaper" }, { label: qsTr("Tokyo Night"), value: "tokyonight" }]
+                    current: Settings.colorMode
+                    onPicked: v => Settings.colorMode = v
+                }
+            }
+            SettingRow {
+                title: qsTr("Cover size")
+                description: qsTr("%1 pixels wide").arg(Settings.coverSize)
+                Slider { from: 120; to: 320; stepSize: 20; value: Settings.coverSize; accent: Theme.purple; onMoved: v => Settings.coverSize = v }
+            }
+            SettingRow {
+                title: qsTr("Scroll speed")
+                description: qsTr("%1×").arg(Settings.scrollSpeed.toLocaleString(Qt.locale(), "f", 2))
+                Slider { from: 0.5; to: 3; stepSize: 0.25; value: Settings.scrollSpeed; accent: Theme.purple; onMoved: v => Settings.scrollSpeed = v }
+            }
+            SettingRow {
+                title: qsTr("Start in full screen")
+                description: qsTr("F11 switches at any time.")
+                Switch { checked: Settings.startFullscreen; onToggled: Settings.startFullscreen = !Settings.startFullscreen }
+            }
+        }
+
+        Card {
+            Layout.fillWidth: true
+            title: qsTr("Library")
+            subtitle: qsTr("%1 games in all").arg(Library.revision >= 0 ? Library.games.rowCount() : 0)
+            icon: Icons.games
+            accent: Theme.green
+            lobes: 6; hoverLobes: 8
+
+            SettingRow {
+                title: qsTr("Show hidden games")
+                description: qsTr("Dimmed, among the others. Hide a game from its menu.")
+                Switch { checked: Settings.showHidden; onToggled: Settings.showHidden = !Settings.showHidden }
+            }
+        }
+
+        Card {
+            Layout.fillWidth: true
+            title: qsTr("Controller")
+            subtitle: Input.padName !== "" ? Input.padName : qsTr("None connected")
+            icon: Icons.controller
+            accent: Theme.orange
+            lobes: 7; hoverLobes: 9
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 18
+                Repeater {
+                    model: [["confirm", qsTr("Choose")], ["back", qsTr("Back")], ["x", qsTr("Favourite")], ["y", qsTr("Search")],
+                            ["menu", qsTr("Game menu")], ["shoulders", qsTr("Previous or next page")], ["triggers", qsTr("Scroll faster")]]
+                    PadHint { required property var modelData; button: modelData[0]; text: modelData[1] }
+                }
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            text: qsTr("Pelihalli %1  ·  Qt %2").arg(Settings.version).arg(Settings.qtVersion)
+            color: Theme.textFaint
+            font { family: Theme.font; pixelSize: Theme.textSmall }
+        }
+    }
+}

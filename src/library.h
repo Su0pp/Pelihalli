@@ -1,0 +1,181 @@
+#pragma once
+
+#include "database.h"
+#include "game.h"
+#include "processes.h"
+#include "steam.h"
+
+#include <QAbstractListModel>
+#include <QElapsedTimer>
+#include <QFileSystemWatcher>
+#include <QHash>
+#include <QNetworkAccessManager>
+#include <QQmlEngine>
+#include <QSortFilterProxyModel>
+#include <QTimer>
+
+// Every game Pelihalli knows, as rows for QML. Rows are added, changed and removed one at
+// a time and never reset, so the focused card keeps its focus while a scan comes in.
+class GameModel : public QAbstractListModel
+{
+    Q_OBJECT
+    QML_ANONYMOUS
+public:
+    enum Role {
+        IdRole = Qt::UserRole + 1, SourceRole, NameRole, InstalledRole, SizeRole, CoverRole, HeroRole, LogoRole,
+        PlaytimeRole, LastPlayedRole, AddedRole, FavoriteRole, HiddenRole, StateRole
+    };
+
+    using QAbstractListModel::QAbstractListModel;
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(m_games.size()); }
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    const QList<Game> &games() const { return m_games; }
+    const Game *find(const QString &id) const;
+    void put(const Game &game);
+    void remove(const QString &id);
+    // "" (not running), "starting" or "running"
+    QString state(const QString &id) const { return m_states.value(id); }
+    void setState(const QString &id, const QString &state);
+
+private:
+    QList<Game> m_games;
+    QHash<QString, qsizetype> m_rows;
+    QHash<QString, QString> m_states;
+};
+
+// What the library page shows: one view of the games, filtered and sorted.
+class GameFilter : public QSortFilterProxyModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    // "all", "installed" or "favorites"
+    Q_PROPERTY(QString view MEMBER m_view WRITE setView NOTIFY changed)
+    // "", "steam" or "own"
+    Q_PROPERTY(QString source MEMBER m_source WRITE setSource NOTIFY changed)
+    Q_PROPERTY(QString search MEMBER m_search WRITE setSearch NOTIFY changed)
+    // "recent", "name", "playtime" or "added"
+    Q_PROPERTY(QString order MEMBER m_order WRITE setOrder NOTIFY changed)
+    Q_PROPERTY(bool showHidden MEMBER m_showHidden WRITE setShowHidden NOTIFY changed)
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+public:
+    explicit GameFilter(QObject *parent = nullptr);
+    void setView(const QString &v);
+    void setSource(const QString &v);
+    void setSearch(const QString &v);
+    void setOrder(const QString &v);
+    void setShowHidden(bool v);
+    int count() const { return rowCount(); }
+    Q_INVOKABLE QString idAt(int row) const;
+    Q_INVOKABLE int rowOf(const QString &id) const;
+
+signals:
+    void changed();
+    void countChanged();
+
+protected:
+    bool filterAcceptsRow(int row, const QModelIndex &parent) const override;
+    bool lessThan(const QModelIndex &a, const QModelIndex &b) const override;
+
+private:
+    template <typename T> void set(T &member, const T &value);
+    QString m_view = QStringLiteral("all"), m_source, m_search, m_order = QStringLiteral("recent");
+    bool m_showHidden = false;
+};
+
+// The library: scans Steam, keeps the database, starts games and measures playtime.
+class Library : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(GameModel *games READ games CONSTANT)
+    Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
+    Q_PROPERTY(bool ready READ ready NOTIFY scanningChanged) // the first scan is done
+    Q_PROPERTY(QString steamFolder READ steamFolder NOTIFY steamChanged)
+    Q_PROPERTY(QString steamUser READ steamUser NOTIFY steamChanged)
+    Q_PROPERTY(bool hasSteamKey READ hasSteamKey NOTIFY steamChanged)
+    Q_PROPERTY(bool umuFound READ umuFound CONSTANT)
+    // Goes up when any game changes
+    Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
+
+public:
+    explicit Library(QObject *parent = nullptr);
+    ~Library() override;
+
+    GameModel *games() { return &m_model; }
+    bool scanning() const { return m_scanning; }
+    bool ready() const { return m_ready; }
+    QString steamFolder() const { return m_steam.root; }
+    QString steamUser() const { return m_user.name; }
+    bool hasSteamKey() const { return !m_steamKey.isEmpty(); }
+    bool umuFound() const;
+    int revision() const { return m_revision; }
+
+    // Everything about one game; empty when it's gone. A binding that should follow changes
+    // passes `revision` along: reading it is what makes the binding run again.
+    Q_INVOKABLE QVariantMap get(const QString &id, int revision = 0) const;
+
+    Q_INVOKABLE void rescan();
+    // Asks Steam's Web API for every owned game. With `quiet` only errors are reported.
+    Q_INVOKABLE void fetchOwned(bool quiet = false);
+    // An empty key removes it. Kept in its own file that only you can read.
+    Q_INVOKABLE void setSteamKey(const QString &key);
+
+    // Plays a game, or has Steam install it. Returns "" when started, "notExecutable" when
+    // the file first needs permission to run, or "error" (after failed() with the reason).
+    Q_INVOKABLE QString play(const QString &id);
+    Q_INVOKABLE void stop(const QString &id); // own games
+    Q_INVOKABLE bool makeExecutable(const QString &id);
+
+    Q_INVOKABLE void setFavorite(const QString &id, bool on);
+    Q_INVOKABLE void setHidden(const QString &id, bool on);
+    // Adds an own game, or changes it when `id` is given. Fields: path, name, options, cover.
+    // Returns its id, or "" when the fields aren't usable.
+    Q_INVOKABLE QString saveOwn(const QString &id, const QVariantMap &fields);
+    Q_INVOKABLE void removeOwn(const QString &id);
+    Q_INVOKABLE void openFolder(const QString &id);
+    Q_INVOKABLE static QString nameFromPath(const QString &path);
+    Q_INVOKABLE static bool isWindowsProgram(const QString &path);
+
+    // Playtime. Called with what is running now and the seconds passed since the last call
+    // (time asleep not counted). Public for the tests.
+    void track(const Processes::Running &running, qint64 now, qint64 elapsed);
+    void mergeScan(const QList<Game> &installed);
+    void mergeOwned(const QList<Game> &owned);
+
+signals:
+    void scanningChanged();
+    void steamChanged();
+    void revisionChanged();
+    void message(const QString &text);
+    void failed(const QString &text);
+
+private:
+    struct Session : Database::Session { qint64 seconds = 0; bool seenOnce = false; bool resumed = false; };
+    static Game merged(const Game &old, Game fresh);
+    void update(const Game &game);
+    void put(const QList<Game> &games);
+    void poll();
+    void flush();
+    void watchSteam();
+    QString logPath(const QString &id) const;
+
+    Database m_db;
+    GameModel m_model;
+    Steam::Install m_steam;
+    Steam::User m_user;
+    QString m_steamKey;
+    bool m_scanning = false, m_scanAgain = false, m_ready = false, m_polling = false;
+    int m_revision = 0;
+
+    QHash<QString, Session> m_sessions; // by game id
+    QHash<QString, qint64> m_starting;  // Steam games asked for, and when
+    QElapsedTimer m_clock;              // monotonic, so it stands still while asleep
+    qint64 m_counted = 0;               // ms of m_clock already given to track()
+    qint64 m_lastFlush = 0;
+    QTimer m_pollTimer, m_rescanTimer;
+    QFileSystemWatcher m_watch;
+    QNetworkAccessManager m_net;
+};

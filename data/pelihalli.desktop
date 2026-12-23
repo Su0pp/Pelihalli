@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pelihalli
+GenericName=Game Library
+Comment=Your games in one library
+Exec=pelihalli
+Icon=pelihalli
+Terminal=false
+StartupWMClass=pelihalli
+Categories=Game;Qt;
+Keywords=game;steam;launcher;library;proton;controller;

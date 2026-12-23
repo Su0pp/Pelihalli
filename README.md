@@ -1,0 +1,160 @@
+<p align="center">
+  <img src="data/pelihalli.svg" width="96" alt="Pelihalli icon">
+</p>
+
+<h1 align="center">Pelihalli</h1>
+
+<p align="center">
+  A game library for Linux in Tokyo Night colours with Material&nbsp;3 Expressive shapes.<br>
+  Built with C++, Qt&nbsp;6 and QML.
+</p>
+
+Pelihalli (Finnish for *arcade*) shows your Steam games and games you add yourself in one
+library, starts them, and keeps track of how long you've played. Every menu works with a
+controller, a keyboard or a mouse.
+
+## Features
+
+**Library**
+- Installed Steam games from every drive, native or Flatpak Steam, with the covers, backgrounds
+  and logos Steam has already downloaded, and any artwork you've set yourself in Steam
+- Steam games you own but haven't installed, with your own Steam Web API key
+- Your own games: programs, scripts, AppImages and Windows `.exe` files
+- Search, sorting (last played, name, most played, newly added), favourites and hidden games
+- Notices when Steam installs or removes a game
+
+**Playing**
+- Steam games start through Steam, so its own settings, overlay and cloud saves apply
+- Steam-style launch options for your own games, such as `MANGOHUD=1 gamemoderun %command% -w`
+- Windows games run with Proton through umu-launcher, each with a prefix of its own
+- Playtime for both, also when a Steam game is started outside Pelihalli. Time the computer
+  spends asleep isn't counted
+
+**Controller**
+- D-pad or left stick to move, with button hints for Xbox, PlayStation and Nintendo controllers
+- On-screen keyboard and a file picker that work without a mouse
+- Ignores the controller while another window, such as a game, has the focus
+
+**Appearance**
+- Colours that follow your wallpaper (from NewShell or hyprpaper), or plain Tokyo Night
+- Adjustable cover size and scroll speed, and a full-screen mode
+
+## Requirements
+
+- Linux
+- Qt 6.5 or newer: Qt Base (with Qt SQL and Qt Network) and Qt Declarative (Qt Quick, Quick
+  Controls, Quick Dialogs, Quick Layouts, Quick Shapes)
+- SDL 3
+- CMake 3.21 or newer and a C++20 compiler
+
+Optional, at run time:
+
+| Package | For |
+| --- | --- |
+| `steam` | Steam games |
+| `umu-launcher` | Windows games you add yourself |
+| `qt6-svg` | The window icon |
+| `qt6-imageformats` | WebP covers |
+
+## Building
+
+### Arch Linux, CachyOS
+
+```sh
+sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative qt6-svg qt6-imageformats sdl3
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/pelihalli
+```
+
+### Install
+
+```sh
+sudo cmake --install build
+```
+
+This installs the program, its desktop entry and its icon under `/usr/local` (change it with
+`-DCMAKE_INSTALL_PREFIX=/usr` when configuring). To uninstall, remove the files listed in
+`build/install_manifest.txt`.
+
+## Usage
+
+`pelihalli --fullscreen` starts in full screen.
+
+### Controls
+
+| Controller | Keyboard | Action |
+| --- | --- | --- |
+| D-pad, left stick | Arrow keys | Move |
+| A | Enter | Choose |
+| B | Esc | Back |
+| X | Ctrl+D | Favourite |
+| Y | Ctrl+F, or start typing | Search |
+| Menu | Menu | Game menu |
+| LB, RB | Ctrl+Shift+Tab, Ctrl+Tab | Previous or next page |
+| LT, RT | Page Up, Page Down | Scroll faster |
+| | Ctrl+1 … Ctrl+3, Ctrl+, | Library, Installed, Favourites, Settings |
+| | Ctrl+N | Add a game |
+| | Ctrl+R | Look for games again |
+| | F11 | Full screen |
+| | Ctrl+Q | Quit |
+
+The buttons are named after an Xbox controller; the others use the same positions, except that
+Nintendo controllers keep A as confirm.
+
+### Files
+
+| Path | What |
+| --- | --- |
+| `~/.config/pelihalli/pelihalli.conf` | Settings |
+| `~/.config/pelihalli/steam-api-key` | Your Steam Web API key, readable only by you |
+| `~/.local/share/pelihalli/library.db` | Library and playtime |
+| `~/.local/share/pelihalli/prefixes/` | Proton prefixes of Windows games |
+| `~/.local/state/pelihalli/logs/` | Output of the last run of each of your own games |
+
+Pelihalli never writes to Steam's folders.
+
+## Troubleshooting
+
+- **A game closes right after starting:** look at its log (above).
+- **Every button press counts twice, or the pointer moves with the stick:** Steam is turning the
+  controller into a mouse and keyboard. Turn off its desktop layout in Steam's controller settings.
+- **Only some covers show for games that aren't installed:** Steam downloads covers as you browse
+  your library there. Pelihalli picks them up the next time it looks for games.
+- **A session is missing from your playtime:** when Pelihalli is closed during one of your own
+  games, open it again before the game ends to have the whole session counted.
+
+## Development
+
+```
+src/          C++
+  library     the library: scanning, merging, starting games, playtime
+  steam, vdf  reading Steam's files and Web API answers
+  processes   finding running games in /proc, launch options
+  database    SQLite storage
+  input       controllers (SDL), turned into key presses
+  nav         moving the focus with the arrow keys
+  colorscheme wallpaper colours (OKLCH)
+qml/          the interface; Theme.qml holds colours, shapes and motion
+tests/        tests, with a made-up Steam folder and a virtual controller
+```
+
+```sh
+cmake -S . -B build -G Ninja -DBUILD_TESTING=ON && cmake --build build && ctest --test-dir build
+```
+
+Any control with `property bool navigable: true` can be reached with a controller without
+further wiring; `src/nav.h` explains how.
+
+## License
+
+Pelihalli is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE) as published by the Free Software Foundation, either
+version 3 of the License, or (at your option) any later version.
+
+It is distributed in the hope that it will be useful, but without any warranty; without even
+the implied warranty of merchantability or fitness for a particular purpose. See the
+[LICENSE](LICENSE) file for details.
+
+The icons in `qml/Icons.qml` come from [Material Design Icons](https://pictogrammers.com/library/mdi/)
+by Pictogrammers, under the Apache License 2.0. Pelihalli isn't affiliated with Valve.

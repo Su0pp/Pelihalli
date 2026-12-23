@@ -1,0 +1,63 @@
+cmake_minimum_required(VERSION 3.21)
+project(pelihalli VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Gui Qml Quick QuickControls2 Sql Network)
+find_package(SDL3 REQUIRED)
+qt_standard_project_setup(REQUIRES 6.5)
+
+set(core_sources
+    src/game.h
+    src/vdf.h src/vdf.cpp
+    src/steam.h src/steam.cpp
+    src/database.h src/database.cpp
+    src/processes.h src/processes.cpp
+    src/library.h src/library.cpp
+    src/nav.h src/nav.cpp
+)
+
+qt_add_executable(pelihalli
+    src/main.cpp
+    ${core_sources}
+    src/input.h src/input.cpp
+    src/filebrowser.h src/filebrowser.cpp
+    src/settings.h
+    src/artprovider.h
+    src/colorscheme.h src/colorscheme.cpp
+    src/shellstate.h src/scaledload.h
+)
+target_include_directories(pelihalli PRIVATE src)
+
+file(GLOB qml_files RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS qml/*.qml)
+set_source_files_properties(qml/Theme.qml qml/Icons.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+if(QT_KNOWN_POLICY_QTP0004)
+    qt_policy(SET QTP0004 NEW)
+endif()
+qt_add_qml_module(pelihalli URI Pelihalli VERSION 1.0 RESOURCE_PREFIX / QML_FILES ${qml_files})
+
+# The app icon, built in for the window icon (installed to the icon theme below)
+qt_add_resources(pelihalli "pelihalli_icon" PREFIX "/" FILES data/pelihalli.svg)
+
+target_compile_definitions(pelihalli PRIVATE PROJECT_VERSION_STRING="${PROJECT_VERSION}")
+target_link_libraries(pelihalli PRIVATE
+    Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Sql Qt6::Network SDL3::SDL3)
+
+include(GNUInstallDirs)
+install(TARGETS pelihalli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES data/pelihalli.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/pelihalli.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+
+option(BUILD_TESTING "Build the tests" OFF)
+if(BUILD_TESTING)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    enable_testing()
+    qt_add_executable(tst_core tests/tst_core.cpp ${core_sources})
+    target_link_libraries(tst_core PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network Qt6::Test)
+    add_test(NAME core COMMAND tst_core)
+    qt_add_executable(tst_input tests/tst_input.cpp src/input.h src/input.cpp)
+    target_link_libraries(tst_input PRIVATE Qt6::Gui Qt6::Qml Qt6::Test SDL3::SDL3)
+    add_test(NAME input COMMAND tst_input)
+    set_tests_properties(core input PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

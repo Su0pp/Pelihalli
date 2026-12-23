@@ -1,0 +1,51 @@
+#pragma once
+
+#include "game.h"
+
+#include <QByteArray>
+#include <QList>
+#include <QStringList>
+
+// Reads what Steam keeps on disk. Nothing here writes to Steam's folders.
+namespace Steam {
+
+struct Install
+{
+    QString root;          // folder holding steamapps/ and userdata/
+    bool flatpak = false;
+    bool isValid() const { return !root.isEmpty(); }
+};
+
+struct User
+{
+    QString id64;          // for the Web API
+    QString accountId;     // the folder name under userdata/
+    QString name;
+};
+
+// The first Steam installation found under `home`: native, then Flatpak.
+Install find(const QString &home);
+// The account that signed in last.
+User currentUser(const QString &root);
+// Every folder games are installed to, on all drives.
+QStringList libraryFolders(const QString &root);
+// Installed games, with playtime, last played and pictures. Leaves out Proton and runtimes.
+QList<Game> installedGames(const QString &root, const User &user);
+// Fills in playtime and last played from the account's localconfig.vdf.
+void applyPlaytime(QList<Game> &games, const QString &root, const User &user);
+// Fills in cover, hero and logo: your own from Steam's grid folder, else Steam's cache.
+void applyPictures(Game &game, const QString &root, const User &user);
+// Proton, Steam Linux Runtime and redistributables are listed like games but aren't.
+bool isTool(const QString &appId, const QString &name);
+
+// Where a game is installed inside one library folder, or "" when it isn't there.
+QString installDir(const QString &folder, const QString &appId);
+
+// The answer of IPlayerService/GetOwnedGames. `ok` is false when it isn't a list of
+// games, which is what Steam sends for a profile whose game details are private.
+QList<Game> parseOwned(const QByteArray &json, bool *ok);
+
+// The command that makes Steam run or install an app.
+QStringList command(const Install &install, const QString &verb, const QString &appId);
+
+} // namespace Steam

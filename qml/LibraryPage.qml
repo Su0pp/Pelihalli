@@ -1,0 +1,195 @@
+import QtQuick
+
+// The games as a grid of covers, with search, source and sorting in the header.
+Item {
+    id: page
+    property string title
+    property string view: "all"
+    signal openGame(string id)
+    signal gameMenu(string id, Item item, real x, real y)
+    signal addGame()
+
+    // The current card is remembered by game, because the order can change under it: a game
+    // moves to the front when it's played.
+    property string currentId
+    function select(id) { currentId = id; restore() }
+    function restore() {
+        const row = currentId === "" ? -1 : filter.rowOf(currentId)
+        if (row >= 0 && row !== grid.currentIndex) grid.currentIndex = row
+    }
+    function focusGrid() { if (grid.count > 0) grid.forceActiveFocus(); else Nav.first(page) }
+    function toggleFavorite() { if (grid.currentItem) Library.setFavorite(filter.idAt(grid.currentIndex), !grid.currentItem.favorite) }
+    function focusSearch() { search.edit() }
+    function startTyping(t) { search.startTyping(t) }
+    // Esc goes back one step: out of the search text first. False when there's nothing to undo.
+    function back() {
+        if (search.text === "") return false
+        search.text = ""
+        focusGrid()
+        return true
+    }
+
+    GameFilter {
+        id: filter
+        sourceModel: Library.games
+        view: page.view
+        source: sources.current
+        search: search.text
+        order: Settings.order
+        showHidden: Settings.showHidden
+        onLayoutChanged: Qt.callLater(page.restore)
+        onRowsInserted: Qt.callLater(page.restore)
+        onRowsMoved: Qt.callLater(page.restore)
+        onRowsRemoved: Qt.callLater(page.restore)
+    }
+
+    Item {
+        id: header
+        anchors { top: parent.top; left: parent.left; right: parent.right; topMargin: Theme.edge; rightMargin: Theme.edge }
+        height: 56
+        Column {
+            anchors { left: parent.left; verticalCenter: parent.verticalCenter; right: controls.left; rightMargin: 16 }
+            spacing: 2
+            Text {
+                text: page.title
+                color: Theme.text
+                font { family: Theme.font; pixelSize: Theme.textHeadline; weight: Font.Medium }
+            }
+            Text {
+                width: parent.width
+                text: Library.scanning && !Library.ready ? qsTr("Looking for games…")
+                    : filter.count === 1 ? qsTr("1 game") : qsTr("%1 games").arg(filter.count)
+                color: Theme.textMuted
+                elide: Text.ElideRight
+                font { family: Theme.font; pixelSize: Theme.textSmall }
+            }
+        }
+        Row {
+            id: controls
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            spacing: 10
+            Segmented {
+                id: sources
+                current: ""
+                options: [{ label: qsTr("All"), value: "" }, { label: qsTr("Steam"), value: "steam" }, { label: qsTr("My own"), value: "own" }]
+                onPicked: v => current = v
+            }
+            TextEntry {
+                id: search
+                pill: true
+                width: Math.max(180, Math.min(300, page.width - 760))
+                icon: Icons.search
+                placeholder: qsTr("Search")
+                onAccepted: page.focusGrid()
+            }
+            IconButton {
+                id: sortButton
+                icon: Icons.sort
+                tip: qsTr("Sort")
+                onClicked: sortMenu.openAt(sortButton, sortButton.width - sortMenu.width, sortButton.height + 8)
+            }
+            Button { kind: "filled"; icon: Icons.plus; text: qsTr("Add game"); onClicked: page.addGame() }
+        }
+    }
+
+    ContextMenu {
+        id: sortMenu
+        items: [["recent", qsTr("Last played")], ["name", qsTr("Name")], ["playtime", qsTr("Most played")], ["added", qsTr("Newly added")]]
+               .map(o => ({ action: o[0], text: o[1], icon: Settings.order === o[0] ? Icons.check : "" }))
+        onTriggered: a => { Settings.order = a; page.currentId = ""; grid.currentIndex = 0; grid.positionViewAtBeginning() }
+    }
+
+    GridView {
+        id: grid
+        property bool navigable: count > 0
+        property Item navItem: currentItem
+        readonly property int columns: Math.max(1, Math.floor(width / (Settings.coverSize + 24)))
+        anchors { top: header.bottom; left: parent.left; leftMargin: -12; right: parent.right; rightMargin: 8; bottom: parent.bottom }
+        topMargin: Theme.edge
+        bottomMargin: 72
+        clip: true
+        cellWidth: Math.floor(width / columns)
+        cellHeight: Math.round(Settings.coverSize * 1.5) + 72
+        model: filter
+        boundsBehavior: Flickable.StopAtBounds
+        cacheBuffer: 600
+        highlightMoveDuration: 160
+        activeFocusOnTab: true
+        // Steps keep some room above and below the current row
+        preferredHighlightBegin: 24
+        preferredHighlightEnd: height - 72
+        highlightRangeMode: GridView.ApplyRange
+
+        WheelScroll { flickable: grid }
+
+        Keys.onPressed: event => {
+            const c = currentIndex
+            let to = c
+            switch (event.key) {
+            case Qt.Key_Left: if (c % columns > 0) to = c - 1; break
+            case Qt.Key_Right: if (c % columns < columns - 1 && c < count - 1) to = c + 1; break
+            case Qt.Key_Up: if (c >= columns) to = c - columns; break
+            // The last row may be short: go to its end
+            case Qt.Key_Down: if (Math.floor(c / columns) < Math.floor((count - 1) / columns)) to = Math.min(count - 1, c + columns); break
+            case Qt.Key_PageUp: to = Math.max(c % columns, c - columns * 2); break
+            case Qt.Key_PageDown: to = Math.min(count - 1, c + columns * 2); break
+            case Qt.Key_Home: to = 0; break
+            case Qt.Key_End: to = count - 1; break
+            case Qt.Key_Return:
+            case Qt.Key_Enter: if (!event.isAutoRepeat && c >= 0) page.openGame(filter.idAt(c)); event.accepted = true; return
+            case Qt.Key_Menu: if (currentItem) page.gameMenu(filter.idAt(c), currentItem, currentItem.width / 2, 60); event.accepted = true; return
+            case Qt.Key_F13: page.toggleFavorite(); event.accepted = true; return
+            default: event.accepted = false; return
+            }
+            // Holding a direction stops at the edge instead of running into the header
+            event.accepted = to !== c || event.isAutoRepeat
+            if (to !== c) { currentIndex = to; page.currentId = filter.idAt(to) }
+        }
+
+        delegate: GameCard {
+            id: card
+            width: grid.cellWidth
+            height: grid.cellHeight
+            coverWidth: Settings.coverSize
+            current: GridView.isCurrentItem && grid.activeFocus && Input.device !== "mouse"
+            onChosen: { page.currentId = gameId; grid.currentIndex = index; grid.forceActiveFocus(); page.openGame(gameId) }
+            onMenu: (x, y) => { page.currentId = gameId; grid.currentIndex = index; grid.forceActiveFocus(); page.gameMenu(gameId, card, x, y) }
+        }
+    }
+
+    Column {
+        id: empty
+        anchors.centerIn: grid
+        width: Math.min(440, page.width - 80)
+        spacing: 16
+        visible: grid.count === 0 && Library.ready
+        readonly property bool searching: search.text !== ""
+        ExpressiveShape {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 112; height: 112
+            lobesA: 8; depthA: 0.09
+            Icon { anchors.centerIn: parent; path: empty.searching ? Icons.search : page.view === "favorites" ? Icons.star : Icons.controller; size: 48; color: Theme.primaryContainerText }
+        }
+        Text {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            text: empty.searching ? qsTr("Nothing called “%1”").arg(search.text)
+                : page.view === "favorites" ? qsTr("No favourites yet") : qsTr("No games here yet")
+            color: Theme.text
+            wrapMode: Text.Wrap
+            font { family: Theme.font; pixelSize: Theme.textHeadline }
+        }
+        Text {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            visible: !empty.searching
+            text: page.view === "favorites" ? qsTr("Press Ctrl+D or X on a game to keep it here.")
+                : Library.steamFolder === "" ? qsTr("Steam wasn't found. Install it and its games show up here automatically, or add a game of your own.")
+                : qsTr("Games you install in Steam show up here automatically. You can also add your own.")
+            color: Theme.textMuted
+            wrapMode: Text.Wrap
+            lineHeight: 1.2
+            font { family: Theme.font; pixelSize: Theme.textBody }
+        }
+    }
+}
