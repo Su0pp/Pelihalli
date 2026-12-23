@@ -12,7 +12,7 @@ Rectangle {
     readonly property bool shown: gameId !== ""
     readonly property bool own: game.source === "own"
     readonly property bool steam: game.source === "steam"
-    readonly property bool fromStore: shown && !own && !steam
+    readonly property bool fromStore: game.source === "epic" || game.source === "gog"
     readonly property var saves: Library.saves.state(gameId, Library.saves.revision)
     readonly property var job: Library.stores.jobs[gameId]
     // Soundtracks and Proton itself have nothing to start: their button opens the folder
@@ -90,7 +90,7 @@ Rectangle {
             fillMode: Image.PreserveAspectFit
             horizontalAlignment: Image.AlignLeft
             verticalAlignment: Image.AlignBottom
-            source: page.shown && page.game.logo ? "file://" + encodeURI(page.game.logo).replace(/#/g, "%23").replace(/\?/g, "%3F") : ""
+            source: page.shown ? Theme.file(page.game.logo) : ""
             sourceSize.width: 420 * Screen.devicePixelRatio
             asynchronous: true
             smooth: true
@@ -125,7 +125,7 @@ Rectangle {
                     : page.state_ === "starting" ? (page.saves.busy ? qsTr("Syncing saves…") : qsTr("Starting…"))
                     : page.state_ === "stopping" ? qsTr("Force stop")
                     : page.state_ === "running" ? (page.steam ? qsTr("Playing now") : qsTr("Stop"))
-                    : page.opens ? qsTr("Open folder") : page.game.installed ? (page.game.kind === "tool" ? qsTr("Start") : qsTr("Play")) : page.steam ? qsTr("Install in Steam") : page.game.partial ? qsTr("Continue installing") : qsTr("Install")
+                    : page.opens ? qsTr("Open folder") : page.game.installed ? (page.game.kind === "tool" ? qsTr("Start") : qsTr("Play")) : page.steam || Theme.isLauncher(page.game.source) ? qsTr("Install in %1").arg(Theme.sourceName(page.game.source)) : page.game.partial ? qsTr("Continue installing") : qsTr("Install")
                 onClicked: {
                     if (page.job) Library.stores.cancel(page.gameId)
                     else if (page.opens) Library.openFolder(page.gameId)

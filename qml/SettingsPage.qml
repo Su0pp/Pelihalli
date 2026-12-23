@@ -11,6 +11,9 @@ Flickable {
 
     signal setUpPad()
     signal findInstalled()
+    signal setUpLauncher(string source)
+    signal removeLauncher(string source)
+    signal listGames(string source)
     signal signIn(string store)
 
     function reset() { contentY = 0 }
@@ -73,6 +76,26 @@ Flickable {
 
         StoreCard { store: "epic"; accent: Theme.blue; lobes: 9; hoverLobes: 7; onSignIn: page.signIn(store) }
         StoreCard { store: "gog"; accent: Theme.purple; lobes: 6; hoverLobes: 9; onSignIn: page.signIn(store) }
+
+        Card {
+            Layout.fillWidth: true
+            title: qsTr("Other launchers")
+            subtitle: Library.umuFound ? qsTr("Their games run through them, with Proton") : qsTr("They need umu-launcher, which isn't installed")
+            icon: Icons.controller
+            accent: Theme.green
+            lobes: 7; hoverLobes: 10
+
+            Repeater {
+                model: ["ea", "ubisoft", "battlenet"]
+                LauncherRow {
+                    required property string modelData
+                    launcher: modelData
+                    onSetUp: page.setUpLauncher(launcher)
+                    onRemove: page.removeLauncher(launcher)
+                    onListGames: page.listGames(launcher)
+                }
+            }
+        }
 
         Card {
             Layout.fillWidth: true
@@ -173,7 +196,7 @@ Flickable {
             }
             SettingRow {
                 title: qsTr("Games from other launchers")
-                description: qsTr("Adds what's already installed with Heroic, Legendary, Rare, Lutris or Bottles, without downloading it again.")
+                description: qsTr("Adds what's already installed with Epic's new launcher, Heroic, Legendary, Rare, Lutris or Bottles, without downloading it again.")
                 Button { icon: Icons.search; text: qsTr("Look for games"); onClicked: page.findInstalled() }
             }
         }

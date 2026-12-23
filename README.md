@@ -22,7 +22,9 @@ controller, a keyboard or a mouse.
 - Steam games you own but haven't installed, with your own Steam Web API key
 - Your own games: programs, scripts, AppImages and Windows `.exe` files
 - Your Epic Games and GOG games
-- Games already installed with Heroic, Legendary, Rare, Lutris or Bottles, used where they are
+- Games from the EA app, Ubisoft Connect and Battle.net, run through those with Proton
+- Games already installed with Epic's own launcher for Linux, Heroic, Legendary, Rare, Lutris or
+  Bottles, used where they are
 - Search, sorting (last played, name, most played, newly added), favourites and hidden games
 - Separate views for games, soundtracks and tools, going by what Steam and its store say each
   one is. Anything can be moved by hand
@@ -160,8 +162,8 @@ What isn't supported yet:
 
 ### Games from other launchers
 
-*Look for games* in Settings, under Library, lists what's installed with Heroic, Legendary, Rare, Lutris
-and Bottles (native or Flatpak), and adds the ones you tick. For Epic Games and GOG games, sign in to
+*Look for games* in Settings, under Library, lists what's installed with Epic's new launcher, Heroic,
+Legendary, Rare, Lutris and Bottles (native or Flatpak), and adds the ones you tick. For Epic Games and GOG games, sign in to
 the store first. An Epic or GOG game that's installed some other way can be added from its *Install*
 window: choose *It's already on this computer…* and its folder.
 
@@ -172,6 +174,39 @@ window: choose *It's already on this computer…* and its folder.
 - Launch options, environment variables, playtime and the last time played are taken over.
 - Both launchers use the same files. Update a game from one of them only. Uninstalling it in Pelihalli
   deletes the game, but not the other launcher's Windows folder.
+
+Games from Epic's new launcher have their files checked once after they're added, if the launcher left no
+notes that Legendary understands. Its Linux versions of games aren't supported yet. The launcher is found
+as a normal package and as a Flatpak. As a Flatpak it only knows a stand-in for a folder you've picked for
+games; Pelihalli asks the desktop's document portal for the real one, and lets you choose it if that fails.
+
+### EA app, Ubisoft Connect and Battle.net
+
+Their games only run through these programs, so each is set up once, in Settings under *Other
+launchers*. Pelihalli downloads the installer from its maker and runs it with Proton, in a Windows folder
+of its own. Sign in and install games in the launcher's window; installed ones show up in the library
+within a minute, and start from there.
+
+Games you own but haven't installed are listed too:
+
+- **Ubisoft Connect:** by itself, once you've signed in there.
+- **EA app and Battle.net:** choose *My games* next to it in Settings. Your browser shows the list while
+  you're signed in on their site, and you copy that page to Pelihalli. Do it again after buying a game.
+
+*Install* on such a game opens the launcher with its install window for that game. The download itself is
+the launcher's: Pelihalli can't do it or show its progress.
+
+If you have one of them in Lutris, Heroic, Bottles or as a non-Steam game in Steam, choose *Look for
+games* under Library instead. It's then used where it is, with its games.
+
+- A launcher and its games share one Windows folder and one Proton version. Without a default version
+  chosen, that's the newest GE-Proton. The launchers themselves are under *Tools* in the library, with
+  their Proton version and launch options.
+- Playtime is measured while a game's own program runs, also when it was started in the launcher.
+- The launcher stays open after a game. Close it in Settings, or from its page under *Tools*.
+- Removing a launcher that Pelihalli set up deletes its Windows folder and the games in it. One from
+  another program only leaves the library.
+- Games with anti-cheat that doesn't support Linux don't run this way either.
 
 ### Cloud saves
 
@@ -207,6 +242,7 @@ All of them are free and are added in Settings.
 | `~/.local/share/pelihalli/saves/` | Copies of saves, made before syncing |
 | `~/.local/share/pelihalli/tools/` | Legendary and gogdl |
 | `~/.local/share/pelihalli/gog/` | What GOG games need for their first start, such as Visual C++ |
+| `~/.cache/pelihalli/installers/` | Installers of the EA app, Ubisoft Connect and Battle.net |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each game not from Steam, and of its first set-up |
 
 Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else there is written to.
@@ -220,6 +256,10 @@ Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else th
   menu), then *Check files*. Its logs (above) say more.
 - **Saves weren't synced:** *Cloud saves…* in the game's menu says why. The game starts with the
   saves on this computer, and it's tried again next time.
+- **The EA app, Ubisoft Connect or Battle.net doesn't open, or stays empty:** choose another Proton version
+  for it (under *Tools*, *Proton and Windows…*), and look at its log (above).
+- **A game of theirs stays at “Starting…”:** its launcher probably wants something, such as signing in or
+  an update. Look at its window.
 - **The first start takes long:** the Windows components a game needs are set up then, once.
 - **A store says its sign-in isn't accepted any more:** sign out and in again in Settings.
 - **A game has the wrong info, or none:** choose *Find the game…* in its menu.
@@ -239,7 +279,10 @@ the same way. Steam's store is also asked which of your Steam entries are soundt
 
 Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and
 saves, with your account. For an installed game, its number at the store is sent to umu-launcher's public list
-of game fixes. Nothing else is sent anywhere.
+of game fixes. Setting up the EA app, Ubisoft Connect or Battle.net downloads its installer from EA,
+Ubisoft or Blizzard. *My games* asks EA for your games with a pass that you copy from EA's site; it's used
+once, not saved, and cleared from the clipboard. Battle.net's list is copied from its site as it is.
+Nothing else is sent anywhere.
 
 ## Development
 
@@ -252,6 +295,7 @@ src/          C++
   online      info and artwork: Steam's store, SteamGridDB, IGDB
   stores      Epic Games and GOG, through Legendary and gogdl
   saves       cloud saves: which side is newer, copies, asking
+  launchers   the EA app, Ubisoft Connect and Battle.net: setting up, reading what they have
   importer    finding games other launchers have installed
   yaml        reading the files Lutris and Bottles keep
   processes   finding running games in /proc, launch options
@@ -284,5 +328,5 @@ the implied warranty of merchantability or fitness for a particular purpose. See
 
 The icons in `qml/Icons.qml` come from [Material Design Icons](https://pictogrammers.com/library/mdi/)
 by Pictogrammers, under the Apache License 2.0, and the Epic Games one from
-[Simple Icons](https://simpleicons.org) (CC0). Pelihalli isn't affiliated with Valve, Epic Games, GOG,
-SteamGridDB or IGDB.
+[Simple Icons](https://simpleicons.org) (CC0), as do those of EA, Ubisoft and Battle.net. Pelihalli isn't
+affiliated with Valve, Epic Games, GOG, EA, Ubisoft, Blizzard, SteamGridDB or IGDB.

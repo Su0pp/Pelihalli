@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.6.0 LANGUAGES CXX)
+project(pelihalli VERSION 0.8.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Gui Qml Quick QuickControls2 Sql Network)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Gui Qml Quick QuickControls2 Sql Network DBus)
 find_package(SDL3 REQUIRED)
 qt_standard_project_setup(REQUIRES 6.5)
 
@@ -23,6 +23,7 @@ set(core_sources
     src/saves.h src/saves.cpp
     src/importer.h src/importer.cpp
     src/yaml.h src/yaml.cpp
+    src/launchers.h src/launchers.cpp
     src/nav.h src/nav.cpp
 )
 
@@ -50,7 +51,7 @@ qt_add_resources(pelihalli "pelihalli_icon" PREFIX "/" FILES data/pelihalli.svg)
 
 target_compile_definitions(pelihalli PRIVATE PROJECT_VERSION_STRING="${PROJECT_VERSION}")
 target_link_libraries(pelihalli PRIVATE
-    Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Sql Qt6::Network SDL3::SDL3)
+    Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Sql Qt6::Network Qt6::DBus SDL3::SDL3)
 
 include(GNUInstallDirs)
 install(TARGETS pelihalli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -62,13 +63,13 @@ if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     enable_testing()
     qt_add_executable(tst_core tests/tst_core.cpp ${core_sources})
-    target_link_libraries(tst_core PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network Qt6::Test)
+    target_link_libraries(tst_core PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network Qt6::DBus Qt6::Test)
     add_test(NAME core COMMAND tst_core)
     qt_add_executable(tst_input tests/tst_input.cpp src/input.h src/input.cpp src/calibration.h src/calibration.cpp)
     target_link_libraries(tst_input PRIVATE Qt6::Gui Qt6::Qml Qt6::Test SDL3::SDL3)
     add_test(NAME input COMMAND tst_input)
     qt_add_executable(tst_stores tests/tst_stores.cpp ${core_sources})
-    target_link_libraries(tst_stores PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network Qt6::Test)
+    target_link_libraries(tst_stores PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network Qt6::DBus Qt6::Test)
     target_compile_definitions(tst_stores PRIVATE STAND_INS="${CMAKE_CURRENT_SOURCE_DIR}/tests/stand-ins")
     add_test(NAME stores COMMAND tst_stores)
     set_tests_properties(core input stores PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

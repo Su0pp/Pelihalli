@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSettings>
+#include <QDBusConnection>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSqlDatabase>
@@ -21,6 +22,17 @@ using namespace Qt::StringLiterals;
 
 // Epic and GOG, with the stand-ins in tests/stand-ins for the two programs and a small server
 // for GOG's lists.
+// Answers like the document portal
+class Documents : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.Documents")
+public:
+    QString folder;
+public slots:
+    QByteArray Info(const QString &number) { return number == u"Plm_1"_s ? folder.toUtf8() + '\0' : QByteArray(); }
+};
+
 class TestStores : public QObject
 {
     Q_OBJECT
@@ -702,6 +714,23 @@ private slots:
         write(bottle + "/system.reg"_L1, "WINE REGISTRY Version 2\n#arch=win32\n"); // of no use to Proton
         write(bottle + "/bottle.yml"_L1, "Arch: win32\nExternal_Programs:\n  0f1e:\n    arguments: ''\n    executable: p.exe\n    name: Puzzle\n    path: " + bottle.toUtf8() + "/drive_c/Puzzle/p.exe\nName: Games\n");
 
+        // Epic's launcher of 2026: a log, where the last line about an installation counts
+        const QString epic = h + "/.var/app/com.epicgames.launcher/data/com.epicgames.eglv2"_L1; // Flathub's
+        write(h + "/Games/OrbitCargo/Binaries/Fern.exe"_L1, "MZ");
+        write(h + "/Games/OrbitCargo/.egstore/x"_L1, "");
+        write(epic + "/compat/compatdata/77aa/pfx/drive_c/x"_L1, "");
+        const QByteArray at = "\"dir\":\"" + H + "/Games/OrbitCargo\"";
+        write(epic + "/installations.jsonl"_L1, "{\"version\":1,\"writtenAt\":\"2026-12-01T00:00:00Z\",\"entries\":4}\n"
+              "{\"installationId\":\"away\",\"complete\":true,\"platform\":\"Windows\",\"artifactId\":\"Away\",\"dir\":\"/run/user/1/doc/ab12/Away\"}\n"
+              "{\"installationId\":\"native\",\"complete\":true,\"platform\":\"Linux\",\"artifactId\":\"Native\",\"dir\":\"/nowhere/Penguin\"}\n"
+              "{\"installationId\":\"77AA\",\"complete\":false,\"platform\":\"Windows\",\"itemId\":\"i1\",\"artifactId\":\"0a1b2c\"," + at + "}\n"
+              "{\"installationId\":\"77AA\",\"complete\":true,\"platform\":\"Windows\",\"itemId\":\"i1\",\"artifactId\":\"0a1b2c\"," + at + "}\n"
+              "{\"installationId\":\"dlc\",\"parentInstallationId\":\"77AA\",\"complete\":true,\"platform\":\"Windows\",\"artifactId\":\"dlc\"," + at + "}\n"
+              "{\"installationId\":\"half\",\"complete\":false,\"platform\":\"Windows\",\"artifactId\":\"half\"," + at + "}\n"
+              "{\"installationId\":\"gone\",\"complete\":true,\"platform\":\"Windows\",\"artifactId\":\"Madcap\"," + at + "}\n"
+              "{\"installationId\":\"gone\",\"deleted\":true}\n{\"installationId\":\"cut o");
+        write(epic + "/cache/prod/catalog-cache.json"_L1, R"({"items":{"i1":{"item":{"title":"Orbit Cargo"}}}})");
+
         Library lib;
         QTRY_VERIFY(lib.ready());
         Stores *s = lib.stores();
@@ -713,7 +742,10 @@ private slots:
             return out;
         };
         auto first = found();
-        QCOMPARE(QSet<QString>(first.keyBegin(), first.keyEnd()), QSet<QString>({ u"Fern Hollow"_s, u"Lantern Bay"_s, u"Tiny Tool"_s, u"Old Mill"_s, u"Native Thing"_s, u"Puzzle"_s }));
+        QCOMPARE(QSet<QString>(first.keyBegin(), first.keyEnd()), QSet<QString>({ u"Fern Hollow"_s, u"Lantern Bay"_s, u"Tiny Tool"_s, u"Old Mill"_s, u"Native Thing"_s, u"Puzzle"_s, u"Orbit Cargo"_s, u"Away"_s, u"Penguin"_s }));
+        QVERIFY(first[u"Away"_s][u"lost"_s].toBool() && !first[u"Away"_s][u"problem"_s].toString().isEmpty());
+        QVERIFY(!first[u"Penguin"_s][u"lost"_s].toBool());
+        QVERIFY(first[u"Penguin"_s][u"problem"_s].toString().contains("Linux"_L1));
         QVERIFY(first[u"Fern Hollow"_s][u"problem"_s].toString().contains("Sign in"_L1));
         QVERIFY(first[u"Tiny Tool"_s][u"problem"_s].toString().isEmpty());
         QVERIFY(!first[u"Puzzle"_s][u"keeps"_s].toBool());
@@ -724,6 +756,8 @@ private slots:
         QTRY_VERIFY(!s->accounts()[u"gog"_s].toMap()[u"listing"_s].toBool() && !s->accounts()[u"epic"_s].toMap()[u"listing"_s].toBool());
         first = found();
         QStringList keys;
+        first.remove(u"Away"_s);
+        first.remove(u"Penguin"_s);
         for (const QVariantMap &f : std::as_const(first)) {
             QVERIFY2(f[u"problem"_s].toString().isEmpty(), qPrintable(f[u"problem"_s].toString()));
             keys << f[u"key"_s].toString();
@@ -732,7 +766,11 @@ private slots:
         lib.importFound(keys);
         QVERIFY2(failed.isEmpty(), qPrintable(text(failed)));
         QCOMPARE(text(message), u"6 games were added"_s);
-        QCOMPARE(found().size(), 0);
+        QTRY_VERIFY(game(lib, "epic:0a1b2c")->installed); // Legendary looked into the folder
+        QTRY_VERIFY(s->jobs().isEmpty());
+        QCOMPARE(game(lib, "epic:0a1b2c")->path, h + "/Games/OrbitCargo"_L1);
+        QCOMPARE(game(lib, "epic:0a1b2c")->prefix, epic + "/compat/compatdata/77aa/pfx"_L1);
+        QCOMPARE(found().size(), 2); // the two that can't be added
 
         const Game *g = game(lib, "epic:Fern");
         QVERIFY(g->installed);
@@ -743,7 +781,7 @@ private slots:
         QCOMPARE(g->lastPlayed, QDateTime(QDate(2026, 2, 3), QTime(10, 0), QTimeZone::UTC).toSecsSinceEpoch());
         const QString mine = h + "/.config/pelihalli/epic"_L1;
         const QJsonObject installed = QJsonDocument::fromJson(read(mine + "/installed.json"_L1)).object();
-        QCOMPARE(installed.keys(), QStringList({ u"Fern"_s, u"FernDlc"_s }));
+        QCOMPARE(installed.keys(), QStringList({ u"0a1b2c"_s, u"Fern"_s, u"FernDlc"_s }));
         QVERIFY(!installed[u"Fern"_s].toObject().contains("save_path"_L1));
         QVERIFY(QFile::exists(mine + "/manifests/Fern_1.0.manifest"_L1));
         QCOMPARE(read(theirs), list); // Heroic's own files are as they were
@@ -809,6 +847,276 @@ private slots:
         QVERIFY(s->history().size() < past);
         s->signOut(u"epic"_s);
         s->signOut(u"gog"_s);
+    }
+
+    // Epic's launcher in a sandbox only knows a stand-in for the folder that was picked
+    void sandboxedFolders()
+    {
+        const QByteArrayList names{ "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME" };
+        QByteArrayList before;
+        for (const QByteArray &n : names)
+            before << qgetenv(n);
+        const auto restore = qScopeGuard([&] { for (int i = 0; i < names.size(); ++i) qputenv(names[i], before[i]); });
+        const QString h = home("/fourth");
+        for (int i = 0; i < names.size(); ++i)
+            qputenv(names[i], (h + QStringList{ QString(), u"/.local/share"_s, u"/.config"_s, u"/.local/state"_s }[i]).toUtf8());
+
+        const QString epic = h + "/.var/app/com.epicgames.launcher/data/com.epicgames.eglv2"_L1;
+        auto line = [](const QByteArray &id, const QByteArray &dir) {
+            return "{\"installationId\":\"" + id + "\",\"complete\":true,\"platform\":\"Windows\",\"artifactId\":\"" + id + "\",\"dir\":\"" + dir + "\"}\n";
+        };
+        write(epic + "/installations.jsonl"_L1, line("asked", "/run/flatpak/doc/Plm_1/epic games/Asked") + line("searched", "/run/user/1000/doc/gone/epicgames/Searched")
+              + line("lost", "/run/user/1000/doc/gone/epicgames/Lost"));
+        write(h + "/Disk/epic games/Asked/a.exe"_L1, "MZ");
+        write(h + "/Games/epicgames/Searched/.egstore/searched.manifest"_L1, "");
+        write(h + "/Games/epicgames/Lost/x"_L1, ""); // nothing says that this is it
+
+        auto paths = [] {
+            QHash<QString, QString> out;
+            for (const Importer::Found &f : Importer::find())
+                out.insert(f.sourceId, f.lost ? QString() : f.path);
+            return out;
+        };
+        QCOMPARE(paths()[u"searched"_s], h + "/Games/epicgames/Searched"_L1);
+        QVERIFY(paths()[u"lost"_s].isEmpty());
+
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        for (const QVariant &v : lib.findInstalled())
+            if (v.toMap()[u"name"_s] == u"Lost"_s)
+                lib.placeFound(v.toMap()[u"key"_s].toString(), h + "/Games/epicgames/Lost/"_L1);
+        bool placed = false;
+        for (const QVariant &v : lib.findInstalled())
+            placed |= v.toMap()[u"path"_s] == h + "/Games/epicgames/Lost"_L1 && !v.toMap()[u"lost"_s].toBool();
+        QVERIFY(placed);
+
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        Documents documents;
+        documents.folder = h + "/Disk/epic games"_L1;
+        if (!bus.registerObject(u"/org/freedesktop/portal/documents"_s, &documents, QDBusConnection::ExportAllSlots) || !bus.registerService(u"org.freedesktop.portal.Documents"_s))
+            QSKIP("needs a session bus of its own, as from dbus-run-session");
+        QCOMPARE(paths()[u"asked"_s], h + "/Disk/epic games/Asked"_L1);
+        bus.unregisterService(u"org.freedesktop.portal.Documents"_s);
+    }
+
+    // The EA app, Ubisoft Connect and Battle.net, with files as those keep them
+    void launchers()
+    {
+        const QByteArrayList names{ "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME" };
+        QByteArrayList before;
+        for (const QByteArray &n : names)
+            before << qgetenv(n);
+        const auto restore = qScopeGuard([&] { for (int i = 0; i < names.size(); ++i) qputenv(names[i], before[i]); qunsetenv("PELIHALLI_LAUNCHERS_API"); });
+        const QString h = home("/third");
+        for (int i = 0; i < names.size(); ++i)
+            qputenv(names[i], (h + QStringList{ QString(), u"/.local/share"_s, u"/.config"_s, u"/.local/state"_s, u"/.cache"_s }[i]).toUtf8());
+        QDir().mkpath(h);
+
+        QTcpServer web;
+        QVERIFY(web.listen(QHostAddress::LocalHost));
+        connect(&web, &QTcpServer::newConnection, &web, [&web] {
+            QTcpSocket *s = web.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [s] {
+                QByteArray asked = s->property("asked").toByteArray() + s->readAll();
+                s->setProperty("asked", asked);
+                if (asked.contains("POST /graphql")) {
+                    const qsizetype head = asked.indexOf("\r\n\r\n"), size = asked.mid(asked.toLower().indexOf("content-length:") + 15, 8).split('\r').first().trimmed().toInt();
+                    if (head < 0 || asked.size() < head + 4 + size)
+                        return;
+                    const bool known = asked.contains("Bearer QVQ0OjEuMDozLjA6Good.pass-1"), second = asked.contains("\"next\":\"p2\"");
+                    const QByteArray body = !known ? "{}" : asked.contains("getEntitlements")
+                        ? (second ? R"({"data":{"me":{"ownedGameProducts":{"next":null,"items":[{"originOfferId":"OFR.3","product":{"baseItem":{"gameType":"BASE_GAME"}}}]}}}})"
+                                  : R"({"data":{"me":{"ownedGameProducts":{"next":"p2","items":[{"originOfferId":"OFR.1","product":{"baseItem":{"gameType":"BASE_GAME"}}},{"originOfferId":"OFR.2","product":{"baseItem":{"gameType":"DLC"}}},{"originOfferId":"OFR.4","product":null}]}}}})")
+                        : R"({"data":{"legacyOffers":[{"offerId":"OFR.1","contentId":"1002"},{"offerId":"OFR.3","contentId":"77"},null],"gameProducts":{"items":[{"originOfferId":"OFR.1","baseItem":{"title":"Star Harbour Deluxe","packArt":{"largestImage":{"path":"https://x/s.jpg"}}}},{"originOfferId":"OFR.3","baseItem":{"title":"Tin Soldiers™","packArt":{"largestImage":{"path":"https://x/t.jpg"}},"keyArt":null}}]}}})";
+                    s->write((known ? "HTTP/1.1 200 OK" : "HTTP/1.1 401 No") + QByteArray("\r\nConnection: close\r\nContent-Length: ") + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                    s->disconnectFromHost();
+                    return;
+                }
+                const QByteArray body = asked.contains("GET /battlenet") ? "<html>Sign in to this network" : "MZ installer";
+                s->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                s->disconnectFromHost();
+            });
+        });
+        qputenv("PELIHALLI_LAUNCHERS_API", "http:/""/127.0.0.1:" + QByteArray::number(web.serverPort()));
+
+        // EA's installer leaves its program in a folder named after the version. Told to start a game, it
+        // stays open and the game runs beside it, under its Windows name.
+        write(home("/bin/umu-run"), R"(#!/bin/bash
+echo "$PROTON_VERB|$PROTONPATH|$WINEPREFIX|$*" >> "$HOME/umu.log"
+case "$*" in
+*EAappInstaller.exe*) d="$WINEPREFIX/drive_c/Program Files/Electronic Arts/EA Desktop/13.5/EA Desktop"; mkdir -p "$d"; touch "$d/EALauncher.exe"; exit;;
+*launch*) (unset PELIHALLI_SESSION; exec -a 'C:\Program Files\EA Games\Star Harbour\bin\Star.exe' sleep 60) & ;;
+esac
+sleep 60
+)");
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        QSignalSpy failed(&lib, &Library::failed);
+        auto state = [&](const QString &l) { return lib.launchers()->list()[l].toMap()[u"state"_s].toString(); };
+        QCOMPARE(state(u"ea"_s), u"none"_s);
+
+        lib.launchers()->setUp(u"battlenet"_s); // not an installer
+        QTRY_COMPARE(failed.count(), 1);
+        QCOMPARE(state(u"battlenet"_s), u"none"_s);
+        QVERIFY(!QFile::exists(h + "/umu.log"_L1));
+
+        lib.launchers()->setUp(u"ea"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(state(u"ea"_s), u"ready"_s, 9000);
+        const QString ea = h + "/.local/share/pelihalli/prefixes/ea-launcher"_L1;
+        QTRY_VERIFY(read(h + "/umu.log"_L1).contains("EALauncher.exe")); // opened to sign in
+        QVERIFY2(read(h + "/umu.log"_L1).startsWith("|GE-Proton|" + ea.toUtf8() + "|" + h.toUtf8() + "/.cache/pelihalli/installers/EAappInstaller.exe EAX_LAUNCH_CLIENT=0"), read(h + "/umu.log"_L1));
+        QCOMPARE(game(lib, "ea:launcher")->kind, u"tool"_s);
+        QTRY_COMPARE(lib.games()->state(u"ea:launcher"_s), u"running"_s);
+
+        // A game installed in its window
+        const QString star = ea + "/drive_c/Program Files/EA Games/Star Harbour"_L1;
+        write(star + "/__Installer/installerdata.xml"_L1, R"(<?xml version="1.0" encoding="utf-8"?><DiPManifest version="4.0"><gameTitles><gameTitle locale="de_DE">Sternenhafen</gameTitle><gameTitle locale="en_US">Star Harbour™</gameTitle></gameTitles><contentIDs><contentID>1001</contentID><contentID>1002</contentID></contentIDs></DiPManifest>)");
+        write(star + "/bin/Star.exe"_L1, "MZ");
+        lib.rescan();
+        QTRY_VERIFY(game(lib, "ea:1001"));
+        const Game *g = game(lib, "ea:1001");
+        QCOMPARE(g->name, u"Star Harbour"_s);
+        QVERIFY(g->installed);
+        QVERIFY(lib.hasSource(u"ea"_s));
+        QCOMPARE(lib.play(u"ea:1001"_s), QString());
+        QCOMPARE(lib.games()->state(u"ea:1001"_s), u"starting"_s);
+        QTRY_VERIFY(read(h + "/umu.log"_L1).contains("runinprefix|GE-Proton|" + ea.toUtf8() + "|"));
+        QVERIFY(read(h + "/umu.log"_L1).contains("EALauncher.exe origin2:/""/game/launch?offerIds=1001,1002&autoDownload=1"));
+        QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"ea:1001"_s), u"running"_s, 9000);
+        QTRY_VERIFY_WITH_TIMEOUT(game(lib, "ea:1001")->playtime > 0, 9000);
+        lib.stop(u"ea:1001"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"ea:1001"_s), QString(), 9000);
+        QCOMPARE(lib.games()->state(u"ea:launcher"_s), u"running"_s); // that one stays
+        lib.stop(u"ea:launcher"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"ea:launcher"_s), QString(), 9000);
+
+        // The games you own at EA
+        QVERIFY(!lib.launchers()->takeList(u"ea"_s, u"{\"error\":\"login_required\"}"_s));
+        failed.clear();
+        QVERIFY(lib.launchers()->takeList(u"ea"_s, u"{\"access_token\":\"QVQ0OjEuMDozLjA6Old.pass-1\",\"expires_in\":\"14399\"}"_s));
+        QTRY_COMPARE(failed.count(), 1);
+        QVERIFY(!lib.launchers()->takeList(u"ea"_s, QString()));
+        QVERIFY(lib.launchers()->takeList(u"ea"_s, u"access_token\t\"QVQ0OjEuMDozLjA6Good.pass-1\"\ntoken_type\t\"Bearer\""_s)); // as Firefox shows it
+        QTRY_VERIFY(game(lib, "ea:77"));
+        g = game(lib, "ea:77");
+        QCOMPARE(g->name, u"Tin Soldiers"_s);
+        QVERIFY(!g->installed && !g->absent);
+        QCOMPARE(detailsOf(*g)[u"cover"_s].toString(), u"https:/""/x/t.jpg"_s);
+        QCOMPARE(Launchers::arguments(*g, true), QStringList{ u"origin2:/""/game/launch?offerIds=77&autoDownload=1"_s });
+        QVERIFY(!game(lib, "ea:1002")); // that's the installed one, by its second number
+        QVERIFY(game(lib, "ea:1001")->installed);
+        for (const QString &f : { h + "/.local/share/pelihalli/launchers/ea.json"_L1, h + "/.config/pelihalli/pelihalli.conf"_L1 })
+            QVERIFY(!read(f).contains("Good.pass"));
+
+        // Its Proton is the launcher's
+        lib.setProton(u"ea:1001"_s, u"UMU-Proton"_s);
+        QCOMPARE(game(lib, "ea:launcher")->proton, u"UMU-Proton"_s);
+        QCOMPARE(lib.get(u"ea:1001"_s)[u"proton"_s].toString(), u"UMU-Proton"_s);
+
+        // Ubisoft Connect from Bottles
+        auto number = [](quint64 v) { QByteArray out; do { out += char((v & 0x7f) | (v > 0x7f ? 0x80 : 0)); v >>= 7; } while (v); return out; };
+        auto num = [&](int field, quint64 v) { return number(quint64(field) << 3) + number(v); };
+        auto bytes = [&](int field, const QByteArray &b) { return number(quint64(field) << 3 | 2) + number(quint64(b.size())) + b; };
+        const QString bottle = h + "/.local/share/bottles/bottles/Ubi"_L1, connectFolder = bottle + "/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher"_L1;
+        write(connectFolder + "/UbisoftConnect.exe"_L1, "MZ");
+        write(bottle + "/bottle.yml"_L1, "Arch: win64\nExternal_Programs:\n  a:\n    executable: UbisoftConnect.exe\n    name: Ubi\n    path: " + (connectFolder + "/UbisoftConnect.exe"_L1).toUtf8() + "\n");
+        write(connectFolder + "/games/Ember Isles/Ember.exe"_L1, "MZ");
+        write(bottle + "/system.reg"_L1, "WINE REGISTRY Version 2\n#arch=win64\n\n[Software\\\\Wow6432Node\\\\Ubisoft\\\\Launcher\\\\Installs\\\\720] 1700000000\n#time=1\n"
+              "\"InstallDir\"=\"C:/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/games/ember isles/\"\n\n[Software\\\\Other] 1\n\"Path\"=\"C:\\\\x\"\n");
+        auto config = [&](quint64 id, const QByteArray &yaml) { return bytes(1, num(1, id) + num(2, id) + bytes(3, yaml)); };
+        write(connectFolder + "/cache/configuration/configurations"_L1,
+              config(720, "version: 2.0\nroot:\n  name: l1\n  start_game:\n    online: x\nlocalizations:\n  default:\n    l1: \"Ember Isles\"\n")
+              + config(300, "root:\n  name: 'Salt''s Edge'\n  start_game:\n    online: x\n")
+              + config(301, "root:\n  name: Salt Edge Season Pass\n  is_dlc: yes\n  start_game:\n    x: y\n")
+              + config(302, "root:\n  name: Not Yours\n  start_game:\n    x: y\n")
+              + config(70000, "root:\n  name: On Steam\n  start_game:\n    steam:\n      steam_app_id: 1\n"));
+        write(connectFolder + "/cache/ownership/some-id"_L1, QByteArray(0x108, 'x') + bytes(1, num(1, 720)) + bytes(1, num(1, 300) + num(2, 300)) + bytes(1, num(1, 301)) + bytes(1, num(1, 70000)));
+
+        // Battle.net in Steam's folder for a non-Steam game
+        const QString steam = h + "/.local/share/Steam"_L1, bnet = steam + "/steamapps/compatdata/3000000000/pfx"_L1;
+        write(steam + "/steamapps/libraryfolders.vdf"_L1, "\"libraryfolders\"\n{\n}\n");
+        write(steam + "/config/loginusers.vdf"_L1, "\"users\"\n{\n}\n");
+        write(bnet + "/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"_L1, "MZ");
+        write(steam + "/steamapps/compatdata/400/pfx/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"_L1, "MZ"); // belongs to a Steam game
+        write(bnet + "/drive_c/Program Files (x86)/World of Warcraft/_retail_/Wow.exe"_L1, "MZ");
+        auto product = [&](const QByteArray &code, const QByteArray &path, bool done) {
+            return bytes(1, bytes(1, code + "_uid") + bytes(2, code) + bytes(3, bytes(1, path) + bytes(2, "eu")) + bytes(4, bytes(1, num(1, done) + num(2, done) + bytes(7, "11.0"))));
+        };
+        write(bnet + "/drive_c/ProgramData/Battle.net/Agent/product.db"_L1, product("agent", "C:/ProgramData/Battle.net/Agent", true)
+              + product("wow", "C:/Program Files (x86)/World of Warcraft", true) + product("fenris", "C:/Program Files (x86)/Diablo IV", false));
+
+        QStringList keys;
+        for (const QVariant &v : lib.findInstalled()) {
+            QVERIFY2(v.toMap()[u"problem"_s].toString().isEmpty(), qPrintable(v.toMap()[u"problem"_s].toString()));
+            keys << v.toMap()[u"key"_s].toString();
+        }
+        QCOMPARE(keys.size(), 2);
+        lib.importFound(keys);
+        QTRY_VERIFY(game(lib, "ubisoft:720") && game(lib, "battlenet:wow"));
+        g = game(lib, "ubisoft:720");
+        QCOMPARE(g->name, u"Ember Isles"_s);
+        QCOMPARE(g->path, connectFolder + "/games/Ember Isles"_L1);
+        QCOMPARE(g->prefix, bottle);
+        QCOMPARE(game(lib, "ubisoft:300")->name, u"Salt's Edge"_s); // owned, not installed
+        QVERIFY(!game(lib, "ubisoft:300")->installed);
+        for (const char *no : { "ubisoft:301", "ubisoft:302", "ubisoft:70000", "battlenet:fenris", "battlenet:agent" })
+            QVERIFY2(!game(lib, no), no);
+        g = game(lib, "battlenet:wow");
+        QCOMPARE(g->name, u"World of Warcraft"_s);
+        QCOMPARE(g->path, bnet + "/drive_c/Program Files (x86)/World of Warcraft/_retail_"_L1);
+        QCOMPARE(Launchers::arguments(*g, false), QStringList{ u"--exec=launch WoW"_s });
+        QCOMPARE(lib.launchers()->list()[u"ubisoft"_s].toMap()[u"own"_s].toBool(), false);
+        QCOMPARE(lib.launchers()->list()[u"ea"_s].toMap()[u"own"_s].toBool(), true);
+
+        // The games you own at Battle.net: the number is the code, so ones it doesn't know work as well
+        QVERIFY(!lib.launchers()->takeList(u"battlenet"_s, u"<html>Log in"_s));
+        QVERIFY(lib.launchers()->takeList(u"battlenet"_s, uR"({"gameAccounts":[{"titleId":5730135,"localizedGameName":"World of Warcraft®"},{"titleId":5730135,"localizedGameName":"World of Warcraft®"},{"titleId":4613486,"localizedGameName":"Diablo IV"},{"titleId":1514882113,"localizedGameName":"Something New™"},{"titleId":3,"localizedGameName":"?"}]})"_s));
+        QTRY_VERIFY(game(lib, "battlenet:fenris") && !game(lib, "battlenet:fenris")->absent);
+        QVERIFY(game(lib, "battlenet:wow")->installed);
+        QCOMPARE(Launchers::arguments(*game(lib, "battlenet:fenris"), true), QStringList{ u"--exec=install Fen"_s });
+        QCOMPARE(game(lib, "battlenet:zkda")->name, u"Something New"_s);
+        QCOMPARE(Launchers::arguments(*game(lib, "battlenet:zkda"), true), QStringList{ u"--exec=install ZKDA"_s });
+        QVERIFY(lib.launchers()->takeList(u"battlenet"_s, u"gameAccounts\t\n0\t\ntitleId\t17459\nlocalizedGameName\t\"Diablo III\"\n1\t\ntitleId\t21298\nlocalizedGameName\t\"StarCraft II\"\n"_s));
+        QTRY_VERIFY(game(lib, "battlenet:d3") && game(lib, "battlenet:s2") && game(lib, "battlenet:zkda")->absent);
+
+        // Installing opens the launcher's own window for it
+        QCOMPARE(lib.play(u"ubisoft:300"_s), QString());
+        QTRY_VERIFY(read(h + "/umu.log"_L1).contains("UbisoftConnect.exe uplay:/""/install/300"));
+        QCOMPARE(lib.games()->state(u"ubisoft:300"_s), QString());
+        lib.stop(u"ubisoft:launcher"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"ubisoft:launcher"_s), QString(), 9000);
+
+        // Removing one that another program set up leaves everything where it is, ours is deleted
+        lib.removeLauncher(u"ubisoft"_s, true);
+        QCOMPARE(state(u"ubisoft"_s), u"none"_s);
+        QVERIFY(!lib.hasSource(u"ubisoft"_s));
+        QTest::qWait(200);
+        QVERIFY(QFile::exists(connectFolder + "/UbisoftConnect.exe"_L1));
+        lib.removeLauncher(u"ea"_s, true);
+        QTRY_VERIFY(!QFile::exists(ea));
+        QVERIFY(!QFile::exists(h + "/.local/share/pelihalli/launchers/ea.json"_L1));
+        QVERIFY(game(lib, "ea:77")->absent);
+        QVERIFY(game(lib, "ea:1001")->playtime > 0); // for when it's back
+    }
+
+    // Files of the launchers that are cut off or something else entirely
+    void launchersOddFiles()
+    {
+        QTemporaryDir dir;
+        const QString p = dir.path(), bnet = p + "/drive_c/ProgramData/Battle.net/Agent/product.db"_L1,
+                      ubi = p + "/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/cache/"_L1;
+        for (const QByteArray &data : { QByteArray(), QByteArray("\x0a"), QByteArray("\x0a\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"), QByteArray(5000, '\x0a'), QByteArray(300, '\xff'), QByteArray("\x0a\x05\x12", 3) }) {
+            write(bnet, data);
+            write(ubi + "configuration/configurations"_L1, data);
+            write(ubi + "ownership/x"_L1, data);
+            write(p + "/system.reg"_L1, "[" + data + "\n\"InstallDir\"=\"" + data + "\n");
+            write(p + "/drive_c/Program Files/EA Games/X/__Installer/installerdata.xml"_L1, data);
+            for (const QString &l : Launchers::ids())
+                QVERIFY(Launchers::games(l, p).isEmpty());
+        }
+        QCOMPARE(Launchers::localPath(p, u"D:\\Games"_s), QString()); // no such drive
+        QCOMPARE(Launchers::localPath(p, u"nonsense"_s), QString());
+        QCOMPARE(Launchers::localPath(p, u"C:\\Nowhere\\"_s), p + "/drive_c/Nowhere"_L1);
     }
 
     void fetchesPrograms()

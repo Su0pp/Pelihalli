@@ -3,11 +3,12 @@
 #include <QByteArray>
 #include <QString>
 
-// One entry in the library. `id` is "steam:<appid>", "epic:<app name>", "gog:<product id>" or "own:<uuid>".
+// One entry in the library. `id` is "steam:<appid>", "epic:<app name>", "gog:<product id>",
+// "ea|ubisoft|battlenet:<its id there>" (with "launcher" for the launcher itself) or "own:<uuid>".
 struct Game
 {
     QString id;
-    QString source;      // "steam", "epic", "gog" or "own"
+    QString source;      // "steam", "epic", "gog", "ea", "ubisoft", "battlenet" or "own"
     QString sourceId;    // the id its store uses
     QString name;
     QString kind = QStringLiteral("game"); // "game", "soundtrack" or "tool"
@@ -39,6 +40,9 @@ struct Game
     bool hidden = false;
 
     bool fromStore() const { return source == QLatin1String("epic") || source == QLatin1String("gog"); }
+    // Games that run through the EA app, Ubisoft Connect or Battle.net, and those programs themselves
+    bool fromLauncher() const { return source == QLatin1String("ea") || source == QLatin1String("ubisoft") || source == QLatin1String("battlenet"); }
+    bool isLauncher() const { return fromLauncher() && sourceId == QLatin1String("launcher"); }
     bool hasUpdate() const { return installed && !newest.isEmpty() && !version.isEmpty() && newest != version; }
 
     // The picture to show. `kind` is "cover", "hero" or "logo".

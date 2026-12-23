@@ -10,14 +10,16 @@ namespace Importer {
 struct Found
 {
     QString key;       // for telling them apart in one search
-    QString launcher;  // "Heroic", "Legendary", "Lutris" or "Bottles"
-    QString source;    // "epic", "gog" or "own"
+    QString launcher;  // "Heroic", "Legendary", "Rare", "Lutris", "Bottles", "Steam" or "Epic Games Launcher"
+    QString source;    // "epic", "gog", "own", or "ea", "ubisoft" and "battlenet" for those launchers themselves
     QString sourceId, name;
     QString path;      // the game's folder; for "own" its program
     QString prefix;    // the Windows folder it has been played in, when that can go on being used
     QString options, workdir, language;
-    QString config;    // where Legendary's or gogdl's notes about it are
+    QString problem;   // why it can't be added, when that's known already
+    QString config;    // where Legendary's or gogdl's notes about it are; empty when only the folder is known
     bool windows = true, dlc = false;
+    bool lost = false; // it's installed, but its folder has to be chosen
     qint64 playtime = 0, lastPlayed = 0;
 };
 

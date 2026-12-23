@@ -5,9 +5,9 @@ Item {
     id: page
     property string title
     property string view: "all"
-    property string source: "" // "", "steam", "epic", "gog" or "own"
+    property string source: "" // "", "own", or any other source
     // The stores there are games from
-    readonly property var sources: ["steam", "epic", "gog", "own"].filter(s => Library.hasSource(s, Library.revision))
+    readonly property var sources: ["steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own"].filter(s => Library.hasSource(s, Library.revision))
     readonly property string kind: kinds.current
     signal openGame(string id)
     signal gameMenu(string id, Item item, real x, real y)

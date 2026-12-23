@@ -5,6 +5,7 @@
 #include "online.h"
 #include "processes.h"
 #include "importer.h"
+#include "launchers.h"
 #include "saves.h"
 #include "steam.h"
 #include "stores.h"
@@ -59,7 +60,7 @@ class GameFilter : public QSortFilterProxyModel
     QML_ELEMENT
     // "all", "installed" or "favorites"
     Q_PROPERTY(QString view MEMBER m_view WRITE setView NOTIFY changed)
-    // "", "steam", "epic", "gog" or "own"
+    // "", "own", or any other source
     Q_PROPERTY(QString source MEMBER m_source WRITE setSource NOTIFY changed)
     // "game", "soundtrack" or "tool"
     Q_PROPERTY(QString kind MEMBER m_kind WRITE setKind NOTIFY changed)
@@ -104,6 +105,7 @@ class Library : public QObject
     Q_PROPERTY(Online *online READ online CONSTANT)
     Q_PROPERTY(Stores *stores READ stores CONSTANT)
     Q_PROPERTY(Saves *saves READ saves CONSTANT)
+    Q_PROPERTY(Launchers *launchers READ launchers CONSTANT)
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY scanningChanged) // the first scan is done
     Q_PROPERTY(QString steamFolder READ steamFolder NOTIFY steamChanged)
@@ -121,6 +123,7 @@ public:
     Online *online() { return &m_online; }
     Stores *stores() { return &m_stores; }
     Saves *saves() { return &m_saves; }
+    Launchers *launchers() { return &m_launchers; }
     // A Windows game's own Windows folder, and a small file of ours in it. Other launchers let
     // several games share one, so there the file is named after the game.
     static QString prefixOf(const Game &game);
@@ -178,10 +181,15 @@ public:
     // Games installed with Heroic, Legendary, Lutris or Bottles that aren't here yet:
     // [{ key, name, launcher, source, path, windows, keeps, problem }]. `keeps` is true when the
     // Windows folder with its saves comes along; `problem` says why one can't be added.
+    // `lost` is true when only its folder is missing: tell placeFound() where it is and search again.
     Q_INVOKABLE QVariantList findInstalled();
+    Q_INVOKABLE void placeFound(const QString &key, const QString &folder);
     // Adds the chosen ones from the last search. Nothing is moved or copied but notes about them.
     Q_INVOKABLE void importFound(const QStringList &keys);
     Q_INVOKABLE void removeOwn(const QString &id);
+    // Takes the EA app, Ubisoft Connect or Battle.net out of the library with its games. With
+    // `everything` its Windows folder is deleted too, if it's Pelihalli's.
+    Q_INVOKABLE void removeLauncher(const QString &launcher, bool everything);
     Q_INVOKABLE void openFolder(const QString &id);
     Q_INVOKABLE static QString nameFromPath(const QString &path);
     Q_INVOKABLE static bool isWindowsProgram(const QString &path);
@@ -191,6 +199,7 @@ public:
     void track(const Processes::Running &running, qint64 now, qint64 elapsed);
     void mergeScan(const QList<Game> &installed);
     void mergeOwned(const QList<Game> &owned);
+    void mergeLauncher(const QString &launcher, const QList<Game> &games);
     void mergeStore(const QString &store, const QSet<QString> &ids, const QList<Game> &games);
 
 signals:
@@ -211,6 +220,10 @@ private:
     void launch(const QString &id, const QString &token, const Stores::Launch &launch);
     void stopPreparing(const QString &id);
     bool start(const Game &game, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &env);
+    // A launcher in `prefix`, or with an empty one in Pelihalli's own folder for it
+    bool adoptLauncher(const QString &launcher, const QString &program, const QString &prefix);
+    bool startLauncher(const QString &launcher, const QStringList &arguments);
+    void scanLaunchers();
     static Game merged(const Game &old, Game fresh);
     void update(const Game &game);
     void put(const QList<Game> &games);
@@ -224,6 +237,9 @@ private:
     Online m_online{ &m_db, &m_model };
     Stores m_stores{ &m_model };
     Saves m_saves{ &m_model, &m_stores };
+    Launchers m_launchers;
+    qint64 m_launchersSeen = 0; // when their games were last looked for
+    bool m_launchersBusy = false, m_launchersAgain = false;
     Steam::Install m_steam;
     Steam::User m_user;
     QString m_steamKey;
@@ -231,9 +247,10 @@ private:
     int m_revision = 0;
 
     QList<Importer::Found> m_found;
+    QHash<QString, QString> m_places; // "epic:<id>" → the folder chosen for it
     QHash<QString, Session> m_sessions; // by game id
     QHash<QString, QString> m_preparing; // store games on their way: the session's token
-    QHash<QString, qint64> m_starting;  // Steam games asked for, and when
+    QHash<QString, qint64> m_starting;  // games asked for from Steam or a launcher, and when
     QElapsedTimer m_clock;              // monotonic, so it stands still while asleep
     qint64 m_counted = 0;               // ms of m_clock already given to track()
     qint64 m_lastFlush = 0;

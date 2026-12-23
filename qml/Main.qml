@@ -75,14 +75,32 @@ Window {
                     + (g.installed && g.windows ? " " + qsTr("Its Windows folder stays, where most games keep their saves.") : "") + " " + qsTr("The game stays in your library."),
                     g.installed ? qsTr("Uninstall") : qsTr("Delete"), () => Library.stores.uninstall(id))
     }
+    function setUpLauncher(source) {
+        const name = Theme.sourceName(source)
+        confirm.icon = Theme.sourceIcon(source)
+        confirm.accent = Theme.blue
+        confirm.ask(qsTr("Set up %1?").arg(name),
+                    qsTr("Its installer is downloaded from its maker and run with Proton, which can take several minutes. If a window opens, go through it, and sign in once %1 is open.").arg(name)
+                    + " " + qsTr("Do you have it in Lutris, Heroic, Bottles or Steam already? Then choose “Look for games” under Library instead, and its games come along."),
+                    qsTr("Set up"), () => Library.launchers.setUp(source))
+    }
+    function askRemoveLauncher(source) {
+        const name = Theme.sourceName(source), own = Library.launchers.list[source].own
+        confirm.icon = own ? Icons.trash : Icons.close
+        confirm.accent = Theme.red
+        confirm.ask(qsTr("Remove %1?").arg(name),
+                    own ? qsTr("Its Windows folder is deleted, with every game installed in it and any saves that aren't in the cloud. Games you installed on another drive stay there.")
+                        : qsTr("It and its games leave the library. Nothing is deleted: another program set it up, and it stays there."),
+                    own ? qsTr("Delete everything") : qsTr("Remove"), () => Library.removeLauncher(source, own))
+    }
     function openMenu(id, item, x, y) {
         const g = Library.get(id)
-        const own = g.source === "own", store = g.source === "epic" || g.source === "gog"
+        const own = g.source === "own", store = g.source === "epic" || g.source === "gog", through = Theme.isLauncher(g.source)
         const job = Library.stores.jobs[id], idle = !g.state && !job
         menu.gameId = id
         menu.anchor = { item: item, x: x, y: y }
         menu.items = [
-            { text: g.state ? qsTr("Playing now") : job ? qsTr("Stop") : !g.installed ? (!store ? qsTr("Install in Steam") : g.partial ? qsTr("Continue installing") : qsTr("Install…")) : g.kind === "tool" ? qsTr("Start") : qsTr("Play"), icon: job ? Icons.stop : g.installed ? Icons.play : Icons.download, action: job ? "stopJob" : "play", enabled: !g.state && (g.startable || !g.installed) },
+            { text: g.state ? qsTr("Playing now") : job ? qsTr("Stop") : !g.installed ? (!store ? qsTr("Install in %1").arg(Theme.sourceName(g.source)) : g.partial ? qsTr("Continue installing") : qsTr("Install…")) : g.kind === "tool" ? qsTr("Start") : qsTr("Play"), icon: job ? Icons.stop : g.installed ? Icons.play : Icons.download, action: job ? "stopJob" : "play", enabled: !g.state && (g.startable || !g.installed) },
             { text: g.favorite ? qsTr("Remove from favourites") : qsTr("Add to favourites"), icon: g.favorite ? Icons.star : Icons.starOutline, action: "favorite" },
             { text: g.hidden ? qsTr("Stop hiding") : qsTr("Hide"), icon: g.hidden ? Icons.eye : Icons.eyeOff, action: "hide" },
             { text: qsTr("Open folder"), icon: Icons.folder, action: "folder", enabled: !!g.installed }
@@ -96,6 +114,13 @@ Window {
                         g.installed ? [{ text: qsTr("Check files"), icon: Icons.wrench, action: "repair", enabled: idle }, { separator: true },
                                        { text: qsTr("Uninstall"), icon: Icons.trash, action: "uninstall", danger: true, enabled: idle }] : [],
                         g.partial ? [{ separator: true }, { text: qsTr("Delete the download"), icon: Icons.trash, action: "uninstall", danger: true, enabled: idle }] : [])
+                     : g.launcher ? [
+                        { text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" },
+                        { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" }, { separator: true },
+                        { text: qsTr("Remove"), icon: Icons.trash, action: "removeLauncher", danger: true, enabled: !g.state }]
+                     : through ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
+                        { text: qsTr("Open %1").arg(Theme.sourceName(g.source)), icon: Theme.sourceIcon(g.source), action: "openLauncher" },
+                        { text: qsTr("Find the game…"), icon: Icons.search, action: "match" }])
                      : own ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
                         { text: qsTr("Find the game…"), icon: Icons.search, action: "match" },
                         { text: qsTr("Edit"), icon: Icons.pencil, action: "edit" }, { separator: true },
@@ -169,6 +194,9 @@ Window {
                 onSetUpPad: padSetup.begin()
                 onFindInstalled: importDialog.ask()
                 onSignIn: store => signIn.begin(store)
+                onSetUpLauncher: source => win.setUpLauncher(source)
+                onListGames: source => ownedDialog.begin(source)
+                onRemoveLauncher: source => win.askRemoveLauncher(source)
             }
             DownloadsPage {
                 id: downloads
@@ -277,6 +305,8 @@ Window {
             case "art": artDialog.choose(id); break
             case "match": matchDialog.ask(id); break
             case "edit": gameDialog.edit(id); break
+            case "openLauncher": Library.play(g.source + ":launcher"); break
+            case "removeLauncher": win.askRemoveLauncher(g.source); break
             case "remove":
                 confirm.icon = Icons.trash
                 confirm.accent = Theme.red
@@ -306,7 +336,8 @@ Window {
     GridGameDialog { id: gridGames; onChosen: artDialog.reload() }
     SignInDialog { id: signIn }
     InstallDialog { id: installDialog; picker: files }
-    ImportDialog { id: importDialog }
+    ImportDialog { id: importDialog; picker: files }
+    OwnedDialog { id: ownedDialog }
     OptionsDialog { id: optionsDialog }
     SavesDialog { id: savesDialog }
     SavesQuestion { id: savesQuestion }

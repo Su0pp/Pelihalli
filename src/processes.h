@@ -14,10 +14,21 @@
 // started from Steam as well.
 namespace Processes {
 
+// A Windows program, seen from here
+struct Program
+{
+    qint64 pid = 0;
+    QString path; // the .exe as a path here, in lower case; Windows doesn't tell them apart
+};
+
 struct Running
 {
     QHash<QString, QList<qint64>> tokens; // session token → process ids
     QHash<QString, QList<qint64>> steam;  // app id → process ids
+    QList<Program> programs;
+
+    // The programs in a folder, without the helpers EA's games are installed with
+    QList<qint64> in(const QString &folder) const;
 };
 Running scan(const QString &proc = QStringLiteral("/proc"));
 

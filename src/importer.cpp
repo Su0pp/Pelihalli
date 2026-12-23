@@ -1,7 +1,12 @@
 #include "importer.h"
+#include "launchers.h"
+#include "steam.h"
 #include "stores.h"
 #include "yaml.h"
 
+#include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -12,6 +17,7 @@
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QStandardPaths>
+#include <QStorageInfo>
 
 using namespace Qt::StringLiterals;
 
@@ -40,6 +46,16 @@ QString quoted(const QString &s)
 // A program that turns out to be a GOG or Epic game: both leave a note in the game's folder.
 void recognise(Found &f)
 {
+    // The launchers themselves; games started through them come with the launcher
+    if (const QString launcher = Launchers::launcherOf(f.path); !launcher.isEmpty() && f.windows) {
+        f.source = launcher;
+        f.sourceId = u"launcher"_s;
+        f.name = Launchers::nameOf(launcher);
+        f.options.clear();
+        f.workdir.clear();
+        f.playtime = f.lastPlayed = 0;
+        return;
+    }
     QString at = QFileInfo(f.path).path();
     for (int i = 0; i < 5 && at.count(u'/') > 2; ++i, at = QFileInfo(at).path()) {
         for (const QString &file : QDir(at).entryList({ u"goggame-*.info"_s }, QDir::Files)) {
@@ -244,6 +260,123 @@ QList<Found> bottles(const QString &folder)
     return out;
 }
 
+// A folder picked in a sandboxed program's file dialog reaches it under a stand-in path,
+// …/doc/<number>/<name of the folder>/…, which is all it knows. The document portal knows the real one.
+// When it has forgotten, the usual places are searched for `proof`, a file in the game's folder.
+QString outside(const QString &path, const QString &proof)
+{
+    static const QRegularExpression portal(u"^/run/(?:user/\\d+|flatpak)/doc/(?:by-app/[^/]+/)?([^/]+)/(.+)$"_s);
+    const auto m = portal.match(path);
+    if (!m.hasMatch())
+        return path;
+    const QString number = m.captured(1), rest = m.captured(2), below = rest.section(u'/', 1);
+
+    QDBusMessage ask = QDBusMessage::createMethodCall(u"org.freedesktop.portal.Documents"_s, u"/org/freedesktop/portal/documents"_s,
+                                                      u"org.freedesktop.portal.Documents"_s, u"Info"_s);
+    ask << number;
+    const QDBusMessage answer = QDBusConnection::sessionBus().call(ask, QDBus::Block, 2000);
+    if (answer.type() == QDBusMessage::ReplyMessage && !answer.arguments().isEmpty()) {
+        QByteArray real = answer.arguments().first().toByteArray();
+        if (const qsizetype end = real.indexOf('\0'); end >= 0)
+            real.truncate(end);
+        const QString folder = QFile::decodeName(real);
+        if (folder.startsWith(u'/'))
+            for (const QString &p : { below.isEmpty() ? folder : folder + u'/' + below, QFileInfo(folder).path() + u'/' + rest })
+                if (QFileInfo(p).isDir())
+                    return p;
+    }
+
+    QStringList places{ QDir::homePath() };
+    for (const QFileInfo &f : QDir(QDir::homePath()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+        places << f.filePath();
+    for (const QStorageInfo &v : QStorageInfo::mountedVolumes())
+        if (v.isValid() && v.isReady() && v.device().startsWith("/dev/"))
+            places << v.rootPath();
+    for (const QString &place : std::as_const(places))
+        if (const QString p = place + u'/' + rest; QFileInfo::exists(p + u'/' + proof))
+            return p;
+    return path;
+}
+
+// The launcher Epic made in 2026, which runs on Linux itself. It keeps a log: one line for every
+// change, the last one about an installation counts.
+QList<Found> epicLauncher(const QString &folder)
+{
+    QHash<QString, QJsonObject> last;
+    QStringList order;
+    QFile f(folder + "/installations.jsonl"_L1);
+    if (!f.open(QIODevice::ReadOnly) || f.size() == 0) {
+        f.setFileName(folder + "/installations.jsonl.prev"_L1);
+        if (!f.open(QIODevice::ReadOnly))
+            return {};
+    }
+    while (!f.atEnd()) {
+        const QJsonObject o = QJsonDocument::fromJson(f.readLine()).object();
+        const QString id = o.value("installationId"_L1).toString();
+        if (id.isEmpty())
+            continue;
+        if (!last.contains(id))
+            order << id;
+        last.insert(id, o);
+    }
+    if (order.isEmpty())
+        return {};
+    const QJsonObject catalog = readJson(folder + "/cache/prod/catalog-cache.json"_L1).value("items"_L1).toObject();
+    QList<Found> out;
+    for (const QString &id : std::as_const(order)) {
+        const QJsonObject o = last.value(id);
+        if (o.value("deleted"_L1).toBool() || !o.value("complete"_L1).toBool(true) || !o.value("parentInstallationId"_L1).toString().isEmpty()
+            || o.value("isFab"_L1).toBool())
+            continue;
+        Found g;
+        g.launcher = u"Epic Games Launcher"_s;
+        g.source = u"epic"_s;
+        g.sourceId = o.value("artifactId"_L1).toString();
+        g.path = outside(o.value("dir"_L1).toString(), ".egstore/"_L1 + id + ".manifest"_L1);
+        if (o.value("platform"_L1).toString(u"Windows"_s).compare("Windows"_L1, Qt::CaseInsensitive) != 0)
+            g.problem = QCoreApplication::translate("Importer", "Its %1 version isn't supported yet").arg(o.value("platform"_L1).toString());
+        else if ((g.lost = !QFileInfo(g.path).isDir()))
+            g.problem = QCoreApplication::translate("Importer", "Its folder wasn't found. Press here to choose it");
+        g.name = catalog.value(o.value("itemId"_L1).toString()).toObject().value("item"_L1).toObject().value("title"_L1).toString();
+        if (g.name.isEmpty())
+            g.name = QFileInfo(g.path).fileName();
+        for (const char *key : { "installationId", "artifactId", "itemId" })
+            if (const QString name = o.value(QLatin1String(key)).toString(); g.prefix.isEmpty() && !name.isEmpty() && !name.contains(u'/'))
+                for (const QString &n : { name, name.toLower(), QString(name).remove(u'-').toLower() })
+                    if (g.prefix.isEmpty())
+                        g.prefix = Importer::usablePrefix(folder + "/compat/compatdata/"_L1 + n);
+        if (!g.sourceId.isEmpty())
+            out << g;
+    }
+    return out;
+}
+
+// The launchers as non-Steam games. Steam numbers those from 2^31 up; its own games with one of these
+// launchers inside have smaller numbers.
+QList<Found> besideSteam(const QString &steam)
+{
+    QList<Found> out;
+    const QString folder = steam + "/steamapps/compatdata"_L1;
+    for (const QString &name : QDir(folder).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        bool number = false;
+        const qulonglong id = name.toULongLong(&number);
+        if (number && id < (1ull << 31))
+            continue;
+        const QString prefix = Importer::usablePrefix(folder + u'/' + name);
+        for (const QString &launcher : Launchers::ids()) {
+            Found f;
+            f.path = Launchers::program(launcher, prefix);
+            if (f.path.isEmpty())
+                continue;
+            f.launcher = u"Steam"_s;
+            f.prefix = prefix;
+            recognise(f);
+            out << f;
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 QString Importer::usablePrefix(const QString &path)
@@ -283,10 +416,16 @@ QList<Found> Importer::find()
     QList<Found> out;
     out << heroic(config + "/heroic"_L1) << heroic(apps + "com.heroicgameslauncher.hgl/config/heroic"_L1);
     out << legendary(config + "/legendary"_L1, u"Legendary"_s) << legendary(apps + "io.github.dummerle.rare/config/legendary"_L1, u"Rare"_s);
+    out << epicLauncher(data + "/com.epicgames.eglv2"_L1);
+    // As a Flatpak it's packaged by several people, under names of their own
+    for (const QString &app : QDir(apps).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+        out << epicLauncher(apps + app + "/data/com.epicgames.eglv2"_L1);
     out << lutris(data + "/lutris"_L1, config + "/lutris"_L1) << lutris(apps + "net.lutris.Lutris/data/lutris"_L1, apps + "net.lutris.Lutris/config/lutris"_L1);
     out << bottles(data + "/bottles/bottles"_L1) << bottles(apps + "com.usebottles.bottles/data/bottles/bottles"_L1);
+    if (const Steam::Install steam = Steam::find(home); steam.isValid())
+        out << besideSteam(steam.root);
     // What a launcher still lists but isn't there any more, or is on a drive that isn't plugged in
-    out.removeIf([](const Found &f) { return f.name.isEmpty() || f.path.isEmpty() || !(f.source == "own"_L1 ? QFileInfo(f.path).isFile() : QFileInfo(f.path).isDir()); });
+    out.removeIf([](const Found &f) { return f.name.isEmpty() || f.path.isEmpty() || (f.problem.isEmpty() && !(f.source == "own"_L1 || f.sourceId == "launcher"_L1 ? QFileInfo(f.path).isFile() : QFileInfo(f.path).isDir())); });
     for (qsizetype i = 0; i < out.size(); ++i)
         out[i].key = QString::number(i);
     std::stable_sort(out.begin(), out.end(), [](const Found &a, const Found &b) { return a.name.localeAwareCompare(b.name) < 0; });

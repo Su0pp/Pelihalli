@@ -116,6 +116,7 @@ public:
     static Launch epicLaunch(const QByteArray &json, QString *error);
     static Launch gogLaunch(const Game &game, const QByteArray &manifest, const QByteArray &redist, const QString &redistDir, const QString &supportDir, QString *error);
     static QString findPath(const QString &base, QString relative); // Windows paths don't mind upper and lower case
+    static QString dataFolder(const QString &name);
     static QString gogBuild(const QString &folder, const QString &app); // which version is in a folder
     static bool safeToDelete(const QString &path);
     static QStringList splitArguments(const QString &line);
@@ -150,7 +151,6 @@ private:
     using Done = std::function<void(const Result &)>;
     using Json = std::function<void(int status, const QByteArray &body)>;
 
-    static QString dataFolder(const QString &name);
     static QString configFolder(const QString &store);
     static QString address(const QString &service, const QString &path);
     bool signedIn(const QString &store) const { return !m_accounts.value(store).name.isEmpty(); }

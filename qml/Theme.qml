@@ -79,8 +79,12 @@ QtObject {
     function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
 
     // Where a game comes from
-    function sourceName(s) { return ({ steam: "Steam", epic: "Epic Games", gog: "GOG" })[s] ?? qsTr("My own") }
-    function sourceIcon(s) { return ({ steam: Icons.steam, epic: Icons.epic, gog: Icons.gog })[s] ?? Icons.controller }
+    function sourceName(s) { return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", ea: "EA app", ubisoft: "Ubisoft Connect", battlenet: "Battle.net" })[s] ?? qsTr("My own") }
+    function sourceIcon(s) { return ({ steam: Icons.steam, epic: Icons.epic, gog: Icons.gog, ea: Icons.ea, ubisoft: Icons.ubisoft, battlenet: Icons.battlenet })[s] ?? Icons.controller }
+    // The EA app and the like: their games run through them
+    function isLauncher(s) { return s === "ea" || s === "ubisoft" || s === "battlenet" }
+    // A picture from the disk as it is; art() crops to fill
+    function file(path) { return path ? "file://" + encodeURI(path).replace(/#/g, "%23").replace(/\?/g, "%3F") : "" }
     // "today 14:05", "3 Dec 14:05"
     function moment(secs) {
         if (!secs) return qsTr("unknown")

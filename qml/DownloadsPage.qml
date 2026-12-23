@@ -162,8 +162,8 @@ Flickable {
                 id: logo
                 anchors { left: parent.left; top: parent.top; margins: 28 }
                 width: Math.min(300, parent.width * 0.32); height: 100
-                source: page.game.logo ? Theme.art(page.game.logo, 0) : ""
-                sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio))
+                source: Theme.file(page.game.logo)
+                sourceSize.width: 300 * Screen.devicePixelRatio
                 fillMode: Image.PreserveAspectFit
                 horizontalAlignment: Image.AlignLeft
                 asynchronous: true

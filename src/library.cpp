@@ -29,6 +29,8 @@ namespace {
 
 constexpr int idlePoll = 5000, playingPoll = 2000;
 constexpr qint64 startGrace = 90;   // seconds Steam gets to bring a game up
+constexpr qint64 launcherGrace = 600; // the others may first want to sign in, or update themselves or the game
+constexpr qint64 launcherLook = 30; // seconds between looks at what an open launcher has installed
 constexpr qint64 ownStartGrace = 6; // seconds an own game may take to show up in /proc
 
 QString dataDir() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/pelihalli"_L1; }
@@ -222,6 +224,12 @@ bool GameFilter::lessThan(const QModelIndex &a, const QModelIndex &b) const
 
 // ---- Library
 
+// These launchers get along best with GE-Proton, which has fixes for each of them
+static QString protonFor()
+{
+    return QSettings().value(u"defaultProton"_s).toString().isEmpty() ? u"GE-Proton"_s : QString();
+}
+
 // What Steam's store said settles what the files on the disk don't
 static void applyType(Game &g)
 {
@@ -229,7 +237,27 @@ static void applyType(Game &g)
         g.kind = u"soundtrack"_s;
 }
 
-Library::Library(QObject *parent) : QObject(parent)
+Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QString &launcher, const QStringList &command, const QHash<QString, QString> &extra) -> QProcess * {
+        Game g;
+        g.id = Launchers::entryId(launcher);
+        g.name = Launchers::nameOf(launcher);
+        g.proton = protonFor();
+        QProcessEnvironment env = gameEnvironment("setup-"_L1 + launcher);
+        for (auto it = extra.cbegin(); it != extra.cend(); ++it)
+            env.insert(it.key(), it.value());
+        const QString umu = prepareWindows(g, env);
+        if (umu.isEmpty())
+            return nullptr;
+        auto *p = new QProcess;
+        p->setProgram(umu);
+        p->setArguments(command);
+        p->setWorkingDirectory(QFileInfo(command.first()).absolutePath());
+        p->setProcessEnvironment(env);
+        p->setStandardInputFile(QProcess::nullDevice());
+        p->setStandardOutputFile(logPath(g.id + "-setup"_L1));
+        p->setProcessChannelMode(QProcess::MergedChannels);
+        return p;
+    })
 {
     QDir().mkpath(dataDir());
     if (!m_db.open(dataDir() + "/library.db"_L1)) {
@@ -288,6 +316,38 @@ Library::Library(QObject *parent) : QObject(parent)
     connect(&m_stores, &Stores::failed, this, &Library::failed);
     connect(&m_saves, &Saves::message, this, &Library::message);
     connect(&m_saves, &Saves::failed, this, &Library::failed);
+    connect(&m_launchers, &Launchers::message, this, &Library::message);
+    connect(&m_launchers, &Launchers::failed, this, &Library::failed);
+    connect(&m_launchers, &Launchers::owned, this, &Library::scanLaunchers);
+    connect(&m_launchers, &Launchers::installed, this, [this](const QString &launcher, const QString &program) {
+        if (!adoptLauncher(launcher, program, {}))
+            return;
+        const QString id = Launchers::entryId(launcher), token = "setup-"_L1 + launcher;
+        if (Processes::scan().tokens.contains(token)) { // its installer has opened it
+            Session s;
+            s.token = token;
+            s.gameId = id;
+            s.started = s.seen = nowSecs();
+            m_sessions.insert(id, s);
+            m_db.startSession(s);
+            m_model.setState(id, u"running"_s);
+            m_pollTimer.start(playingPoll);
+        } else {
+            startLauncher(launcher, {});
+        }
+        ++m_revision;
+        emit revisionChanged();
+        emit message(tr("%1 is set up. Sign in and install games in its window; they show up here by themselves.").arg(Launchers::nameOf(launcher)));
+    });
+    auto ready = [this] {
+        QHash<QString, bool> out;
+        for (const QString &l : Launchers::ids())
+            if (const Game *g = m_model.find(Launchers::entryId(l)); g && g->installed)
+                out.insert(l, g->prefix.isEmpty());
+        m_launchers.setReady(out);
+    };
+    ready();
+    connect(this, &Library::revisionChanged, this, ready);
     connect(&m_stores, &Stores::edited, this, &Library::update);
     connect(&m_stores, &Stores::listed, this, &Library::mergeStore);
 
@@ -314,11 +374,13 @@ QVariantMap Library::get(const QString &id, int) const
     const Game *g = m_model.find(id);
     if (!g)
         return {};
+    // Everything in a launcher's Windows folder runs with the same Proton
+    const Game *runner = g->fromLauncher() && !g->isLauncher() ? m_model.find(Launchers::entryId(g->source)) : g;
     return { { u"id"_s, g->id }, { u"source"_s, g->source }, { u"sourceId"_s, g->sourceId }, { u"name"_s, g->name },
              { u"installed"_s, g->installed }, { u"size"_s, g->size }, { u"cover"_s, g->art(u"cover") }, { u"hero"_s, g->art(u"hero") },
              { u"logo"_s, g->art(u"logo") }, { u"ownCover"_s, g->cover }, { u"path"_s, g->path }, { u"options"_s, g->options },
              { u"playtime"_s, g->playtime }, { u"lastPlayed"_s, g->lastPlayed }, { u"favorite"_s, g->favorite },
-             { u"hidden"_s, g->hidden }, { u"kind"_s, g->kind }, { u"proton"_s, g->proton },
+             { u"hidden"_s, g->hidden }, { u"kind"_s, g->kind }, { u"proton"_s, runner ? runner->proton : g->proton }, { u"launcher"_s, g->isLauncher() },
              { u"windows"_s, isWindowsGame(*g) }, { u"platform"_s, g->platform }, { u"update"_s, g->hasUpdate() },
              { u"platforms"_s, detailsOf(*g).value("platforms"_L1).toArray().toVariantList() },
              { u"partial"_s, g->fromStore() && !g->installed && !g->path.isEmpty() && QFileInfo(g->path).isDir() },
@@ -328,7 +390,7 @@ QVariantMap Library::get(const QString &id, int) const
 
 bool Library::hasSource(const QString &source, int) const
 {
-    return std::any_of(m_model.games().cbegin(), m_model.games().cend(), [&](const Game &g) { return g.source == source && (!g.absent || g.installed); });
+    return std::any_of(m_model.games().cbegin(), m_model.games().cend(), [&](const Game &g) { return g.source == source && !g.isLauncher() && (!g.absent || g.installed); });
 }
 
 QStringList Library::withUpdates(int) const
@@ -448,6 +510,172 @@ void Library::mergeStore(const QString &store, const QSet<QString> &ids, const Q
     m_online.fillIn();
 }
 
+// What a launcher has installed, and for Ubisoft also what else you own.
+void Library::mergeLauncher(const QString &launcher, const QList<Game> &games)
+{
+    QList<Game> out;
+    QSet<QString> seen;
+    for (const Game &g : games) {
+        seen.insert(g.id);
+        const Game *old = m_model.find(g.id);
+        Game next = old ? *old : g;
+        if (!old)
+            next.added = nowSecs();
+        next.name = g.name;
+        next.path = g.path;
+        next.prefix = g.prefix;
+        next.version = g.version;
+        next.platform = g.platform;
+        next.installed = g.installed;
+        if (!g.details.isEmpty())
+            next.details = g.details;
+        next.absent = false;
+        out << next;
+    }
+    for (const Game &g : m_model.games()) {
+        if (g.source != launcher || g.isLauncher() || seen.contains(g.id))
+            continue;
+        Game next = g; // uninstalled there: its playtime is kept for when it's back
+        next.installed = false;
+        next.absent = true;
+        out << next;
+    }
+    put(out);
+    m_online.fillIn();
+}
+
+void Library::scanLaunchers()
+{
+    QHash<QString, QString> prefixes;
+    for (const QString &l : Launchers::ids())
+        if (const Game *g = m_model.find(Launchers::entryId(l)); g && g->installed)
+            prefixes.insert(l, prefixOf(*g));
+    m_launchersSeen = nowSecs();
+    if (prefixes.isEmpty())
+        return;
+    if (m_launchersBusy) {
+        m_launchersAgain = true;
+        return;
+    }
+    m_launchersBusy = true;
+    QPointer<Library> self(this);
+    QThreadPool::globalInstance()->start([self, prefixes] {
+        QHash<QString, QList<Game>> found;
+        for (auto it = prefixes.cbegin(); it != prefixes.cend(); ++it)
+            if (!Launchers::program(it.key(), it.value()).isEmpty()) // not on a drive that isn't there
+                found.insert(it.key(), Launchers::games(it.key(), it.value()));
+        QMetaObject::invokeMethod(qApp, [self, found, prefixes] {
+            if (!self)
+                return;
+            self->m_launchersBusy = false;
+            for (auto it = found.cbegin(); it != found.cend(); ++it)
+                if (const Game *g = self->m_model.find(Launchers::entryId(it.key())); g && g->installed && prefixOf(*g) == prefixes.value(it.key())) // removed meanwhile
+                    self->mergeLauncher(it.key(), it.value());
+            if (std::exchange(self->m_launchersAgain, false))
+                self->scanLaunchers();
+        }, Qt::QueuedConnection);
+    });
+}
+
+bool Library::adoptLauncher(const QString &launcher, const QString &program, const QString &prefix)
+{
+    if (program.isEmpty())
+        return false;
+    const QString id = Launchers::entryId(launcher);
+    const Game *old = m_model.find(id);
+    Game g = old ? *old : Game();
+    if (!old) {
+        g.id = id;
+        g.source = launcher;
+        g.sourceId = u"launcher"_s;
+        g.kind = u"tool"_s;
+        g.added = nowSecs();
+        g.proton = protonFor();
+    }
+    g.name = Launchers::nameOf(launcher);
+    g.path = program;
+    g.prefix = prefix;
+    g.platform = u"windows"_s;
+    g.installed = true;
+    g.absent = false;
+    update(g);
+    scanLaunchers();
+    return true;
+}
+
+// Opens a launcher, or hands the open one something to do.
+bool Library::startLauncher(const QString &launcher, const QStringList &arguments)
+{
+    const QString name = Launchers::nameOf(launcher);
+    const Game *found = m_model.find(Launchers::entryId(launcher));
+    if (!found || !found->installed) {
+        emit failed(tr("%1 has to be set up first, in Settings.").arg(name));
+        return false;
+    }
+    Game g = *found;
+    const QString program = Launchers::program(launcher, prefixOf(g)); // the EA app moves when it's updated
+    if (program.isEmpty()) {
+        emit failed(tr("%1 isn't in its folder any more: %2").arg(name, prefixOf(g)));
+        return false;
+    }
+    if (g.path != program) {
+        g.path = program;
+        update(g);
+    }
+    const bool open = m_sessions.contains(g.id);
+    const QString token = open ? m_sessions.value(g.id).token : QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QProcessEnvironment env = gameEnvironment(token);
+    const QHash<QString, QString> extra = Launchers::environment(launcher);
+    for (auto it = extra.cbegin(); it != extra.cend(); ++it)
+        env.insert(it.key(), it.value());
+    // Otherwise Proton first waits for everything in the Windows folder to be closed
+    if (open)
+        env.insert(u"PROTON_VERB"_s, u"runinprefix"_s);
+    const QString umu = prepareWindows(g, env);
+    if (umu.isEmpty())
+        return false;
+    const QStringList command = QStringList{ umu, program } + arguments;
+    if (!open)
+        return start(g, token, command, QFileInfo(program).absolutePath(), env);
+    QProcess p;
+    p.setProgram(command.first());
+    p.setArguments(command.mid(1));
+    p.setWorkingDirectory(QFileInfo(program).absolutePath());
+    p.setProcessEnvironment(env);
+    p.setStandardInputFile(QProcess::nullDevice());
+    p.setStandardOutputFile(logPath(g.id), QIODevice::Append);
+    p.setProcessChannelMode(QProcess::MergedChannels);
+    if (p.startDetached())
+        return true;
+    emit failed(tr("%1 couldn't be started.").arg(name));
+    return false;
+}
+
+void Library::removeLauncher(const QString &launcher, bool everything)
+{
+    const Game *found = m_model.find(Launchers::entryId(launcher));
+    if (!found)
+        return;
+    const Game g = *found;
+    if (!m_model.state(g.id).isEmpty()) {
+        emit failed(tr("Close %1 first.").arg(g.name));
+        return;
+    }
+    QList<Game> out;
+    for (const Game &o : m_model.games()) {
+        if (o.source == launcher) {
+            Game next = o;
+            next.installed = false;
+            next.absent = true;
+            out << next;
+        }
+    }
+    put(out);
+    m_launchers.forget(launcher);
+    if (everything && g.prefix.isEmpty())
+        QThreadPool::globalInstance()->start([folder = prefixOf(g)] { QDir(folder).removeRecursively(); });
+}
+
 void Library::mergeOwned(const QList<Game> &owned)
 {
     QList<Game> out;
@@ -538,6 +766,7 @@ void Library::rescan()
             emit me->steamChanged();
             emit me->scanningChanged();
             me->m_stores.scan();
+            me->scanLaunchers();
             if (first) {
                 me->fetchOwned(true);
                 me->m_stores.refresh(u"epic"_s, true);
@@ -643,8 +872,10 @@ QString Library::markerOf(const Game &g, const QString &name)
     return prefixOf(g) + "/.pelihalli-"_L1 + name + (g.prefix.isEmpty() ? QString() : u'-' + QString(g.id).replace(u':', u'-').replace(u'/', u'-'));
 }
 
-QString Library::prepareWindows(const Game &game, QProcessEnvironment &env)
+QString Library::prepareWindows(const Game &asked, QProcessEnvironment &env)
 {
+    const Game *launcher = asked.fromLauncher() && !asked.isLauncher() ? m_model.find(Launchers::entryId(asked.source)) : nullptr;
+    const Game &game = launcher ? *launcher : asked;
     const QString umu = QStandardPaths::findExecutable(u"umu-run"_s);
     if (umu.isEmpty()) {
         emit failed(tr("Windows games need umu-launcher. Install it and try again."));
@@ -707,6 +938,8 @@ void Library::openPrefix(const QString &id)
 
 bool Library::isWindowsGame(const Game &g)
 {
+    if (g.fromLauncher())
+        return g.isLauncher() || g.installed;
     return g.fromStore() ? g.platform == "windows"_L1 && (g.installed || !g.path.isEmpty()) : g.source == "own"_L1 && isWindowsProgram(g.path);
 }
 
@@ -746,6 +979,23 @@ QString Library::play(const QString &id)
             m_pollTimer.start(playingPoll);
         } else {
             emit message(tr("Steam is opening the install window for %1").arg(g.name));
+        }
+        return {};
+    }
+
+    if (g.isLauncher())
+        return startLauncher(g.source, {}) ? QString() : u"error"_s;
+    if (g.fromLauncher()) {
+        if (!startLauncher(g.source, Launchers::arguments(g, !g.installed)))
+            return u"error"_s;
+        if (g.installed) { // it's running once its own program is
+            m_starting.insert(id, nowSecs());
+            m_model.setState(id, u"starting"_s);
+            m_pollTimer.start(playingPoll);
+            ++m_revision;
+            emit revisionChanged();
+        } else {
+            emit message(tr("%1 is opening the install window for %2").arg(Launchers::nameOf(g.source), g.name));
         }
         return {};
     }
@@ -976,10 +1226,18 @@ void Library::stop(const QString &id)
             ::kill(pid_t(pid), SIGTERM);
         return;
     }
+    const Game *g = m_model.find(id);
+    const bool launched = g && g->fromLauncher() && !g->isLauncher();
+    if (launched && m_starting.remove(id)) { // no longer waited for; the launcher may still bring it up
+        m_model.setState(id, {});
+        ++m_revision;
+        emit revisionChanged();
+    }
     if (!m_sessions.contains(id) || id.startsWith("steam:"_L1))
         return;
     // Looked up now rather than from the last poll, so a reused process id is never hit
-    const QList<qint64> pids = Processes::scan().tokens.value(m_sessions.value(id).token);
+    const Processes::Running running = Processes::scan();
+    const QList<qint64> pids = launched ? running.in(g->path) : running.tokens.value(m_sessions.value(id).token);
     const bool again = m_model.state(id) == "stopping"_L1;
     for (qint64 pid : pids)
         ::kill(pid_t(pid), again ? SIGKILL : SIGTERM);
@@ -1015,9 +1273,15 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
     bool changed = false;
     QList<Game> updates;
 
-    // Steam games that have come up, whether started here or in Steam
-    for (auto it = running.steam.cbegin(); it != running.steam.cend(); ++it) {
-        const QString id = "steam:"_L1 + it.key();
+    // Games of Steam and the launchers that have come up, whether started here or there
+    QSet<QString> up;
+    for (auto it = running.steam.cbegin(); it != running.steam.cend(); ++it)
+        up.insert("steam:"_L1 + it.key());
+    if (!running.programs.isEmpty())
+        for (const Game &g : m_model.games())
+            if (g.fromLauncher() && !g.isLauncher() && g.installed && !running.in(g.path).isEmpty())
+                up.insert(g.id);
+    for (const QString &id : std::as_const(up)) {
         const Game *g = m_model.find(id);
         if (!g || m_sessions.contains(id))
             continue;
@@ -1034,9 +1298,9 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
     for (auto it = m_sessions.begin(); it != m_sessions.end();) {
         Session &s = *it;
         const QString id = it.key();
-        const bool steam = id.startsWith("steam:"_L1);
-        const bool alive = steam ? running.steam.contains(id.mid(6)) : running.tokens.contains(s.token);
         const Game *g = m_model.find(id);
+        const bool steam = id.startsWith("steam:"_L1), launched = g && g->fromLauncher() && !g->isLauncher();
+        const bool alive = steam || launched ? up.contains(id) : running.tokens.contains(s.token);
         if (alive && g) {
             // Picked up again after Pelihalli was closed: it kept running all along
             s.seconds += s.resumed ? std::max<qint64>(0, now - s.seen) : elapsed;
@@ -1055,12 +1319,12 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
             ++it;
             continue;
         }
-        if (g && !steam && !s.seenOnce && !s.resumed && now - s.started < ownStartGrace) {
+        if (g && !steam && !launched && !s.seenOnce && !s.resumed && now - s.started < ownStartGrace) {
             ++it;
             continue;
         }
         const bool stopped = m_model.state(id) == "stopping"_L1;
-        const bool shortLived = !steam && !s.resumed && !stopped && s.seconds < 5;
+        const bool shortLived = !steam && !launched && !s.resumed && !stopped && s.seconds < 5;
         m_db.endSession(s.token, s.seen);
         if (g) {
             updates << *g;
@@ -1071,6 +1335,8 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
                 emit failed(tr("%1 closed right after starting. Its output is in %2").arg(g->name, logPath(id)));
         }
         changed = true;
+        if (id.endsWith(":launcher"_L1))
+            m_launchersSeen = 0; // it may have installed something
         if (steam)
             QTimer::singleShot(15000, this, &Library::rescan); // Steam has its own number by then
         it = m_sessions.erase(it);
@@ -1079,7 +1345,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         m_db.saveAll(updates);
 
     for (auto it = m_starting.begin(); it != m_starting.end();) {
-        if (now - *it > startGrace) { // cancelled in Steam, or it never started
+        if (now - *it > (it.key().startsWith("steam:"_L1) ? startGrace : launcherGrace)) { // cancelled in Steam, or it never started
             m_model.setState(it.key(), QString());
             it = m_starting.erase(it);
             changed = true;
@@ -1090,6 +1356,9 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
 
     if (now - m_lastFlush >= 30)
         flush();
+    const bool launcherOpen = std::any_of(m_sessions.keyBegin(), m_sessions.keyEnd(), [](const QString &id) { return id.endsWith(":launcher"_L1); });
+    if (!m_launchersSeen || (launcherOpen && now - m_launchersSeen >= launcherLook))
+        scanLaunchers();
     m_pollTimer.setInterval(m_sessions.isEmpty() && m_starting.isEmpty() ? idlePoll : playingPoll);
     if (changed) {
         ++m_revision;
@@ -1144,7 +1413,10 @@ void Library::setKind(const QString &id, const QString &kind)
 
 void Library::setProton(const QString &id, const QString &choice)
 {
-    if (const Game *g = m_model.find(id)) {
+    const Game *g = m_model.find(id);
+    if (g && g->fromLauncher() && !g->isLauncher())
+        g = m_model.find(Launchers::entryId(g->source));
+    if (g) {
         Game next = *g;
         next.proton = choice;
         update(next);
@@ -1245,8 +1517,21 @@ QVariantList Library::findInstalled()
         if (g.source == "own"_L1)
             programs << QFileInfo(g.path).canonicalFilePath();
     for (Importer::Found &f : Importer::find()) {
-        QString problem;
-        if (f.source == "own"_L1) {
+        if (const QString place = m_places.value(f.source + u':' + f.sourceId); f.lost && QFileInfo(place).isDir()) {
+            f.path = place;
+            f.lost = false;
+            f.problem.clear();
+        }
+        QString problem = f.problem;
+        if (Launchers::ids().contains(f.source)) {
+            const QString id = Launchers::entryId(f.source);
+            const Game *g = m_model.find(id);
+            if ((g && g->installed) || (f.prefix.isEmpty() ? seen.contains(id + "-old"_L1) : seen.contains(id)))
+                continue;
+            seen.insert(f.prefix.isEmpty() ? id + "-old"_L1 : id);
+            if (f.prefix.isEmpty())
+                problem = tr("Its Windows folder is 32-bit, which Proton can't use");
+        } else if (f.source == "own"_L1) {
             const QString file = QFileInfo(f.path).canonicalFilePath();
             if (programs.contains(file) || seen.contains(file))
                 continue;
@@ -1258,26 +1543,44 @@ QVariantList Library::findInstalled()
                 continue;
             seen.insert(id);
             const QString store = f.source == "epic"_L1 ? u"Epic Games"_s : u"GOG"_s;
-            if (!g || g->absent)
+            if (!problem.isEmpty())
+                ; // nothing else matters
+            else if (!g || g->absent)
                 problem = m_stores.accounts()[f.source].toMap()[u"state"_s] == u"in"_s ? tr("Not in your %1 library").arg(store) : tr("Sign in to %1 in Settings first").arg(store);
             else if (m_stores.busy(id))
                 problem = tr("Being installed here right now");
         }
         out << QVariantMap{ { u"key"_s, f.key }, { u"name"_s, f.name }, { u"launcher"_s, f.launcher }, { u"source"_s, f.source }, { u"path"_s, f.path },
-                            { u"windows"_s, f.windows }, { u"keeps"_s, !f.prefix.isEmpty() }, { u"problem"_s, problem } };
+                            { u"windows"_s, f.windows }, { u"keeps"_s, !f.prefix.isEmpty() }, { u"problem"_s, problem }, { u"lost"_s, f.lost } };
         m_found << f;
     }
     return out;
+}
+
+void Library::placeFound(const QString &key, const QString &folder)
+{
+    for (const Importer::Found &f : std::as_const(m_found))
+        if (f.key == key)
+            m_places.insert(f.source + u':' + f.sourceId, QDir::cleanPath(folder));
 }
 
 void Library::importFound(const QStringList &keys)
 {
     int added = 0, later = 0;
     QStringList problems;
+    // Games Legendary has to look into come last: while it does, its list can't be added to
+    std::stable_partition(m_found.begin(), m_found.end(), [](const Importer::Found &f) { return f.source != "epic"_L1 || !f.config.isEmpty(); });
     for (const Importer::Found &f : std::as_const(m_found)) {
         if (!keys.contains(f.key))
             continue;
         QString id, error;
+        if (Launchers::ids().contains(f.source)) {
+            if (adoptLauncher(f.source, Launchers::program(f.source, f.prefix), f.prefix))
+                ++added;
+            else
+                problems << f.name;
+            continue;
+        }
         if (f.source == "own"_L1) {
             id = saveOwn({}, { { u"path"_s, f.path }, { u"name"_s, f.name } });
         } else {
@@ -1340,9 +1643,9 @@ void Library::openFolder(const QString &id)
     if (!g)
         return;
     QString dir;
-    if (g->source == "own"_L1) {
+    if (g->source == "own"_L1 || g->isLauncher()) {
         dir = QFileInfo(g->path).absolutePath();
-    } else if (g->fromStore()) {
+    } else if (g->fromStore() || g->fromLauncher()) {
         dir = g->path;
     } else {
         for (const QString &f : Steam::libraryFolders(m_steam.root)) {
