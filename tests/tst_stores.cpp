@@ -396,6 +396,239 @@ private slots:
         QCOMPARE(shown.count(), 1);
     }
 
+    void saveFolders()
+    {
+        const QString prefix = home("/pfx"), user = prefix + "/drive_c/users/steamuser"_L1, game = home("/Games/One");
+        QVERIFY(QDir().mkpath(user + "/AppData/Local/Mossy"_L1) && QDir().mkpath(user + "/Documents"_L1));
+        auto at = [&](const QString &p) { return Saves::resolve(p, prefix, game, u"me"_s); };
+        QCOMPARE(at(u"{AppData}\\mossy/{EpicID}"_s), user + "/AppData/Local/Mossy/me"_L1); // the folder that's there, whatever its case
+        QCOMPARE(at(u"{AppData}/../LocalLow/Studio/Game"_s), user + "/AppData/LocalLow/Studio/Game"_L1);
+        QCOMPARE(at(u"{InstallDir}/Saves/"_s), game + "/Saves"_L1);
+        QCOMPARE(at(u"<?DOCUMENTS?>\\My Games\\X"_s), user + "/Documents/My Games/X"_L1);
+        // Folders that hold more than one game's saves, or lead elsewhere
+        for (const QString &no : { u"{AppData}"_s, u"{UserDir}/My Games"_s, u"{InstallDir}"_s, u"{UserProfile}/x/.."_s, u"{Other}/x"_s, u"{InstallDir}/../../x"_s,
+                                   u"%APPDATA%/x"_s, u"relative/x"_s, u"/etc/x"_s, QString() })
+            QVERIFY2(at(no).isEmpty(), qPrintable(no));
+
+        using S = Saves::Side;
+        const qint64 t = 1700000000;
+        QCOMPARE(Saves::decide(0, 0, 0), S::None);
+        QCOMPARE(Saves::decide(t, 0, 0), S::Local);
+        QCOMPARE(Saves::decide(0, t, t), S::Cloud);
+        QCOMPARE(Saves::decide(t, t + 30, 0), S::None);
+        QCOMPARE(Saves::decide(t, t + 900, 0), S::Ask);             // never synced here
+        QCOMPARE(Saves::decide(t + 900, t, t), S::Local);
+        QCOMPARE(Saves::decide(t, t + 900, t), S::Cloud);
+        QCOMPARE(Saves::decide(t + 900, t + 5000, t), S::Ask);      // played on both
+        QCOMPARE(Saves::decide(t - 900, t, t), S::Ask);             // an old save was put back
+    }
+
+    void epicSaves()
+    {
+        const QString config = home("/.config/pelihalli/epic"), prefix = home("/.local/share/pelihalli/prefixes/epic-Fern");
+        const QString saves = prefix + "/drive_c/users/steamuser/AppData/Local/Fern/abc123"_L1, cloud = config + "/cloud/Fern"_L1;
+        QDir(prefix).removeRecursively();
+        QDir(config).removeRecursively();
+        write(home("/bin/umu-run"), "#!/bin/sh\nmkdir -p \"$WINEPREFIX/drive_c/users/steamuser\"\nprintf '%s\\n' \"$*\" >> \"$HOME/umu.log\"\n"
+              "case \"$*\" in *Fern.exe*|*lantern.exe*) cp -r \"$HOME/seen\" \"$HOME/seen-old\" 2>/dev/null; cat \"$SAVE\" > \"$HOME/seen\" 2>/dev/null; sleep 60;; esac\n");
+        QFile::setPermissions(home("/bin/umu-run"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        qputenv("SAVE", (saves + "/slot1"_L1).toUtf8());
+        auto put = [&](const QString &path, const QByteArray &data, int ago) {
+            write(path, data);
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            f.setFileTime(QDateTime::currentDateTime().addSecs(-ago), QFileDevice::FileModificationTime);
+        };
+        auto inCloud = [&](const QByteArray &data, int ago) {
+            write(cloud + "/slot1"_L1, data);
+            write(cloud + ".time"_L1, QByteArray::number(QDateTime::currentSecsSinceEpoch() - ago));
+        };
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        Stores *s = lib.stores();
+        Saves *v = lib.saves();
+        QSignalSpy failed(&lib, &Library::failed);
+        auto state = [&] { return v->state(u"epic:Fern"_s); };
+        QVERIFY(s->signIn(u"epic"_s, u"0123456789abcdef0123"_s));
+        // The game is known from before, so that alone doesn't mean the sign-in is through
+        QTRY_VERIFY(!game(lib, "epic:Fern")->absent && s->accounts()[u"epic"_s].toMap()[u"state"_s].toString() == "in"_L1);
+        QTRY_VERIFY(state()[u"supported"_s].toBool());
+        QVERIFY(!v->state(u"epic:0a1b2c"_s)[u"supported"_s].toBool());
+        s->install(u"epic:Fern"_s, home("/Games"), u"windows"_s, {}, false);
+        QTRY_VERIFY_WITH_TIMEOUT(game(lib, "epic:Fern")->installed, 10000);
+        QCOMPARE(s->history().first().toMap()[u"id"_s].toString(), u"epic:Fern"_s);
+
+        // The cloud's save is there before the game's very first start, and the new one goes up after it
+        inCloud("elsewhere", 5000);
+        lib.play(u"epic:Fern"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(read(home("/seen")), QByteArray("elsewhere"), 15000);
+        QCOMPARE(state()[u"state"_s].toString(), u"synced"_s);
+        write(saves + "/slot1"_L1, "played here");
+        QTest::qWait(2500);
+        lib.stop(u"epic:Fern"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(read(cloud + "/slot1"_L1), QByteArray("played here"), 15000);
+        QTRY_VERIFY(!state()[u"busy"_s].toBool());
+
+        // Played on both: nothing moves until it's decided, and both kinds of answers do what they say
+        inCloud("far ahead", -500);
+        put(saves + "/slot1"_L1, "also ahead", -300);
+        v->sync(u"epic:Fern"_s);
+        QTRY_VERIFY(!v->question().isEmpty());
+        QVERIFY(v->question()[u"cloud"_s].toDouble() > v->question()[u"local"_s].toDouble());
+        QCOMPARE(read(saves + "/slot1"_L1), QByteArray("also ahead"));
+        v->answer({});
+        QCOMPARE(state()[u"state"_s].toString(), u"ask"_s);
+        QCOMPARE(read(cloud + "/slot1"_L1), QByteArray("far ahead"));
+        v->sync(u"epic:Fern"_s);
+        QTRY_VERIFY(!v->question().isEmpty());
+        v->answer(u"cloud"_s);
+        QTRY_COMPARE(state()[u"state"_s].toString(), u"synced"_s);
+        QCOMPARE(read(saves + "/slot1"_L1), QByteArray("far ahead"));
+
+        // What was replaced can be put back, and then counts as the newest
+        QVariantList copies = v->copies(u"epic:Fern"_s);
+        const QString copy = copies.first().toMap()[u"name"_s].toString();
+        QCOMPARE(read(home("/.local/share/pelihalli/saves/epic-Fern/") + copy + "/saves/slot1"_L1), QByteArray("also ahead"));
+        v->restore(u"epic:Fern"_s, copy);
+        QCOMPARE(read(saves + "/slot1"_L1), QByteArray("also ahead"));
+        QCOMPARE(v->copies(u"epic:Fern"_s).size(), copies.size() + 1);
+        v->restore(u"epic:Fern"_s, u"../../.."_s);
+
+        // A download that breaks off leaves the saves as they were
+        inCloud("new", -9000);
+        write(prefix + "/.pelihalli-saves"_L1, "{\"saves\":" + QByteArray::number(QFileInfo(saves + "/slot1"_L1).lastModified().toSecsSinceEpoch()) + "}");
+        write(config + "/stand-in.json"_L1, R"({"broken":true})");
+        failed.clear();
+        v->sync(u"epic:Fern"_s);
+        QTRY_COMPARE(state()[u"state"_s].toString(), u"failed"_s);
+        QCOMPARE(read(saves + "/slot1"_L1), QByteArray("also ahead"));
+        QCOMPARE(failed.count(), 1);
+
+        // Without internet the game starts all the same; switched off, nothing is asked at all
+        write(config + "/stand-in.json"_L1, R"({"offline":true})");
+        QFile::remove(home("/seen"));
+        lib.play(u"epic:Fern"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(read(home("/seen")), QByteArray("also ahead"), 15000);
+        lib.stop(u"epic:Fern"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"epic:Fern"_s), QString(), 9000);
+        QTest::qWait(3500);
+        QTRY_VERIFY(!state()[u"busy"_s].toBool());
+        QFile::remove(config + "/stand-in.json"_L1);
+        v->setOn(u"epic:Fern"_s, false);
+        v->sync(u"epic:Fern"_s);
+        QVERIFY(!state()[u"busy"_s].toBool());
+        v->setOn(u"epic:Fern"_s, true);
+
+        // Installed again with old saves around: what was known about them no longer counts
+        s->uninstall(u"epic:Fern"_s);
+        QTRY_VERIFY(!game(lib, "epic:Fern")->installed);
+        QVERIFY(QFile::exists(saves + "/slot1"_L1) && QFile::exists(prefix + "/.pelihalli-saves"_L1));
+        s->install(u"epic:Fern"_s, home("/Games"), u"windows"_s, {}, false);
+        QTRY_VERIFY_WITH_TIMEOUT(game(lib, "epic:Fern")->installed, 10000);
+        QVERIFY(!QFile::exists(prefix + "/.pelihalli-saves"_L1));
+        s->uninstall(u"epic:Fern"_s);
+        QTRY_VERIFY(!game(lib, "epic:Fern")->installed);
+    }
+
+    void gogSaves()
+    {
+        const QString config = home("/.config/pelihalli/gog"), prefix = home("/.local/share/pelihalli/prefixes/gog-1001");
+        const QString saves = home("/Games/Lantern Bay/Saves"), other = prefix + "/drive_c/users/steamuser/Saved Games/Lantern"_L1, cloud = config + "/cloud/1001/"_L1;
+        QDir(prefix).removeRecursively();
+        QDir(config).removeRecursively();
+        QDir(home("/Games")).removeRecursively();
+        m_pages["/remote/components/galaxy_client/clients/4711?component_version=2.0.45"] = R"({"content":{"Windows":{"cloudStorage":{"enabled":true,"locations":[
+            {"name":"saves","location":"<?INSTALL?>\\saves"},{"name":"profile","location":"<?SAVED_GAMES?>/Lantern"}]}}}})";
+        auto age = [&](const QString &path, int ago) {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            f.setFileTime(QDateTime::currentDateTime().addSecs(-ago), QFileDevice::FileModificationTime);
+        };
+        auto put = [&](const QString &path, const QByteArray &data, int ago) { write(path, data); age(path, ago); };
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        Stores *s = lib.stores();
+        Saves *v = lib.saves();
+        QSignalSpy failed(&lib, &Library::failed);
+        auto state = [&] { return v->state(u"gog:1001"_s); };
+        auto sync = [&] { v->sync(u"gog:1001"_s); };
+        QVERIFY(s->signIn(u"gog"_s, u"abcdefgh12345678"_s));
+        QTRY_VERIFY(game(lib, "gog:1001") && !game(lib, "gog:1001")->absent);
+        if (game(lib, "gog:1001")->version.size()) { // left from another test
+            s->uninstall(u"gog:1001"_s);
+            QTRY_VERIFY(s->jobs().isEmpty());
+        }
+        s->ask(u"gog:1001"_s, u"windows"_s);
+        QTRY_COMPARE(s->offer()[u"state"_s].toString(), u"ready"_s);
+        s->install(u"gog:1001"_s, home("/Games"), u"windows"_s, u"en-US"_s, false);
+        QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty() && game(lib, "gog:1001")->installed, 10000);
+        QVERIFY(QDir().mkpath(prefix + "/drive_c/users/steamuser"_L1));
+
+        put(saves + "/a.sav"_L1, "one", 1000);
+        sync();
+        QTRY_COMPARE_WITH_TIMEOUT(state()[u"state"_s].toString(), u"synced"_s, 15000);
+        QCOMPARE(read(cloud + "saves/a.sav"_L1), QByteArray("one"));
+        put(cloud + "profile/p.dat"_L1, "from afar", 900); // another place of the same game
+        sync();
+        QTRY_COMPARE_WITH_TIMEOUT(read(other + "/p.dat"_L1), QByteArray("from afar"), 15000);
+        QTRY_VERIFY(!state()[u"busy"_s].toBool());
+
+        // Both sides new, but the same: no question
+        put(saves + "/a.sav"_L1, "two", -100);
+        put(cloud + "saves/a.sav"_L1, "two", -200);
+        sync();
+        QTRY_VERIFY(!state()[u"busy"_s].toBool());
+        QVERIFY(v->question().isEmpty());
+        // Really different: GOG's are fetched to compare, and kept when this computer's win
+        put(saves + "/a.sav"_L1, "mine", -400);
+        put(cloud + "saves/a.sav"_L1, "theirs", -500);
+        sync();
+        QTRY_VERIFY(!v->question().isEmpty());
+        QVERIFY(v->question()[u"cloud"_s].toDouble() > v->question()[u"local"_s].toDouble());
+        QCOMPARE(read(cloud + "saves/a.sav"_L1), QByteArray("theirs"));
+        v->answer(u"local"_s);
+        QTRY_VERIFY(!state()[u"busy"_s].toBool());
+        QCOMPARE(state()[u"state"_s].toString(), u"synced"_s);
+        QCOMPARE(read(cloud + "saves/a.sav"_L1), QByteArray("mine"));
+        QVariantMap kept;
+        for (const QVariant &c : v->copies(u"gog:1001"_s)) // the test is quick enough for several in one second
+            if (kept.isEmpty() && c.toMap()[u"cloud"_s].toBool())
+                kept = c.toMap();
+        QVERIFY(kept[u"cloud"_s].toBool());
+        QCOMPARE(read(home("/.local/share/pelihalli/saves/gog-1001/") + kept[u"name"_s].toString() + "/saves/a.sav"_L1), QByteArray("theirs"));
+
+        // A new Windows folder: the game's fresh, empty save mustn't replace the one in the cloud
+        QDir(prefix).removeRecursively();
+        put(other + "/p.dat"_L1, "level 1", 0);
+        sync();
+        QTRY_VERIFY(!v->question().isEmpty());
+        QCOMPARE(read(cloud + "profile/p.dat"_L1), QByteArray("from afar"));
+        v->answer(u"cloud"_s);
+        QTRY_VERIFY(!state()[u"busy"_s].toBool());
+        QCOMPARE(state()[u"state"_s].toString(), u"synced"_s);
+        QCOMPARE(read(other + "/p.dat"_L1), QByteArray("from afar"));
+
+        // Broken off halfway
+        put(cloud + "profile/p.dat"_L1, "never arrives", -5000);
+        write(config + "/stand-in.json"_L1, R"({"broken":true})");
+        failed.clear();
+        sync();
+        QTRY_COMPARE(state()[u"state"_s].toString(), u"failed"_s);
+        QCOMPARE(read(other + "/p.dat"_L1), QByteArray("from afar"));
+        QCOMPARE(failed.count(), 1);
+        QFile::remove(config + "/stand-in.json"_L1);
+
+        // Saves in the game's own folder are copied before it's uninstalled
+        put(saves + "/a.sav"_L1, "last words", 0);
+        s->uninstall(u"gog:1001"_s);
+        QTRY_VERIFY(s->jobs().isEmpty());
+        QVERIFY(!QFile::exists(saves));
+        QTest::qWait(1); const QString last = v->copies(u"gog:1001"_s).first().toMap()[u"name"_s].toString();
+        QCOMPARE(read(home("/.local/share/pelihalli/saves/gog-1001/") + last + "/saves/a.sav"_L1), QByteArray("last words"));
+        s->clearHistory();
+        QVERIFY(s->history().isEmpty());
+    }
+
     // The programs come from GitHub, and only with the right checksum
     void fetchesPrograms()
     {

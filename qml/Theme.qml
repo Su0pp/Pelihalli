@@ -81,6 +81,20 @@ QtObject {
     // Where a game comes from
     function sourceName(s) { return ({ steam: "Steam", epic: "Epic Games", gog: "GOG" })[s] ?? qsTr("My own") }
     function sourceIcon(s) { return ({ steam: Icons.steam, epic: Icons.epic, gog: Icons.gog })[s] ?? Icons.controller }
+    // "today 14:05", "3 Dec 14:05"
+    function moment(secs) {
+        if (!secs) return qsTr("unknown")
+        const d = new Date(secs * 1000), time = d.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+        return d.toDateString() === new Date().toDateString() ? qsTr("today %1").arg(time) : Qt.locale().toString(d, "d MMM") + (d.getFullYear() === new Date().getFullYear() ? "" : " " + d.getFullYear()) + " " + time
+    }
+    // How a game's cloud saves are doing, from Library.saves.state
+    function savesText(s) {
+        return s.busy ? qsTr("Syncing…") : !s.on ? qsTr("Off") : s.state === "synced" ? qsTr("Synced %1").arg(moment(s.when))
+             : s.state === "failed" ? qsTr("Not synced") : s.state === "ask" ? qsTr("Waiting for your choice") : qsTr("Not synced yet")
+    }
+    function savesIcon(s) {
+        return s.busy ? Icons.cloudSync : !s.on ? Icons.cloudOff : s.state === "synced" ? Icons.cloudCheck : s.state === "failed" || s.state === "ask" ? Icons.cloudAlert : Icons.cloud
+    }
     // What a store is doing with a game, from Library.stores.jobs
     function jobText(job, long) {
         const percent = Math.floor(job.progress * 100)

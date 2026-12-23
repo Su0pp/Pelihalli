@@ -7,7 +7,15 @@ FocusScope {
     property int current: 0
     // [{ icon, label, page, bottom }]; `current` and `picked` use the page index
     property var items: []
+    // Shown as a number on the downloads page. Apart from `items`, so they aren't made anew with it
+    property int downloads: 0
     signal picked(int index)
+    function focusCurrent() {
+        for (let i = 0; i < upper.children.length; ++i) {
+            const item = upper.children[i]
+            if (item.entry && item.entry.page === current) item.forceActiveFocus(Qt.TabFocusReason)
+        }
+    }
 
     width: 92
 
@@ -51,6 +59,14 @@ FocusScope {
             size: 22
             color: item.chosen ? Theme.primaryContainerText : Theme.textDim
         }
+        Rectangle {
+            anchors { left: pill.horizontalCenter; leftMargin: 6; top: parent.top; topMargin: -2 }
+            visible: item.entry.icon === Icons.downloads && root.downloads > 0
+            width: Math.max(height, count.implicitWidth + 10)
+            height: 18; radius: 9
+            color: Theme.blue
+            Text { id: count; anchors.centerIn: parent; text: root.downloads; color: Theme.bgDark; font { family: Theme.font; pixelSize: 11; weight: Font.Bold } }
+        }
         Text {
             anchors { top: pill.bottom; topMargin: 4; horizontalCenter: parent.horizontalCenter }
             text: item.entry.label
@@ -67,6 +83,7 @@ FocusScope {
     }
 
     Column {
+        id: upper
         anchors { top: logo.bottom; topMargin: 36; horizontalCenter: parent.horizontalCenter }
         spacing: 14
         Repeater {

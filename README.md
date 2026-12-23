@@ -34,6 +34,11 @@ controller, a keyboard or a mouse.
 - Updates, checking files, and uninstalling
 - The Linux version of GOG games that have one, or the Windows version with Proton
 - Launch options and a Proton version for each game
+- Cloud saves for Windows versions, before a game starts and after it closes
+
+**Downloads**
+- One page for what's installing, what's next, updates, unfinished downloads and what finished lately
+- Change the order, or update everything at once
 
 **Info and artwork**
 - Descriptions, developers, genres, scores and screenshots from Steam's store, also for the
@@ -41,7 +46,8 @@ controller, a keyboard or a mouse.
 - Missing covers, backgrounds and logos are downloaded
 - Pick other artwork from SteamGridDB, or use a picture of your own. When SteamGridDB has several
   games of nearly the same name, choose which one to see pictures of
-- Info from IGDB for games Steam doesn't sell
+- For games that aren't from Steam, the info comes from whichever knows most about the game: Steam's
+  store, IGDB, or the store it was bought from
 - Each game is looked up once and remembered. All of it can be turned off
 
 **Playing**
@@ -125,7 +131,7 @@ This installs the program, its desktop entry and its icon under `/usr/local` (ch
 | Menu | Menu | Game menu |
 | LB, RB | Ctrl+Shift+Tab, Ctrl+Tab | Previous or next page |
 | LT, RT | Page Up, Page Down | Scroll faster |
-| | Ctrl+1 … Ctrl+4, Ctrl+, | Library, Installed, Favourites, Proton, Settings |
+| | Ctrl+1 … Ctrl+5, Ctrl+, | Library, Installed, Favourites, Downloads, Proton, Settings |
 | | Ctrl+N | Add a game |
 | | Ctrl+R | Look for games again |
 | | F11 | Full screen |
@@ -145,11 +151,20 @@ their releases the first time they're needed and checks them against the publish
 
 What isn't supported yet:
 
-- Cloud saves of Epic Games and GOG. Saves stay on this computer
+- Cloud saves of GOG's Linux versions, which GOG doesn't have either
 - Games on Epic that install through the EA app or Ubisoft Connect. They're listed, but can't be
   installed
 - Using games already installed with another launcher
 - GOG Galaxy's achievements and multiplayer, and the Epic overlay
+
+### Cloud saves
+
+Saves are synced by themselves when only one side has changed. When both have, or when it isn't known
+which is newer, Pelihalli shows both dates and asks. *Not now* changes nothing.
+
+Before every sync, the saves on this computer are copied if they've changed, and the last eight copies
+are kept. *Cloud saves…* in the game's menu lists them, puts one back, or turns syncing off for the
+game. A game's first sync is right before its first start.
 
 ### Optional keys
 
@@ -159,7 +174,7 @@ All of them are free and are added in Settings.
 | --- | --- | --- |
 | Steam Web API | Listing games you own but haven't installed | [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey) |
 | SteamGridDB | Choosing artwork | [steamgriddb.com/profile/preferences/api](https://www.steamgriddb.com/profile/preferences/api) |
-| IGDB | Info for games Steam doesn't sell | [dev.twitch.tv/console](https://dev.twitch.tv/console/apps/create): register an app with the type Confidential and `http://localhost` as the redirect address |
+| IGDB | More info for games that aren't from Steam | [dev.twitch.tv/console](https://dev.twitch.tv/console/apps/create): register an app with the type Confidential and `http://localhost` as the redirect address |
 
 ### Files
 
@@ -173,6 +188,7 @@ All of them are free and are added in Settings.
 | `~/.local/share/pelihalli/library.db` | Library and playtime |
 | `~/.local/share/pelihalli/art/` | Downloaded and chosen artwork |
 | `~/.local/share/pelihalli/prefixes/` | Proton prefixes of Windows games |
+| `~/.local/share/pelihalli/saves/` | Copies of saves, made before syncing |
 | `~/.local/share/pelihalli/tools/` | Legendary and gogdl |
 | `~/.local/share/pelihalli/gog/` | What GOG games need for their first start, such as Visual C++ |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each game not from Steam, and of its first set-up |
@@ -186,6 +202,8 @@ Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else th
   controller into a mouse and keyboard. Turn off its desktop layout in Steam's controller settings.
 - **An Epic or GOG game doesn't start:** try another Proton version (*Proton and Windows…* in its
   menu), then *Check files*. Its logs (above) say more.
+- **Saves weren't synced:** *Cloud saves…* in the game's menu says why. The game starts with the
+  saves on this computer, and it's tried again next time.
 - **The first start takes long:** the Windows components a game needs are set up then, once.
 - **A store says its sign-in isn't accepted any more:** sign out and in again in Settings.
 - **A game has the wrong info, or none:** choose *Find the game…* in its menu.
@@ -203,8 +221,8 @@ With *Look games up online* on, Pelihalli asks Steam's store about your Steam ga
 sends the names of your other games to Steam's store. With keys added, it asks SteamGridDB and IGDB
 the same way. The Proton page asks GitHub (and dawn.wine if GitHub fails) for versions.
 
-Signed in to Epic Games or GOG, their servers are asked for your games, updates and downloads, with
-your account. For an installed game, its number at the store is sent to umu-launcher's public list
+Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and
+saves, with your account. For an installed game, its number at the store is sent to umu-launcher's public list
 of game fixes. Nothing else is sent anywhere.
 
 ## Development
@@ -217,6 +235,7 @@ src/          C++
   proton      Proton versions: finding, downloading, removing
   online      info and artwork: Steam's store, SteamGridDB, IGDB
   stores      Epic Games and GOG, through Legendary and gogdl
+  saves       cloud saves: which side is newer, copies, asking
   processes   finding running games in /proc, launch options
   database    SQLite storage
   input       controllers (SDL), turned into key presses

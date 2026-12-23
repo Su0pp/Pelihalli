@@ -18,9 +18,11 @@ Window {
         { icon: Icons.games, label: qsTr("Library"), page: 0 },
         { icon: Icons.disk, label: qsTr("Installed"), page: 1 },
         { icon: Icons.star, label: qsTr("Favourites"), page: 2 },
-        { icon: Icons.proton, label: qsTr("Proton"), page: 3 },
-        { icon: Icons.cog, label: qsTr("Settings"), page: 4, bottom: true }
+        { icon: Icons.downloads, label: qsTr("Downloads"), page: 3 },
+        { icon: Icons.proton, label: qsTr("Proton"), page: 4 },
+        { icon: Icons.cog, label: qsTr("Settings"), page: 5, bottom: true }
     ]
+    readonly property Item other: page === 3 ? downloads : page === 4 ? proton : settings
     property int page: 0
     property bool settled: false
     readonly property bool inLibrary: page < 3
@@ -28,12 +30,12 @@ Window {
         if (gamePage.shown) gamePage.close()
         page = i
         if (inLibrary) library.focusGrid()
-        else { const p = i === 3 ? proton : settings; p.reset(); Nav.first(p) }
+        else { other.reset(); if (!Nav.first(other)) rail.focusCurrent() }
     }
     // Up and down stay in the rail or on the page; left and right cross between them
     function moveFocus(key) {
         if (key === Qt.Key_Left || key === Qt.Key_Right) return Nav.move(root, key)
-        const here = rail.activeFocus ? rail : inLibrary ? library : page === 3 ? proton : settings
+        const here = rail.activeFocus ? rail : inLibrary ? library : other
         if (Nav.move(here, key)) return true
         if (!inLibrary && !rail.activeFocus && key === Qt.Key_Down) here.toEnd()
         return false
@@ -64,6 +66,15 @@ Window {
                     qsTr("%1 isn't marked as a program, which is normal for downloaded files. Only allow it if you trust where it came from.").arg(Library.get(id).path),
                     qsTr("Allow and play"), () => { if (Library.makeExecutable(id)) Library.play(id) })
     }
+    function askUninstall(id) {
+        const g = Library.get(id)
+        confirm.icon = Icons.trash
+        confirm.accent = Theme.red
+        confirm.ask(g.installed ? qsTr("Uninstall %1?").arg(g.name) : qsTr("Delete the download of %1?").arg(g.name),
+                    (g.source === "gog" || !g.installed ? qsTr("The folder %1 is deleted with everything in it.").arg(g.path) : qsTr("Its files in %1 are deleted.").arg(g.path))
+                    + (g.installed && g.windows ? " " + qsTr("Its Windows folder stays, where most games keep their saves.") : "") + " " + qsTr("The game stays in your library."),
+                    g.installed ? qsTr("Uninstall") : qsTr("Delete"), () => Library.stores.uninstall(id))
+    }
     function openMenu(id, item, x, y) {
         const g = Library.get(id)
         const own = g.source === "own", store = g.source === "epic" || g.source === "gog"
@@ -78,8 +89,9 @@ Window {
             , { text: qsTr("Artwork…"), icon: Icons.brush, action: "art" }
             , { text: qsTr("Move to…"), icon: Icons.move, action: "kinds" }
         ].concat(store ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
-                        { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" },
-                        { text: qsTr("Find the game…"), icon: Icons.search, action: "match" }],
+                        { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" }].concat(
+                        Library.saves.state(id).supported && g.installed ? [{ text: qsTr("Cloud saves…"), icon: Icons.cloud, action: "saves" }] : [], [
+                        { text: qsTr("Find the game…"), icon: Icons.search, action: "match" }]),
                         g.update ? [{ text: qsTr("Update"), icon: Icons.update, action: "update", enabled: idle }] : [],
                         g.installed ? [{ text: qsTr("Check files"), icon: Icons.wrench, action: "repair", enabled: idle }, { separator: true },
                                        { text: qsTr("Uninstall"), icon: Icons.trash, action: "uninstall", danger: true, enabled: idle }] : [],
@@ -98,9 +110,10 @@ Window {
     Shortcut { sequence: "Ctrl+2"; onActivated: win.go(1) }
     Shortcut { sequence: "Ctrl+3"; onActivated: win.go(2) }
     Shortcut { sequence: "Ctrl+4"; onActivated: win.go(3) }
-    Shortcut { sequence: "Ctrl+,"; onActivated: win.go(4) }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go((win.page + 1) % 5) }
-    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go((win.page + 4) % 5) }
+    Shortcut { sequence: "Ctrl+5"; onActivated: win.go(4) }
+    Shortcut { sequence: "Ctrl+,"; onActivated: win.go(5) }
+    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go((win.page + 1) % 6) }
+    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go((win.page + 5) % 6) }
     Shortcut { sequence: "Ctrl+F"; onActivated: { if (!win.inLibrary || gamePage.shown) win.go(0); library.focusSearch() } }
     Shortcut { sequence: "Ctrl+D"; onActivated: if (gamePage.shown) gamePage.toggleFavorite(); else if (win.inLibrary) library.toggleFavorite() }
     Shortcut { sequence: "Ctrl+N"; onActivated: gameDialog.edit("") }
@@ -116,8 +129,8 @@ Window {
         Keys.onPressed: event => {
             event.accepted = true
             if (event.key === Qt.Key_F14) { if (win.inLibrary) library.focusSearch(); else win.go(0) }
-            else if (event.key === Qt.Key_F15) win.go((win.page + 4) % 5)
-            else if (event.key === Qt.Key_F16) win.go((win.page + 1) % 5)
+            else if (event.key === Qt.Key_F15) win.go((win.page + 5) % 6)
+            else if (event.key === Qt.Key_F16) win.go((win.page + 1) % 6)
             else if (event.key === Qt.Key_Escape) {
                 if (win.inLibrary && library.back()) return
                 if (!win.inLibrary) win.go(0)
@@ -135,6 +148,7 @@ Window {
                 id: rail
                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
                 items: win.pageInfo
+                downloads: Library.stores.queue.length + Object.keys(Proton.jobs).length
                 current: win.page
                 onPicked: i => win.go(i)
             }
@@ -151,14 +165,21 @@ Window {
             SettingsPage {
                 id: settings
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 4
+                visible: win.page === 5
                 onSetUpPad: padSetup.begin()
                 onSignIn: store => signIn.begin(store)
+            }
+            DownloadsPage {
+                id: downloads
+                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                visible: win.page === 3
+                onOpenGame: id => { win.page = 0; gamePage.show(id) }
+                onDiscard: id => win.askUninstall(id)
             }
             ProtonPage {
                 id: proton
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 3
+                visible: win.page === 4
                 onRemoveBuild: build => {
                     const uses = Library.usesOf(build.path)
                     confirm.icon = Icons.trash
@@ -222,13 +243,9 @@ Window {
             case "update": Library.stores.update(id); break
             case "repair": Library.stores.repair(id); break
             case "options": optionsDialog.edit(id); break
+            case "saves": savesDialog.show(id); break
             case "uninstall":
-                confirm.icon = Icons.trash
-                confirm.accent = Theme.red
-                confirm.ask(g.installed ? qsTr("Uninstall %1?").arg(g.name) : qsTr("Delete the download of %1?").arg(g.name),
-                            (g.source === "gog" || !g.installed ? qsTr("The folder %1 is deleted with everything in it.").arg(g.path) : qsTr("Its files in %1 are deleted.").arg(g.path))
-                            + (g.installed && g.windows ? " " + qsTr("Its Windows folder stays, where most games keep their saves.") : "") + " " + qsTr("The game stays in your library."),
-                            g.installed ? qsTr("Uninstall") : qsTr("Delete"), () => Library.stores.uninstall(id))
+                win.askUninstall(id)
                 break
             case "favorite": Library.setFavorite(id, !g.favorite); break
             case "hide":
@@ -289,6 +306,8 @@ Window {
     SignInDialog { id: signIn }
     InstallDialog { id: installDialog; picker: files }
     OptionsDialog { id: optionsDialog }
+    SavesDialog { id: savesDialog }
+    SavesQuestion { id: savesQuestion }
     MatchDialog { id: matchDialog }
     ScreenshotViewer { id: viewer }
     PadSetup { id: padSetup }

@@ -86,6 +86,7 @@ public:
     static QString plainName(const QString &name); // for comparing: "Portal™ 2" → "portal2"
     static QJsonObject parseSteam(const QByteArray &json, const QString &appId);
     static QJsonObject parseIgdb(const QJsonObject &game);
+    static int richness(const QJsonObject &info);
 
 signals:
     void keysChanged();
@@ -114,6 +115,11 @@ private:
     void look(const QString &id, const QString &match);
     void lookSteam(const QString &id, const QString &appId);
     void lookIgdb(const QString &id, const QByteArray &where);
+    // `match` is empty when there's no such game; `reached` tells that from not getting an answer
+    using Found = std::function<void(bool reached, const QJsonObject &info, const QString &match)>;
+    void fetchSteam(const QString &appId, const Found &done);
+    void fetchIgdb(const QByteArray &where, const Found &done);
+    void igdbPictures(const QString &id, const QJsonObject &info);
     void guess(const QString &id, const QString &name);
     void settle(const QString &id, const QString &state, const QJsonObject &json = {}, const QString &match = {});
     void changed() { ++m_revision; emit revisionChanged(); }

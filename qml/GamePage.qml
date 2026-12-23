@@ -13,6 +13,7 @@ Rectangle {
     readonly property bool own: game.source === "own"
     readonly property bool steam: game.source === "steam"
     readonly property bool fromStore: shown && !own && !steam
+    readonly property var saves: Library.saves.state(gameId, Library.saves.revision)
     readonly property var job: Library.stores.jobs[gameId]
     // Soundtracks and Proton itself have nothing to start: their button opens the folder
     readonly property bool opens: !!game.installed && !game.startable
@@ -21,6 +22,7 @@ Rectangle {
     signal play(string id)
     signal menu(string id, Item item, real x, real y)
     signal match(string id)
+    signal openSaves(string id)
     signal screenshots(var list, int index)
 
     function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
@@ -120,7 +122,7 @@ Rectangle {
                 accent: page.state_ === "running" || page.state_ === "stopping" ? (page.steam ? Theme.green : Theme.red) : page.job ? Theme.red : Theme.blue
                 icon: page.job ? Icons.stop : page.state_ !== "" ? (page.steam ? Icons.controller : Icons.stop) : page.opens ? Icons.folder : page.game.installed ? Icons.play : Icons.download
                 text: page.job ? (page.job.step === "waiting" ? qsTr("Don't wait") : qsTr("Stop"))
-                    : page.state_ === "starting" ? qsTr("Starting…")
+                    : page.state_ === "starting" ? (page.saves.busy ? qsTr("Syncing saves…") : qsTr("Starting…"))
                     : page.state_ === "stopping" ? qsTr("Force stop")
                     : page.state_ === "running" ? (page.steam ? qsTr("Playing now") : qsTr("Stop"))
                     : page.opens ? qsTr("Open folder") : page.game.installed ? (page.game.kind === "tool" ? qsTr("Start") : qsTr("Play")) : page.steam ? qsTr("Install in Steam") : page.game.partial ? qsTr("Continue installing") : qsTr("Install")
@@ -187,6 +189,7 @@ Rectangle {
             StatChip { visible: (page.game.size ?? 0) > 0 && !!page.game.installed; icon: Icons.disk; label: qsTr("Size"); value: Qt.locale().formattedDataSize(page.game.size ?? 0) }
             StatChip { icon: Theme.sourceIcon(page.game.source); label: qsTr("From"); value: Theme.sourceName(page.game.source) }
             StatChip { visible: !!page.game.windows; icon: Icons.proton; label: qsTr("Runs with"); value: Proton.nameOf(page.game.proton || Settings.defaultProton) }
+            StatChip { visible: !!page.saves.supported && !!page.game.installed; icon: Theme.savesIcon(page.saves); label: qsTr("Cloud saves"); value: Theme.savesText(page.saves) }
         }
         Text {
             width: parent.width

@@ -460,6 +460,12 @@ private slots:
             QCOMPARE(o->info(shop.id)[u"source"_s].toString(), u"Epic Games"_s);
             QCOMPARE(o->info(shop.id)[u"description"_s].toString(), u"All letters."_s);
 
+            Game thin = shop;
+            thin.id = u"epic:Old"_s; thin.sourceId = u"Old"_s; thin.name = u"Old Thing™"_s;
+            lib.mergeStore(u"epic"_s, { shop.id, thin.id }, { shop, thin });
+            o->open(thin.id);
+            QTRY_COMPARE_WITH_TIMEOUT(o->info(thin.id)[u"source"_s].toString(), u"Epic Games"_s, 15000);
+
             // A game Steam no longer sells comes from IGDB
             o->setIgdbKeys(u"id"_s, u"bad"_s);
             QTRY_COMPARE(failed.count(), 3);
@@ -470,6 +476,15 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(o->info(u"steam:367520"_s)[u"state"_s].toString(), u"ready"_s, 15000);
             QCOMPARE(o->info(u"steam:367520"_s)[u"developers"_s].toString(), u"A"_s);
             QCOMPARE(o->info(u"steam:367520"_s)[u"score"_s].toInt(), 72);
+
+            // With IGDB there, the source that knows more is shown: IGDB for one, still Epic for the other
+            o->open(thin.id);
+            QTRY_COMPARE_WITH_TIMEOUT(o->info(thin.id)[u"source"_s].toString(), u"IGDB"_s, 15000);
+            QCOMPARE(o->info(thin.id)[u"match"_s].toString(), u"igdb:9"_s);
+            o->open(shop.id);
+            QTRY_COMPARE_WITH_TIMEOUT(o->info(shop.id)[u"state"_s].toString(), u"ready"_s, 15000);
+            QCOMPARE(o->info(shop.id)[u"source"_s].toString(), u"Epic Games"_s);
+            QVERIFY(Online::richness({ { u"description"_s, QString(400, u'x') } }) > Online::richness({ { u"description"_s, u"x"_s }, { u"genres"_s, u"x"_s } }));
 
             o->setMatch(id, u"none"_s);
             QCOMPARE(o->info(id)[u"state"_s].toString(), u"none"_s);

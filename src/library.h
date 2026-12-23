@@ -4,6 +4,7 @@
 #include "game.h"
 #include "online.h"
 #include "processes.h"
+#include "saves.h"
 #include "steam.h"
 #include "stores.h"
 
@@ -101,6 +102,7 @@ class Library : public QObject
     Q_PROPERTY(GameModel *games READ games CONSTANT)
     Q_PROPERTY(Online *online READ online CONSTANT)
     Q_PROPERTY(Stores *stores READ stores CONSTANT)
+    Q_PROPERTY(Saves *saves READ saves CONSTANT)
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY scanningChanged) // the first scan is done
     Q_PROPERTY(QString steamFolder READ steamFolder NOTIFY steamChanged)
@@ -117,6 +119,9 @@ public:
     GameModel *games() { return &m_model; }
     Online *online() { return &m_online; }
     Stores *stores() { return &m_stores; }
+    Saves *saves() { return &m_saves; }
+    // A Windows game's own Windows folder
+    static QString prefixOf(const QString &id);
     bool scanning() const { return m_scanning; }
     bool ready() const { return m_ready; }
     QString steamFolder() const { return m_steam.root; }
@@ -131,6 +136,10 @@ public:
 
     // Whether there are games from a source to show
     Q_INVOKABLE bool hasSource(const QString &source, int revision = 0) const;
+
+    // Epic and GOG games with a newer version, and ones whose download was stopped
+    Q_INVOKABLE QStringList withUpdates(int revision = 0) const;
+    Q_INVOKABLE QStringList unfinished(int revision = 0) const;
 
     Q_INVOKABLE void rescan();
     // Asks Steam's Web API for every owned game. With `quiet` only errors are reported.
@@ -188,10 +197,11 @@ private:
     QString prepareWindows(const Game &game, QProcessEnvironment &env);
     static bool isWindowsGame(const Game &game);
     static QProcessEnvironment gameEnvironment(const QString &token);
+    static QProcessEnvironment storeEnvironment(const Game &game, const QString &token, const Stores::Launch &launch);
     void setUp(const QString &id, const QString &token, const Stores::Launch &launch, qsizetype step);
+    void launch(const QString &id, const QString &token, const Stores::Launch &launch);
     void stopPreparing(const QString &id);
     bool start(const Game &game, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &env);
-    static QString prefixOf(const QString &id);
     static Game merged(const Game &old, Game fresh);
     void update(const Game &game);
     void put(const QList<Game> &games);
@@ -204,6 +214,7 @@ private:
     GameModel m_model;
     Online m_online{ &m_db, &m_model };
     Stores m_stores{ &m_model };
+    Saves m_saves{ &m_model, &m_stores };
     Steam::Install m_steam;
     Steam::User m_user;
     QString m_steamKey;

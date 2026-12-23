@@ -93,7 +93,11 @@ QString windowsPath(const QString &path) { return "Z:"_L1 + QString(path).replac
 
 } // namespace
 
-Stores::Stores(const GameModel *games, QObject *parent) : QObject(parent), m_games(games) { readAccounts(); }
+Stores::Stores(const GameModel *games, QObject *parent) : QObject(parent), m_games(games) 
+{
+    readAccounts();
+    m_history = readJson(dataFolder(u"downloads.json"_s)).value("list"_L1).toArray().toVariantList();
+}
 
 Stores::~Stores()
 {
@@ -110,9 +114,13 @@ Stores::~Stores()
         if (!p || p->state() == QProcess::NotRunning)
             continue;
         p->disconnect(this);
+        if (p->arguments().contains(u"save-sync"_s) || p->arguments().contains(u"sync-saves"_s)) // half a save is worse than a wait
+            p->waitForFinished(15000);
+        if (p->state() == QProcess::NotRunning)
+            continue;
         const bool job = std::any_of(m_jobs.cbegin(), m_jobs.cend(), [&](const auto &j) { return j->process == p; });
         if (!job || !p->waitForFinished(int(std::max<qint64>(500, 9000 - clock.elapsed())))) {
-            ::kill(-pid_t(p->processId()), SIGKILL);
+            killAll(p);
             p->waitForFinished(1000);
         }
     }
@@ -155,6 +163,7 @@ QString Stores::address(const QString &service, const QString &path)
     static const QHash<QString, QString> hosts{
         { u"library"_s, u"https://galaxy-library.gog.com"_s }, { u"gamesdb"_s, u"https://gamesdb.gog.com"_s },
         { u"content"_s, u"https://content-system.gog.com"_s }, { u"api"_s, u"https://api.gog.com"_s },
+        { u"remote"_s, u"https://remote-config.gog.com"_s },
         { u"users"_s, u"https://users.gog.com"_s }, { u"umu"_s, u"https://umu.openwinecomponents.org"_s },
         { u"github"_s, u"https://api.github.com"_s },
     };
@@ -449,6 +458,13 @@ void Stores::interrupt(QProcess *process, const QString &store)
         store == "epic"_L1 ? ::kill(-pid, SIGINT) : ::kill(pid, SIGTERM);
 }
 
+// The program with its helpers. Without a number it isn't running, and 0 would mean ourselves.
+void Stores::killAll(QProcess *process)
+{
+    if (const pid_t pid = process ? pid_t(process->processId()) : 0; pid > 0 && process->state() != QProcess::NotRunning)
+        ::kill(-pid, SIGKILL);
+}
+
 QString Stores::lastError(const QString &output)
 {
     static const QRegularExpression said(u"(?:ERROR|CRITICAL|FATAL):\\s*(.+)$|! Failure:\\s*(.+)$|^[\\w.]*(?:Error|Exception):\\s*(.+)$"_s);
@@ -531,6 +547,7 @@ QList<Game> Stores::parseEpic(const QByteArray &json, bool *ok)
             { u"description"_s, description == g.name ? QString() : description },
             { u"developers"_s, m.value("developer"_L1) }, { u"platforms"_s, QJsonArray{ u"windows"_s } },
             { u"folder"_s, plainFolder(folder.isEmpty() ? app : folder) }, { u"dlcs"_s, dlc },
+            { u"saves"_s, attribute(m, "CloudSaveFolder") },
         };
         if (!partner.isEmpty())
             d.insert(u"partner"_s, partner);
@@ -936,7 +953,8 @@ void Stores::install(const QString &id, const QString &folder, const QString &pl
     }
     const QString target = base + u'/' + name;
     // Uninstalling removes this folder, so nothing of yours may be in it
-    if (hasFiles(target) && target != g->path) {
+    const bool taken = std::any_of(m_games->games().cbegin(), m_games->games().cend(), [&](const Game &o) { return o.id != id && o.path == target; });
+    if (taken || (hasFiles(target) && target != g->path)) {
         emit failed(tr("%1 already has files in it. Choose another folder, or move them away.").arg(target));
         return;
     }
@@ -1031,6 +1049,53 @@ QVariantMap Stores::jobs() const
     return out;
 }
 
+QStringList Stores::queue() const
+{
+    QStringList out;
+    for (const auto &j : m_jobs)
+        out << j->id;
+    return out;
+}
+
+void Stores::next(const QString &id)
+{
+    for (qsizetype i = 2; i < m_jobs.size(); ++i) {
+        if (m_jobs[i]->id == id) {
+            m_jobs.move(i, 1);
+            emit jobsChanged();
+            return;
+        }
+    }
+}
+
+void Stores::updateAll()
+{
+    const QList<Game> all = m_games->games();
+    for (const Game &g : all)
+        if (g.fromStore() && g.hasUpdate() && m_games->state(g.id).isEmpty())
+            update(g.id);
+}
+
+void Stores::remember(const Job &job, const QString &name, const QString &error)
+{
+    m_history.removeIf([&](const QVariant &v) { return v.toMap()[u"id"_s] == job.id; });
+    m_history.prepend(QVariantMap{ { u"id"_s, job.id }, { u"name"_s, name }, { u"action"_s, job.action },
+                                   { u"when"_s, double(QDateTime::currentSecsSinceEpoch()) }, { u"error"_s, error } });
+    while (m_history.size() > 20)
+        m_history.removeLast();
+    QSaveFile f(dataFolder(u"downloads.json"_s));
+    if (f.open(QIODevice::WriteOnly) && f.write(compact({ { u"list"_s, QJsonArray::fromVariantList(m_history) } })) > 0)
+        f.commit();
+    emit historyChanged();
+}
+
+void Stores::clearHistory()
+{
+    m_history.clear();
+    QFile::remove(dataFolder(u"downloads.json"_s));
+    emit historyChanged();
+}
+
 Stores::Progress Stores::parseProgress(const QString &line)
 {
     // Legendary: "= Progress: 12.34% (12/99), Running for 00:00:10, ETA: 00:01:20"
@@ -1061,6 +1126,8 @@ void Stores::next()
     }
     job->step = u"preparing"_s;
     emit jobsChanged();
+    if (job->action == "uninstall"_L1 && beforeRemoving)
+        beforeRemoving(job->id);
     if (job->arguments.isEmpty()) { // deleting it is all there is to do
         removeFolder(g->path);
         finish(job, {});
@@ -1192,8 +1259,11 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
             else
                 emit message(job->action == "update"_L1 ? tr("%1 is up to date").arg(name)
                              : job->action == "repair"_L1 ? tr("The files of %1 are fine now").arg(name) : tr("%1 is ready to play").arg(name));
-            if (job->action == "install"_L1 && now->installed)
+            if (job->action == "install"_L1 && now->installed) {
                 umuId(id);
+                // Saves are compared from scratch: what's here now isn't what was last synced
+                QFile::remove(Library::prefixOf(id) + "/.pelihalli-saves"_L1);
+            }
         }
         if (!why.isEmpty())
             why = name + ": "_L1 + why;
@@ -1208,6 +1278,8 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
         else if (job->action == "install"_L1)
             emit message(tr("Stopped. What was downloaded stays, so it goes on from there next time."));
     }
+    if (const Game *g = m_games->find(id); g && !job->cancelled && job->action != "uninstall"_L1)
+        remember(*job, g->name, why.startsWith(g->name + ": "_L1) ? why.mid(g->name.size() + 2) : why);
     emit jobsChanged();
     if (!why.isEmpty())
         emit failed(why);
@@ -1233,8 +1305,7 @@ void Stores::cancel(const QString &id)
         QPointer<QProcess> p = job->process;
         interrupt(p, id.section(u':', 0, 0));
         QTimer::singleShot(25000, this, [p] {
-            if (p && p->state() != QProcess::NotRunning)
-                ::kill(-pid_t(p->processId()), SIGKILL);
+            killAll(p);
         });
         return;
     }

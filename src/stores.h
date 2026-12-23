@@ -2,6 +2,7 @@
 
 #include "game.h"
 
+#include <QDateTime>
 #include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -35,6 +36,10 @@ class Stores : public QObject
     // game id → { action: "install" | "update" | "repair" | "uninstall", step: "waiting" | "preparing" |
     //             "downloading" | "checking" | "finishing" | "stopping", progress: 0–1, speed, left }
     Q_PROPERTY(QVariantMap jobs READ jobs NOTIFY jobsChanged)
+    // The same jobs in order, the one being worked on first
+    Q_PROPERTY(QStringList queue READ queue NOTIFY jobsChanged)
+    // What finished lately, newest first: [{ id, name, action, when, error }]
+    Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
     // For the install window: { id, platform, state: "loading" | "ready" | "failed", error,
     //                           download, disk, dlc: [names], languages: [{ label, value }] }
     Q_PROPERTY(QVariantMap offer READ offer NOTIFY offerChanged)
@@ -45,6 +50,8 @@ public:
 
     QVariantMap accounts() const;
     QVariantMap jobs() const;
+    QStringList queue() const;
+    QVariantList history() const { return m_history; }
     QVariantMap offer() const { return m_offer; }
 
     // Opens the store's sign-in page and gets its program ready meanwhile.
@@ -68,6 +75,11 @@ public:
     Q_INVOKABLE void repair(const QString &id);
     Q_INVOKABLE void uninstall(const QString &id); // also what an unfinished download left
     Q_INVOKABLE void cancel(const QString &id);
+    Q_INVOKABLE void updateAll();
+    Q_INVOKABLE void next(const QString &id); // puts a waiting job right after the current one
+    Q_INVOKABLE void clearHistory();
+    // Called before a game's folder goes, for the saves that may be in it
+    std::function<void(const QString &id)> beforeRemoving;
     bool busy(const QString &id) const;
     Q_INVOKABLE static double freeSpace(const QString &folder);
     Q_INVOKABLE static QString defaultFolder();
@@ -81,6 +93,7 @@ public:
         QHash<QString, QString> env;
         QList<Step> setup;   // Windows programs to run once in a new prefix, before the first start
         QString setupKey;    // changes when the setup has to run again
+        QDateTime made = QDateTime::currentDateTime(); // Epic's pass for starting only lasts minutes
     };
     void prepare(const QString &id, const std::function<void(const Launch &launch, const QString &error)> &done);
 
@@ -101,6 +114,7 @@ public:
 signals:
     void accountsChanged();
     void jobsChanged();
+    void historyChanged();
     void offerChanged();
     // The account's whole list: ids of all games, and the ones there's something new to say about
     void listed(const QString &store, const QSet<QString> &ids, const QList<Game> &games);
@@ -109,6 +123,7 @@ signals:
     void failed(const QString &text);
 
 private:
+    friend class Saves; // which talks to the same programs
     struct Result { int code = -1; QByteArray out; QString err; };
     struct Account { QString name; bool working = false, listing = false; };
     struct Job
@@ -135,6 +150,7 @@ private:
     void tool(const QString &store, const std::function<void(const QString &path)> &done);
     void toolReady(const QString &store, const QString &path);
     void run(const QString &store, const QStringList &arguments, const Done &done, const Lines &line = {}, QPointer<QProcess> *process = nullptr);
+    static void killAll(QProcess *process);
     static void interrupt(QProcess *process, const QString &store);
 
     void listEpic(bool quiet);
@@ -159,6 +175,7 @@ private:
     void finish(const std::shared_ptr<Job> &job, const QString &error);
     void gogExtras(const std::shared_ptr<Job> &job); // what a Windows game needs besides itself
     void removeFolder(const QString &path);
+    void remember(const Job &job, const QString &name, const QString &error);
     void edit(const QString &id, const std::function<void(Game &)> &change);
 
     const GameModel *m_games;
@@ -167,6 +184,7 @@ private:
     QHash<QString, QList<std::function<void(const QString &)>>> m_wanted; // waiting for a program to arrive
     QList<QPointer<QProcess>> m_running;
     QList<std::shared_ptr<Job>> m_jobs; // the first is being worked on
+    QVariantList m_history;
     QVariantMap m_offer;
     int m_asked = 0;
 };

@@ -26,7 +26,7 @@ def game(app, title, **more):
             keyImages=[dict(type=t, url=pics + u) for t, u in (("DieselGameBox", more.get("hero", "hero2.jpg")), ("DieselGameBoxTall", more.get("cover", "cover2.jpg")))]),
         dlcs=more.get("dlcs", []), sidecar=None, achievements=None)
 games = [
-    game("Fern", "Fern Hollow", attributes=dict(FolderName="FernHollow", CanRunOffline="true"), description="Tend a forgotten valley, one season at a time.", dlcs=[game("FernDlc", "Fern Hollow: Winter")]),
+    game("Fern", "Fern Hollow", attributes=dict(FolderName="FernHollow", CanRunOffline="true", CloudSaveFolder="{AppData}\\Fern/{EpicID}"), description="Tend a forgotten valley, one season at a time.", dlcs=[game("FernDlc", "Fern Hollow: Winter")]),
     game("0a1b2c", "Orbit Cargo", cover="cover3.jpg", hero="hero3.jpg", developer="Slow Rocket"),
     game("Madcap", "Madcap Racing", cover="cover4.jpg", hero="hero4.jpg", assets={}, attributes=dict(ThirdPartyManagedApp="The EA App")),
     game("Pocket", "Pocket Thing", assets=dict(Android=dict(build_version="1")), platform=["Android", "iOS"]),
@@ -81,6 +81,36 @@ elif cmd in ("install", "repair"):
                           can_run_offline=True, launch_parameters="-nosplash", prereq_info=dict(ids=["x"], name="VC", path="prereq.exe", args='/quiet "/log file"'))
     save("installed.json", installed)
     say("INFO", "Finished installation process in 3.00 seconds.")
+elif cmd == "sync-saves":
+    # The cloud is the folder cloud/<game>, with the time of its save in cloud/<game>.time
+    import shutil
+    app, i = args[1], installed[args[1]]
+    if load("stand-in.json", {}).get("offline"): say("ERROR", "Login failed! Cannot continue with download process."); sys.exit(1)
+    if opt("--save-path"): i["save_path"] = opt("--save-path"); save("installed.json", installed)
+    root, cloud, stamp = i["save_path"], path("cloud/" + app), path("cloud/" + app + ".time")
+    say("INFO", f"Got {int(os.path.exists(stamp))} remote save game(s)"); say("INFO", f'Checking "{i["title"]}" ({app})')
+    local = max([int(os.stat(os.path.join(d, f)).st_mtime) for d, _, fs in os.walk(root) for f in fs] + [0])
+    remote = int(open(stamp).read()) if os.path.exists(stamp) else 0
+    up, down = "--force-upload" in args, "--force-download" in args
+    date = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(t)) if t else "N/A"
+    if not local and not remote: say("INFO", "No cloud or local savegame found."); sys.exit(0)
+    if abs(local - remote) < 60 and not (up or down): say("INFO", f'Save game for "{i["title"]}" is up to date, skipping...'); sys.exit(0)
+    if (remote > local and not up) or down:
+        say("INFO", f'Cloud save for "{i["title"]}" is newer:'); say("INFO", f"- Cloud save date: {date(remote)}"); say("INFO", f"- Local save date: {date(local)}")
+        if "--skip-download" in args: say("INFO", "Save game downloading is disabled, skipping..."); sys.exit(0)
+        say("INFO", "Downloading remote savegame...")
+        shutil.rmtree(root, ignore_errors=True)
+        if load("stand-in.json", {}).get("broken"): say("ERROR", "Download failed, status code: 500", "Core"); sys.exit(0)
+        shutil.copytree(cloud, root)
+        for d, _, fs in os.walk(root):
+            for f in fs: os.utime(os.path.join(d, f), (remote, remote))
+        say("INFO", "Successfully completed savegame download.", "Core")
+    else:
+        say("INFO", f'Local save for "{i["title"]}" is newer'); say("INFO", f"- Cloud save date: {date(remote)}"); say("INFO", f"- Local save date: {date(local)}")
+        if "--skip-upload" in args: say("INFO", "Save game uploading is disabled, skipping..."); sys.exit(0)
+        say("INFO", "Uploading local savegame...")
+        shutil.rmtree(cloud, ignore_errors=True); shutil.copytree(root, cloud); open(stamp, "w").write(str(local))
+        say("INFO", "Finished uploading savegame.", "Core")
 elif cmd == "uninstall":
     root = installed.pop(args[1])["install_path"]
     for d, _, files in os.walk(root, topdown=False):

@@ -265,6 +265,8 @@ Library::Library(QObject *parent) : QObject(parent)
     });
     connect(&m_stores, &Stores::message, this, &Library::message);
     connect(&m_stores, &Stores::failed, this, &Library::failed);
+    connect(&m_saves, &Saves::message, this, &Library::message);
+    connect(&m_saves, &Saves::failed, this, &Library::failed);
     connect(&m_stores, &Stores::edited, this, &Library::update);
     connect(&m_stores, &Stores::listed, this, &Library::mergeStore);
 
@@ -306,6 +308,24 @@ QVariantMap Library::get(const QString &id, int) const
 bool Library::hasSource(const QString &source, int) const
 {
     return std::any_of(m_model.games().cbegin(), m_model.games().cend(), [&](const Game &g) { return g.source == source && (!g.absent || g.installed); });
+}
+
+QStringList Library::withUpdates(int) const
+{
+    QStringList out;
+    for (const Game &g : m_model.games())
+        if (g.fromStore() && g.hasUpdate())
+            out << g.id;
+    return out;
+}
+
+QStringList Library::unfinished(int) const
+{
+    QStringList out;
+    for (const Game &g : m_model.games())
+        if (g.fromStore() && !g.installed && !g.path.isEmpty() && QFileInfo(g.path).isDir())
+            out << g.id;
+    return out;
 }
 
 void Library::update(const Game &game) { put({ game }); }
@@ -745,6 +765,17 @@ QProcessEnvironment Library::gameEnvironment(const QString &token)
     return env;
 }
 
+QProcessEnvironment Library::storeEnvironment(const Game &g, const QString &token, const Stores::Launch &launch)
+{
+    QProcessEnvironment env = gameEnvironment(token);
+    for (auto it = launch.env.cbegin(); it != launch.env.cend(); ++it)
+        env.insert(it.key(), it.value());
+    // The set-up program lives somewhere else than the game; both have to be visible to Proton
+    const QString more = env.value(u"STEAM_COMPAT_LIBRARY_PATHS"_s);
+    env.insert(u"STEAM_COMPAT_LIBRARY_PATHS"_s, more.isEmpty() ? g.path : more + u':' + g.path);
+    return env;
+}
+
 // Runs what a store's game has to have run once in its Windows folder, one after the other,
 // and then the game.
 void Library::setUp(const QString &id, const QString &token, const Stores::Launch &launch, qsizetype step)
@@ -753,15 +784,10 @@ void Library::setUp(const QString &id, const QString &token, const Stores::Launc
     if (!found)
         return;
     const Game g = *found;
-    QProcessEnvironment env = gameEnvironment(token);
-    for (auto it = launch.env.cbegin(); it != launch.env.cend(); ++it)
-        env.insert(it.key(), it.value());
+    QProcessEnvironment env = storeEnvironment(g, token, launch);
     const bool windows = isWindowsGame(g);
     QString umu;
     if (windows) {
-        // The set-up program lives somewhere else than the game; both have to be visible to Proton
-        const QString more = env.value(u"STEAM_COMPAT_LIBRARY_PATHS"_s);
-        env.insert(u"STEAM_COMPAT_LIBRARY_PATHS"_s, more.isEmpty() ? g.path : more + u':' + g.path);
         umu = prepareWindows(g, env);
         if (umu.isEmpty()) {
             stopPreparing(id);
@@ -802,6 +828,46 @@ void Library::setUp(const QString &id, const QString &token, const Stores::Launc
         connect(p, &QProcess::errorOccurred, this, [then](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) then(); });
         p->start();
         return;
+    }
+
+    // The saves come right before the game. They can take a while, or ask something, and Epic's
+    // pass for starting only lasts a few minutes, so an old one is asked for again.
+    m_saves.beforePlay(id, [this, id, token, launch] {
+        if (m_preparing.value(id) != token) // stopped meanwhile
+            return;
+        if (!id.startsWith("epic:"_L1) || launch.made.secsTo(QDateTime::currentDateTime()) < 60) {
+            this->launch(id, token, launch);
+            return;
+        }
+        m_stores.prepare(id, [this, id, token](const Stores::Launch &fresh, const QString &error) {
+            if (m_preparing.value(id) != token)
+                return;
+            if (error.isEmpty()) {
+                this->launch(id, token, fresh);
+                return;
+            }
+            stopPreparing(id);
+            if (const Game *game = m_model.find(id))
+                emit failed(game->name + ": "_L1 + error);
+        });
+    });
+}
+
+void Library::launch(const QString &id, const QString &token, const Stores::Launch &launch)
+{
+    const Game *found = m_model.find(id);
+    if (!found)
+        return;
+    const Game g = *found;
+    QProcessEnvironment env = storeEnvironment(g, token, launch);
+    const bool windows = isWindowsGame(g);
+    QString umu;
+    if (windows) {
+        umu = prepareWindows(g, env);
+        if (umu.isEmpty()) {
+            stopPreparing(id);
+            return;
+        }
     }
     if (!windows) {
         QFile f(launch.command.first());
@@ -964,6 +1030,8 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         if (g) {
             updates << *g;
             m_model.setState(id, QString());
+            if (g->fromStore())
+                m_saves.afterPlay(id);
             if (shortLived)
                 emit failed(tr("%1 closed right after starting. Its output is in %2").arg(g->name, logPath(id)));
         }
