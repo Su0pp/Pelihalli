@@ -31,6 +31,10 @@ Input::Input(QObject *parent) : QObject(parent)
     if (!m_sdl)
         qWarning("Controllers are unavailable: %s", SDL_GetError());
 
+    if (m_sdl)
+        for (const QString &m : Calibration::saved())
+            SDL_AddGamepadMapping(m.toUtf8().constData());
+
     connect(&m_poll, &QTimer::timeout, this, &Input::poll);
     connect(&m_repeat, &QTimer::timeout, this, [this] {
         if (!m_held || !QGuiApplication::focusWindow()) {
@@ -46,7 +50,7 @@ Input::Input(QObject *parent) : QObject(parent)
         m_held = m_stickX = m_stickY = 0;
         m_repeat.stop();
         if (m_sdl)
-            m_poll.setInterval(w && !m_pads.isEmpty() ? activePoll : lookPoll);
+            m_poll.setInterval(w && (!m_pads.isEmpty() || !m_setup.isEmpty()) ? activePoll : lookPoll);
     });
     qGuiApp->installEventFilter(this);
     if (m_sdl)
@@ -55,6 +59,7 @@ Input::Input(QObject *parent) : QObject(parent)
 
 Input::~Input()
 {
+    closeSticks();
     for (SDL_Gamepad *p : std::as_const(m_pads))
         SDL_CloseGamepad(p);
     if (m_sdl)
@@ -167,8 +172,16 @@ void Input::openPads()
         }
         SDL_free(ids);
     }
-    m_poll.setInterval(QGuiApplication::focusWindow() && !m_pads.isEmpty() ? activePoll : lookPoll);
-    if (name != m_padName || style != m_padStyle) {
+    QStringList unknown;
+    if (SDL_JoystickID *ids = SDL_GetJoysticks(&count)) {
+        for (int i = 0; i < count; ++i)
+            if (!SDL_IsGamepad(ids[i]))
+                unknown << QString::fromUtf8(SDL_GetJoystickNameForID(ids[i]));
+        SDL_free(ids);
+    }
+    m_poll.setInterval(QGuiApplication::focusWindow() && (!m_pads.isEmpty() || !m_setup.isEmpty()) ? activePoll : lookPoll);
+    if (name != m_padName || style != m_padStyle || unknown != m_unknown) {
+        m_unknown = unknown;
         m_padName = name;
         m_padStyle = style;
         emit padChanged();
@@ -224,15 +237,52 @@ void Input::poll()
         }
     };
     SDL_Event e;
-    bool rescan = false;
+    bool rescan = false, touched = false;
+    quint32 pick = 0;
+    const bool asking = m_setup == "pick"_L1 || m_setup == "ask"_L1;
+    const qint64 now = SDL_GetTicks();
+    const int stepBefore = m_calibration.step();
+    const QString noteBefore = m_calibration.note();
     while (SDL_PollEvent(&e)) {
         switch (e.type) {
+        case SDL_EVENT_JOYSTICK_ADDED:
+        case SDL_EVENT_JOYSTICK_REMOVED:
         case SDL_EVENT_GAMEPAD_ADDED:
         case SDL_EVENT_GAMEPAD_REMOVED:
             rescan = true;
+            if (e.type == SDL_EVENT_JOYSTICK_REMOVED && m_stick && e.jdevice.which == m_stick)
+                cancelSetup();
+            break;
+        case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+        case SDL_EVENT_JOYSTICK_BUTTON_UP:
+            if (!asking)
+                break;
+            if (m_setup == "pick"_L1) {
+                if (e.jbutton.down)
+                    pick = e.jbutton.which;
+            } else if (e.jbutton.which == m_stick) {
+                m_calibration.button(e.jbutton.button, e.jbutton.down, now);
+                touched = true;
+            }
+            break;
+        case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+            if (asking && m_setup == "ask"_L1 && e.jaxis.which == m_stick) {
+                m_calibration.axis(e.jaxis.axis, e.jaxis.value, now);
+                touched = touched || std::abs(e.jaxis.value) > stickOn;
+            }
+            break;
+        case SDL_EVENT_JOYSTICK_HAT_MOTION:
+            if (asking && m_setup == "ask"_L1 && e.jhat.which == m_stick) {
+                m_calibration.hat(e.jhat.hat, e.jhat.value, now);
+                touched = true;
+            }
             break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            if (asking)
+                break; // these presses are answers, not commands
+            m_quiet.restart();
+            setPressed(QString::fromLatin1(SDL_GetGamepadStringForButton(SDL_GamepadButton(e.gbutton.button))), e.gbutton.down);
             if (const int key = keyFor(e.gbutton.button)) {
                 if (!e.gbutton.down)
                     release(key);
@@ -243,12 +293,201 @@ void Input::poll()
             }
             break;
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            if (asking)
+                break;
+            if (std::abs(e.gaxis.value) > stickOn)
+                m_quiet.restart();
+            setPressed(QString::fromLatin1(SDL_GetGamepadStringForAxis(SDL_GamepadAxis(e.gaxis.axis))), std::abs(e.gaxis.value) > stickOff);
             axis(e.gaxis.axis, e.gaxis.value);
             break;
         default:
             break;
         }
     }
-    if (rescan)
+    if (rescan) {
         openPads();
+        if (m_setup == "pick"_L1)
+            startSetup(); // it may have just been plugged in
+    }
+    if (m_setup.isEmpty())
+        return;
+    if (touched)
+        m_quiet.restart();
+    if (pick) {
+        beginCalibration(pick);
+        return;
+    }
+    if (m_setup == "ask"_L1) {
+        m_calibration.tick(now);
+        if (m_calibration.step() != stepBefore || m_calibration.note() != noteBefore)
+            emit setupChanged();
+        if (m_calibration.done()) {
+            closeSticks();
+            const QString line = m_calibration.mapping(m_setupGuid, m_setupName);
+            SDL_AddGamepadMapping(line.toUtf8().constData());
+            m_pressed.clear();
+            setSetup(u"try"_s);
+            openPads();
+        }
+    }
+    setupTick();
+}
+
+// ---- Setting up a controller
+
+QString Input::setupKey() const
+{
+    return m_setup == "ask"_L1 && !m_calibration.done() ? QString::fromLatin1(Calibration::steps().at(m_calibration.step()).key) : QString();
+}
+
+QStringList Input::setupDone() const
+{
+    QStringList out;
+    for (const Calibration::Step &s : Calibration::steps())
+        if (!m_calibration.assigned(QString::fromLatin1(s.key)).isEmpty())
+            out << QString::fromLatin1(s.key);
+    return out;
+}
+
+QVariantList Input::customPads() const
+{
+    QVariantList out;
+    for (const QString &m : Calibration::saved())
+        out << QVariantMap{ { u"guid"_s, m.section(u',', 0, 0) }, { u"name"_s, m.section(u',', 1, 1) } };
+    return out;
+}
+
+void Input::setSetup(const QString &state)
+{
+    m_setup = state;
+    m_quiet.restart();
+    m_hold = 0;
+    m_timeLeft = 0;
+    // Whatever was held belongs to the state before
+    m_repeat.stop();
+    m_held = m_stickX = m_stickY = 0;
+    if (m_sdl)
+        m_poll.setInterval(QGuiApplication::focusWindow() && (!m_pads.isEmpty() || !state.isEmpty()) ? activePoll : lookPoll);
+    emit setupChanged();
+    emit setupHoldChanged();
+}
+
+void Input::closeSticks()
+{
+    for (SDL_Joystick *s : std::as_const(m_sticks))
+        SDL_CloseJoystick(s);
+    m_sticks.clear();
+}
+
+void Input::startSetup()
+{
+    if (!m_sdl)
+        return;
+    closeSticks();
+    m_stick = 0;
+    m_calibration = {};
+    int count = 0;
+    if (SDL_JoystickID *ids = SDL_GetJoysticks(&count)) {
+        for (int i = 0; i < count; ++i)
+            if (SDL_Joystick *s = SDL_OpenJoystick(ids[i]))
+                m_sticks << s;
+        SDL_free(ids);
+    }
+    setSetup(u"pick"_s);
+}
+
+void Input::beginCalibration(quint32 joystick)
+{
+    SDL_Joystick *stick = SDL_GetJoystickFromID(joystick);
+    if (!stick)
+        return;
+    m_stick = joystick;
+    char guid[33];
+    SDL_GUIDToString(SDL_GetJoystickGUID(stick), guid, sizeof guid);
+    m_setupGuid = QString::fromLatin1(guid);
+    m_setupName = QString::fromUtf8(SDL_GetJoystickName(stick));
+    if (m_setupName.isEmpty())
+        m_setupName = tr("Controller");
+    QList<int> rest;
+    for (int i = 0; i < SDL_GetNumJoystickAxes(stick); ++i)
+        rest << SDL_GetJoystickAxis(stick, i);
+    m_calibration.begin(rest);
+    setSetup(u"ask"_s);
+}
+
+void Input::setupBack()
+{
+    if (m_setup != "ask"_L1)
+        return;
+    m_calibration.back();
+    m_quiet.restart();
+    emit setupChanged();
+}
+
+void Input::setupAgain()
+{
+    applyMappings();
+    startSetup();
+}
+
+// The saved layouts and nothing else
+void Input::applyMappings()
+{
+    SDL_ReloadGamepadMappings();
+    for (const QString &m : Calibration::saved())
+        SDL_AddGamepadMapping(m.toUtf8().constData());
+    openPads();
+}
+
+void Input::keepSetup()
+{
+    if (m_setup != "try"_L1)
+        return;
+    if (!Calibration::save(m_setupGuid, m_calibration.mapping(m_setupGuid, m_setupName)))
+        qWarning("The controller's layout couldn't be saved");
+    m_stick = 0;
+    setSetup({});
+    emit padChanged();
+}
+
+void Input::cancelSetup()
+{
+    if (m_setup.isEmpty())
+        return;
+    closeSticks();
+    m_stick = 0;
+    applyMappings();
+    setSetup({});
+}
+
+void Input::forgetPad(const QString &guid)
+{
+    Calibration::save(guid, {});
+    applyMappings();
+    emit padChanged();
+}
+
+void Input::setPressed(const QString &name, bool on)
+{
+    if (m_setup.isEmpty() || on == m_pressed.contains(name))
+        return;
+    on ? m_pressed.append(name) : void(m_pressed.removeOne(name));
+    emit pressedChanged();
+}
+
+// Gives up by itself when nothing is pressed for a while: with a layout that went wrong the
+// controller may not be able to press Cancel.
+void Input::setupTick()
+{
+    constexpr int patience = 40, warning = 15; // seconds
+    const double hold = m_setup == "ask"_L1 ? m_calibration.holding(SDL_GetTicks()) : 0;
+    const int left = patience - int(m_quiet.elapsed() / 1000);
+    const int shown = left <= warning ? std::max(0, left) : 0;
+    if (std::abs(hold - m_hold) > 0.01 || shown != m_timeLeft) {
+        m_hold = hold;
+        m_timeLeft = shown;
+        emit setupHoldChanged();
+    }
+    if (left <= 0)
+        cancelSetup();
 }

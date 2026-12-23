@@ -1,12 +1,15 @@
 #include "steam.h"
+#include "appinfo.h"
 #include "vdf.h"
 
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMutex>
 #include <QRegularExpression>
 #include <QSet>
 #include <limits>
@@ -105,7 +108,7 @@ QList<Game> Steam::installedGames(const QString &root, const User &user)
             Game g;
             g.sourceId = app.text(u"appid");
             g.name = app.text(u"name");
-            if (g.sourceId.isEmpty() || g.name.isEmpty() || seen.contains(g.sourceId) || isTool(g.sourceId, g.name))
+            if (g.sourceId.isEmpty() || g.name.isEmpty() || seen.contains(g.sourceId))
                 continue;
             if (!(app.number(u"StateFlags") & 4)) // 4 = fully installed; the rest is a download in progress
                 continue;
@@ -120,7 +123,36 @@ QList<Game> Steam::installedGames(const QString &root, const User &user)
         }
     }
     applyPlaytime(games, root, user);
+    applyKind(games, root);
     return games;
+}
+
+void Steam::applyKind(QList<Game> &games, const QString &root)
+{
+    // The file is big and rarely changes. Scans run on other threads, hence the lock.
+    static QMutex mutex;
+    static QHash<QString, AppInfo::App> apps;
+    static QString readFrom;
+    static QDateTime readAt;
+    const QMutexLocker lock(&mutex);
+    const QFileInfo file(root + "/appcache/appinfo.vdf"_L1);
+    if (file.filePath() != readFrom || file.lastModified() != readAt) {
+        apps = AppInfo::load(file.filePath());
+        readFrom = file.filePath();
+        readAt = file.lastModified();
+    }
+    static const QRegularExpression soundtrack(u"\\b(soundtrack|OST)\\b"_s, QRegularExpression::CaseInsensitiveOption);
+    for (Game &g : games) {
+        if (g.kindOwn)
+            continue;
+        const QString type = apps.value(g.sourceId).type;
+        if (type == "music"_L1 || (type.isEmpty() && soundtrack.match(g.name).hasMatch()))
+            g.kind = u"soundtrack"_s;
+        else if (type == "tool"_L1 || type == "application"_L1 || type == "config"_L1 || isTool(g.sourceId, g.name))
+            g.kind = u"tool"_s;
+        else
+            g.kind = u"game"_s;
+    }
 }
 
 void Steam::applyPlaytime(QList<Game> &games, const QString &root, const User &user)
@@ -171,7 +203,11 @@ void Steam::applyPictures(Game &g, const QString &root, const User &user)
 QString Steam::installDir(const QString &folder, const QString &appId)
 {
     const QString name = Vdf::load(folder + "/appmanifest_"_L1 + appId + ".acf"_L1)[u"AppState"].text(u"installdir");
-    return name.isEmpty() ? QString() : folder + "/common/"_L1 + name;
+    if (name.isEmpty())
+        return {};
+    // Soundtracks have a folder of their own
+    const QString music = folder + "/music/"_L1 + name, common = folder + "/common/"_L1 + name;
+    return !QFileInfo::exists(common) && QFileInfo::exists(music) ? music : common;
 }
 
 QList<Game> Steam::parseOwned(const QByteArray &json, bool *ok)
@@ -184,7 +220,7 @@ QList<Game> Steam::parseOwned(const QByteArray &json, bool *ok)
         Game g;
         g.sourceId = QString::number(o.value("appid"_L1).toInteger());
         g.name = o.value("name"_L1).toString();
-        if (g.name.isEmpty() || isTool(g.sourceId, g.name))
+        if (g.name.isEmpty())
             continue;
         g.id = "steam:"_L1 + g.sourceId;
         g.source = u"steam"_s;

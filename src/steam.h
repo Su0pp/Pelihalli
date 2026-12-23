@@ -29,13 +29,16 @@ Install find(const QString &home);
 User currentUser(const QString &root);
 // Every folder games are installed to, on all drives.
 QStringList libraryFolders(const QString &root);
-// Installed games, with playtime, last played and pictures. Leaves out Proton and runtimes.
+// Everything installed, with its kind, playtime, last played and pictures.
 QList<Game> installedGames(const QString &root, const User &user);
 // Fills in playtime and last played from the account's localconfig.vdf.
 void applyPlaytime(QList<Game> &games, const QString &root, const User &user);
 // Fills in cover, hero and logo: your own from Steam's grid folder, else Steam's cache.
 void applyPictures(Game &game, const QString &root, const User &user);
-// Proton, Steam Linux Runtime and redistributables are listed like games but aren't.
+// Sorts entries into games, soundtracks and tools by what Steam says they are, or by name
+// for anything Steam's own list doesn't have.
+void applyKind(QList<Game> &games, const QString &root);
+// Proton, Steam Linux Runtime and redistributables: nothing in them can be started.
 bool isTool(const QString &appId, const QString &name);
 
 // Where a game is installed inside one library folder, or "" when it isn't there.

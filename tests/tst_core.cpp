@@ -1,6 +1,12 @@
 #include "../src/library.h"
 #include "../src/nav.h"
+#include "../src/appinfo.h"
+#include "../src/calibration.h"
+#include "../src/proton.h"
 #include "../src/vdf.h"
+
+#include <QtEndian>
+#include <QSqlQuery>
 
 #include <QProcess>
 #include <QTcpServer>
@@ -10,6 +16,43 @@
 #include <QSignalSpy>
 
 using namespace Qt::StringLiterals;
+
+// Writes Steam's binary app list the way version 28 or 29 does.
+struct TestApp { QByteArray id, name, type; };
+static QByteArray appInfo(int version, const QList<TestApp> &apps)
+{
+    QByteArray out;
+    QList<QByteArray> table;
+    auto num = [](auto v) { QByteArray b(sizeof v, 0); qToLittleEndian(v, b.data()); return b; };
+    auto key = [&](const QByteArray &k) {
+        if (version < 29)
+            return k + '\0';
+        if (!table.contains(k))
+            table << k;
+        return num(quint32(table.indexOf(k)));
+    };
+    QByteArray body;
+    for (const auto &[id, name, type] : apps) {
+        QByteArray e(4 + 4 + 8 + 20 + 4 + 20, '\1');
+        e += '\0' + key("appinfo");
+        e += '\2' + key("appid") + num(id.toUInt());
+        e += '\0' + key("extended") + '\1' + key("name") + QByteArray("wrong") + '\0' + '\x8';
+        e += '\0' + key("common") + '\7' + key("big") + num(quint64(5)) + '\1' + key("name") + name + '\0' + '\1' + key("type") + type + '\0' + '\x8';
+        e += "\x8\x8";
+        body += num(id.toUInt()) + num(quint32(e.size())) + e;
+    }
+    body += num(quint32(0));
+    out += num(quint32(0x07564400 + 0x27 + version - 27)) + num(quint32(1));
+    if (version >= 29)
+        out += num(qint64(16 + body.size()));
+    out += body;
+    if (version >= 29) {
+        out += num(quint32(table.size()));
+        for (const QByteArray &k : table)
+            out += k + '\0';
+    }
+    return out;
+}
 
 class TestCore : public QObject
 {
@@ -93,8 +136,11 @@ private slots:
         for (const Game &g : games)
             names << g.name;
         names.sort();
-        QCOMPARE(names, QStringList({ u"Hollow Knight"_s, u"Portal 2"_s }));
+        QCOMPARE(names, QStringList({ u"Hollow Knight"_s, u"Portal 2"_s, u"Proton Experimental"_s,
+                                      u"Steam Linux Runtime 3.0 (sniper)"_s, u"Steamworks Common Redistributables"_s }));
         for (const Game &g : games) {
+            if (g.kind == "tool"_L1)
+                continue;
             if (g.sourceId == "620"_L1) {
                 QCOMPARE(g.playtime, 5400);
                 QCOMPARE(g.lastPlayed, 1700000000);
@@ -112,13 +158,285 @@ private slots:
             {"appid":620,"name":"Portal 2","playtime_forever":120,"rtime_last_played":7},
             {"appid":2348590,"name":"Proton 8.0","playtime_forever":0}]}})", &ok);
         QVERIFY(ok);
-        QCOMPARE(g.size(), 1);
+        QCOMPARE(g.size(), 2);
         QCOMPARE(g.first().playtime, 7200);
         Steam::parseOwned(R"({"response":{}})", &ok); // private profile
         QVERIFY(!ok);
         Steam::parseOwned("<html>", &ok);
         QVERIFY(!ok);
     }
+    void appInfoFile_data()
+    {
+        QTest::addColumn<int>("version");
+        QTest::newRow("28") << 28;
+        QTest::newRow("29") << 29;
+    }
+    void appInfoFile()
+    {
+        QFETCH(int, version);
+        const QString path = m_home.path() + "/appinfo.vdf"_L1;
+        const QByteArray data = appInfo(version, { { "620", "Portal 2", "Game" }, { "7", "Tunes", "Music" } });
+        write(path, data);
+        const auto apps = AppInfo::load(path);
+        QCOMPARE(apps.size(), 2);
+        QCOMPARE(apps[u"620"_s].name, u"Portal 2"_s);
+        QCOMPARE(apps[u"7"_s].type, u"music"_s);
+        // Cut short anywhere, it gives what it can and nothing worse
+        for (qsizetype n = 0; n < data.size(); n += 3) {
+            write(path, data.left(n));
+            AppInfo::load(path);
+        }
+    }
+    void kinds()
+    {
+        QList<Game> games;
+        for (const char *line : { "1|Aria", "2|Aria Soundtrack", "3|Ghost OST", "4|Lost Coast", "5|Blender", "6|Proton 9.0", "7|Named Soundtrack The Game" }) {
+            Game g;
+            g.sourceId = QString::fromLatin1(line).section(u'|', 0, 0);
+            g.name = QString::fromLatin1(line).section(u'|', 1);
+            games << g;
+        }
+        games[3].kind = u"tool"_s;
+        games[3].kindOwn = true; // moved by hand
+        write(m_steam + "/appcache/appinfo.vdf"_L1, appInfo(29, { { "1", "Aria", "Music" }, { "4", "Lost Coast", "Game" },
+                                                                 { "5", "Blender", "Application" }, { "7", "Named", "game" } }));
+        Steam::applyKind(games, m_steam);
+        QStringList kinds;
+        for (const Game &g : games)
+            kinds << g.kind;
+        QCOMPARE(kinds, QStringList({ u"soundtrack"_s, u"soundtrack"_s, u"soundtrack"_s, u"tool"_s, u"tool"_s, u"tool"_s, u"game"_s }));
+    }
+
+    // A library made by the first version opens with everything in it.
+    void upgradesLibrary()
+    {
+        const QString path = m_home.path() + "/old.db"_L1;
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(u"QSQLITE"_s, u"old"_s);
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY(q.exec(u"CREATE TABLE games (id TEXT PRIMARY KEY, source TEXT NOT NULL, source_id TEXT, name TEXT NOT NULL,"
+                           "installed INTEGER, size INTEGER, cover TEXT, hero TEXT, logo TEXT, path TEXT, options TEXT, workdir TEXT,"
+                           "playtime INTEGER, last_played INTEGER, added INTEGER, favorite INTEGER, hidden INTEGER)"_s));
+            QVERIFY(q.exec(u"INSERT INTO games VALUES ('own:1','own','','Old',1,0,'','','','/x','-w','',4200,7,8,1,0)"_s));
+            QVERIFY(q.exec(u"PRAGMA user_version=1"_s));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase(u"old"_s);
+        for (int i = 0; i < 2; ++i) { // and a second time
+            Database db;
+            QVERIFY2(db.open(path), qPrintable(db.error()));
+            QList<Game> games = db.games();
+            QCOMPARE(games.size(), 1);
+            QCOMPARE(games.first().playtime, 4200);
+            QVERIFY(games.first().favorite);
+            QCOMPARE(games.first().kind, u"game"_s);
+            games.first().proton = u"GE-Proton"_s;
+            QVERIFY(db.save(games.first()));
+            QCOMPARE(db.games().first(), games.first());
+        }
+    }
+
+    // ---- Calibration
+
+    void calibration()
+    {
+        Calibration c;
+        // Sticks rest in the middle, one trigger at the bottom and one in the middle
+        c.begin({ 0, 0, -32768, 0, 0, 0 });
+        qint64 t = 0;
+        auto tap = [&](int b) { c.button(b, true, t); t += 50; c.button(b, false, t); t += 50; };
+        auto push = [&](int a, int v, int rest) { c.axis(a, v / 2, t); c.axis(a, v, t); t += 50; c.axis(a, rest, t); t += 50; };
+        tap(3); // a
+        tap(3); // the same again isn't taken
+        QCOMPARE(c.note(), u"used:a"_s);
+        QCOMPARE(c.step(), 1);
+        tap(1); tap(0); tap(2);
+        for (int v : { 1, 4, 8, 2 }) { c.hat(0, v, t); c.hat(0, 0, t); }
+        tap(4); tap(5);
+        // A trigger that is a button too: how far it's pressed counts
+        c.button(6, true, t); push(2, 32767, -32768); c.button(6, false, t);
+        push(5, 32767, 0);
+        tap(8); tap(9);
+        QCOMPARE(c.step(), 14); // guide
+        c.button(10, true, t);
+        c.tick(t + 500);
+        QCOMPARE(c.holding(t + 500), 0.5);
+        c.tick(t + 1000); // held: skipped
+        QCOMPARE(c.step(), 15);
+        c.button(10, false, t + 1100);
+        QCOMPARE(c.step(), 15); // letting go is not an answer
+        t += 2000;
+        tap(11); tap(12);
+        tap(7);
+        QCOMPARE(c.note(), u"stick"_s);
+        push(0, 32767, 0);
+        push(0, -32767, 0);
+        QCOMPARE(c.note(), u"used:leftx"_s);
+        push(1, -32767, 0); // upside down
+        push(3, 32767, 0);
+        QVERIFY(!c.done());
+        push(4, 32767, 0);
+        QVERIFY(c.done());
+        QCOMPARE(c.mapping(u"G"_s, u"My, Pad"_s), u"G,My  Pad,a:b3,b:b1,x:b0,y:b2,dpup:h0.1,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,"
+                 "leftshoulder:b4,rightshoulder:b5,lefttrigger:a2,righttrigger:+a5,back:b8,start:b9,leftstick:b11,rightstick:b12,"
+                 "leftx:a0,lefty:a1~,rightx:a3,righty:a4,platform:Linux,"_s);
+    }
+    // A worn trigger that doesn't come back to where it started
+    void calibrationRecovers()
+    {
+        Calibration c;
+        c.begin({ -32768 });
+        for (int b : { 0, 1 }) { c.button(b, true, 0); c.button(b, false, 0); }
+        c.axis(0, 32767, 100);
+        c.axis(0, 0, 200); // stays halfway
+        c.tick(1200);
+        QCOMPARE(c.step(), 3); // taken for holding
+        c.tick(5000);
+        c.button(2, true, 5100);
+        c.button(2, false, 5200);
+        QCOMPARE(c.step(), 4);
+    }
+    void calibrationNeedsConfirm()
+    {
+        Calibration c;
+        c.begin({});
+        c.button(0, true, 0);
+        c.tick(1500);
+        c.button(0, false, 1600);
+        QCOMPARE(c.step(), 0);
+        QCOMPARE(c.note(), u"needed"_s);
+    }
+
+    // ---- Proton
+
+    // The slashes are escaped because moc takes // in a raw string for a comment.
+    void protonReleases()
+    {
+        bool ok = false;
+        const auto list = Proton::parseReleases(R"([
+            {"tag_name":"GE-Proton11-2","published_at":"2026-12-01T10:00:00Z","assets":[
+              {"name":"GE-Proton11-2-aarch64.tar.gz","browser_download_url":"http:\/\/x/arm","size":1},
+              {"name":"GE-Proton11-2-aarch64.sha512sum","browser_download_url":"http:\/\/x/armsum"},
+              {"name":"GE-Proton11-2.sha512sum","browser_download_url":"http:\/\/x/sum"},
+              {"name":"GE-Proton11-2.tar.gz","browser_download_url":"http:\/\/x/a","size":5,"digest":"sha256:AB"}]},
+            {"tag_name":"dwproton-11.0-17","prerelease":true,"assets":[
+              {"name":"dwproton-11.0-17-x86_64.tar.xz","browser_download_url":"http:\/\/x/d"},
+              {"name":"dwproton-11.0-17-x86_64.sha512sum","browser_download_url":"http:\/\/x/ds"}]},
+            {"tag_name":"../evil","assets":[{"name":"a.tar.gz","browser_download_url":"http:\/\/x/e"}]},
+            {"tag_name":"source-only","assets":[]}])", &ok);
+        QVERIFY(ok);
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list[0].url, u"http://x/a"_s);
+        QCOMPARE(list[0].sumUrl, u"http://x/sum"_s);
+        QCOMPARE(list[0].sha256, u"ab"_s);
+        QCOMPARE(list[0].date, u"2026-12-01"_s);
+        QVERIFY(list[1].preview);
+        Proton::parseReleases(R"({"message":"rate limit"})", &ok);
+        QVERIFY(!ok);
+    }
+
+    void protonInstall()
+    {
+        // A small build, packed for real
+        const QString work = m_home.path() + "/pack"_L1;
+        write(work + "/dwproton-1.0-1-x86_64/proton"_L1, "#!/bin/sh\n");
+        write(work + "/dwproton-1.0-1-x86_64/toolmanifest.vdf"_L1, "\"manifest\" { }");
+        write(work + "/dwproton-1.0-1-x86_64/compatibilitytool.vdf"_L1,
+              "\"compatibilitytools\" { \"compat_tools\" { \"dw\" { \"display_name\" \"dwproton-1.0-1\" } } }");
+        QCOMPARE(QProcess::execute(u"tar"_s, { u"-C"_s, work, u"-cJf"_s, work + "/a.tar.xz"_L1, u"dwproton-1.0-1-x86_64"_s }), 0);
+        QFile f(work + "/a.tar.xz"_L1);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray archive = f.readAll();
+        const QByteArray sum = QCryptographicHash::hash(archive, QCryptographicHash::Sha512).toHex();
+
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const QByteArray at = "http://127.0.0.1:" + QByteArray::number(server.serverPort());
+        QByteArray list = "[";
+        for (const char *tag : { "dwproton-1.0-1", "bad", "slow" })
+            list += QByteArray(list.size() > 1 ? "," : "") + "{\"tag_name\":\"" + tag + "\",\"assets\":[{\"name\":\"x.tar.xz\",\"size\":"
+                  + QByteArray::number(archive.size()) + ",\"browser_download_url\":\"" + at + "/file/" + tag + "\"},"
+                    "{\"name\":\"x.sha512sum\",\"browser_download_url\":\"" + at + "/sum/" + tag + "\"}]}";
+        list += "]";
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket *s = server.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [&, s] {
+                const QByteArray path = s->readAll().split(' ').value(1);
+                const QByteArray body = path.startsWith("/dw") ? list
+                                      : path.startsWith("/file/") ? archive
+                                      : path == "/sum/bad" ? QByteArray(128, '0') : sum + "  x.tar.xz\n";
+                s->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n");
+                if (path == "/file/slow") {
+                    s->write(body.left(100));
+                    return; // and never the rest
+                }
+                s->write(body);
+                s->disconnectFromHost();
+            });
+        });
+        qputenv("PELIHALLI_PROTON_API", at);
+
+        Proton proton;
+        QSignalSpy failed(&proton, &Proton::failed), message(&proton, &Proton::message);
+        const QString tools = m_steam + "/compatibilitytools.d"_L1;
+        proton.fetch(u"dw"_s);
+        QTRY_COMPARE(proton.releases()[u"dw"_s].toMap()[u"state"_s].toString(), u"ready"_s);
+
+        proton.install(u"dw"_s, u"slow"_s);
+        proton.install(u"dw"_s, u"dwproton-1.0-1"_s); // waits its turn
+        QCOMPARE(proton.jobs().size(), 2);
+        QTRY_COMPARE(proton.jobs()[u"slow"_s].toMap()[u"step"_s].toString(), u"downloading"_s);
+        QCOMPARE(proton.jobs()[u"dwproton-1.0-1"_s].toMap()[u"step"_s].toString(), u"waiting"_s);
+        QTest::qWait(100);
+        proton.cancel(u"slow"_s);
+        QTRY_COMPARE(message.count(), 1);
+        QCOMPARE(failed.count(), 0); // cancelling isn't a failure
+        QVERIFY(QFile::exists(tools + "/dwproton-1.0-1-x86_64/proton"_L1));
+        QCOMPARE(proton.installed().size(), 1);
+        const QVariantMap build = proton.installed().first().toMap();
+        QCOMPARE(build[u"name"_s].toString(), u"dwproton-1.0-1"_s);
+        QCOMPARE(build[u"source"_s].toString(), u"dw"_s);
+        QVERIFY(proton.releases()[u"dw"_s].toMap()[u"list"_s].toList().first().toMap()[u"installed"_s].toBool());
+
+        proton.install(u"dw"_s, u"bad"_s);
+        QTRY_COMPARE(failed.count(), 1);
+        QVERIFY(failed.first().first().toString().contains("checksum"_L1));
+        // Nothing half-done is left behind
+        QTRY_COMPARE(QDir(tools).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot), QStringList{ u"dwproton-1.0-1-x86_64"_s });
+
+        // A Windows game with this build, through a stand-in umu-run
+        write(m_home.path() + "/bin/umu-run"_L1, "#!/bin/sh\necho \"$PROTONPATH|$WINEPREFIX|$*\" > \"$HOME/umu.log\"\n");
+        QFile::setPermissions(m_home.path() + "/bin/umu-run"_L1, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        qputenv("PATH", (m_home.path() + "/bin:"_L1).toUtf8() + qgetenv("PATH"));
+        write(m_home.path() + "/g/game.exe"_L1, "MZ");
+        auto umuLog = [&] { QFile l(m_home.path() + "/umu.log"_L1); return l.open(QIODevice::ReadOnly) ? QString::fromUtf8(l.readAll()).trimmed() : QString(); };
+        {
+            Library lib;
+            const QString path = build[u"path"_s].toString();
+            const QString id = lib.saveOwn({}, { { u"path"_s, m_home.path() + "/g/game.exe"_L1 }, { u"proton"_s, path } });
+            QCOMPARE(lib.usesOf(path), 1);
+            const QString prefix = m_home.path() + "/.local/share/pelihalli/prefixes/"_L1 + id.mid(4);
+            lib.runInPrefix(id, u"winetricks corefonts"_s);
+            QTRY_COMPARE(umuLog(), path + u'|' + prefix + "|winetricks corefonts"_L1);
+            QCOMPARE(lib.play(id), QString());
+            QTRY_COMPARE(umuLog(), path + u'|' + prefix + u'|' + m_home.path() + "/g/game.exe"_L1);
+            QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(id), QString(), 12000);
+
+            proton.remove(path);
+            QCOMPARE(proton.installed().size(), 0);
+            QSignalSpy libFailed(&lib, &Library::failed);
+            QCOMPARE(lib.play(id), u"error"_s); // says so instead of quietly using another
+            QCOMPARE(libFailed.count(), 1);
+            lib.dropProton(path);
+            QCOMPARE(lib.play(id), QString());
+            QTRY_VERIFY(umuLog().startsWith(u'|')); // umu-launcher's own choice
+            QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(id), QString(), 12000);
+            lib.removeOwn(id);
+        }
+    }
+
     void steamCommand()
     {
         QCOMPARE(Steam::command({ u"/x"_s, false }, u"rungameid"_s, u"620"_s), QStringList({ u"steam"_s, u"steam://rungameid/620"_s }));

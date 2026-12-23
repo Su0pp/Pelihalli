@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.1.0 LANGUAGES CXX)
+project(pelihalli VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,6 +12,9 @@ set(core_sources
     src/game.h
     src/vdf.h src/vdf.cpp
     src/steam.h src/steam.cpp
+    src/appinfo.h src/appinfo.cpp
+    src/calibration.h src/calibration.cpp
+    src/proton.h src/proton.cpp
     src/database.h src/database.cpp
     src/processes.h src/processes.cpp
     src/library.h src/library.cpp
@@ -56,7 +59,7 @@ if(BUILD_TESTING)
     qt_add_executable(tst_core tests/tst_core.cpp ${core_sources})
     target_link_libraries(tst_core PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network Qt6::Test)
     add_test(NAME core COMMAND tst_core)
-    qt_add_executable(tst_input tests/tst_input.cpp src/input.h src/input.cpp)
+    qt_add_executable(tst_input tests/tst_input.cpp src/input.h src/input.cpp src/calibration.h src/calibration.cpp)
     target_link_libraries(tst_input PRIVATE Qt6::Gui Qt6::Qml Qt6::Test SDL3::SDL3)
     add_test(NAME input COMMAND tst_input)
     set_tests_properties(core input PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

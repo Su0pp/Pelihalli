@@ -1,13 +1,17 @@
 #pragma once
 
+#include "calibration.h"
+
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QObject>
 #include <QPointF>
 #include <QQmlEngine>
 #include <QTimer>
+#include <QVariantList>
 
 struct SDL_Gamepad;
+struct SDL_Joystick;
 
 // Controllers, and which device was used last.
 //
@@ -33,6 +37,24 @@ class Input : public QObject
     Q_PROPERTY(QString padName READ padName NOTIFY padChanged)
     // "xbox", "playstation" or "nintendo", for the button hints
     Q_PROPERTY(QString padStyle READ padStyle NOTIFY padChanged)
+    // Setting up a controller by hand. "" when not, "pick" (waiting for a press on the one to
+    // set up), "ask" (going through the buttons) or "try" (all done: try it, then keep it or not)
+    Q_PROPERTY(QString setup READ setup NOTIFY setupChanged)
+    // What's asked for: an SDL name such as "a" or "leftshoulder"
+    Q_PROPERTY(QString setupKey READ setupKey NOTIFY setupChanged)
+    Q_PROPERTY(int setupStep READ setupStep NOTIFY setupChanged)
+    Q_PROPERTY(int setupSteps READ setupSteps CONSTANT)
+    Q_PROPERTY(QStringList setupDone READ setupDone NOTIFY setupChanged)
+    Q_PROPERTY(QString setupName READ setupName NOTIFY setupChanged)
+    Q_PROPERTY(QString setupNote READ setupNote NOTIFY setupChanged) // see Calibration::note()
+    Q_PROPERTY(double setupHold READ setupHold NOTIFY setupHoldChanged) // 0–1 towards skipping
+    Q_PROPERTY(int setupTimeLeft READ setupTimeLeft NOTIFY setupHoldChanged) // seconds, when nearly out
+    // Buttons and stick directions held now, by SDL name, while trying
+    Q_PROPERTY(QStringList pressed READ pressed NOTIFY pressedChanged)
+    // Connected joysticks SDL has no layout for; they need setting up to work at all
+    Q_PROPERTY(QStringList unknownPads READ unknownPads NOTIFY padChanged)
+    // Controllers set up by hand: [{ guid, name }]
+    Q_PROPERTY(QVariantList customPads READ customPads NOTIFY padChanged)
 public:
     explicit Input(QObject *parent = nullptr);
     ~Input() override;
@@ -41,12 +63,35 @@ public:
     QString padName() const { return m_padName; }
     QString padStyle() const { return m_padStyle; }
 
+    QString setup() const { return m_setup; }
+    QString setupKey() const;
+    int setupStep() const { return m_calibration.step(); }
+    int setupSteps() const { return int(Calibration::steps().size()); }
+    QStringList setupDone() const;
+    QString setupName() const { return m_setupName; }
+    QString setupNote() const { return m_calibration.note(); }
+    double setupHold() const { return m_hold; }
+    int setupTimeLeft() const { return m_timeLeft; }
+    QStringList pressed() const { return m_pressed; }
+    QStringList unknownPads() const { return m_unknown; }
+    QVariantList customPads() const;
+
+    Q_INVOKABLE void startSetup();
+    Q_INVOKABLE void setupBack();  // the previous button again
+    Q_INVOKABLE void setupAgain(); // from the first button
+    Q_INVOKABLE void keepSetup();
+    Q_INVOKABLE void cancelSetup();
+    Q_INVOKABLE void forgetPad(const QString &guid);
+
     // For tests: acts like a controller button being pressed and let go.
     Q_INVOKABLE void press(int key);
 
 signals:
     void deviceChanged();
     void padChanged();
+    void setupChanged();
+    void setupHoldChanged();
+    void pressedChanged();
 
 protected:
     bool eventFilter(QObject *object, QEvent *event) override;
@@ -59,6 +104,22 @@ private:
     void hold(int key);   // arrows: press and keep repeating
     void release(int key);
     void axis(int axis, int value);
+
+    void setSetup(const QString &state);
+    void beginCalibration(quint32 joystick);
+    void closeSticks();
+    void applyMappings();
+    void setupTick();
+    void setPressed(const QString &name, bool on);
+
+    Calibration m_calibration;
+    QList<SDL_Joystick *> m_sticks;     // opened raw while setting up
+    quint32 m_stick = 0;                // the one being set up
+    QString m_setup, m_setupGuid, m_setupName;
+    QStringList m_pressed, m_unknown;
+    double m_hold = 0;
+    int m_timeLeft = 0;
+    QElapsedTimer m_quiet;              // since anything was pressed while setting up
 
     QString m_device = QStringLiteral("mouse"), m_padName, m_padStyle = QStringLiteral("xbox");
     QList<SDL_Gamepad *> m_pads;

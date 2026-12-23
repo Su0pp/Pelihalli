@@ -2,17 +2,23 @@ import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Templates as T
 
-// Right-click menu. items: [{ text, icon, action, danger, enabled }] or { separator: true }.
+// A menu. items: [{ text, icon, action, danger, enabled }], { separator: true } or { header: text }.
+// It scrolls when it's taller than the window.
 C.Popup {
     id: root
     property var items: []
     signal triggered(string action)
 
+    // Added up here instead of read from the column, which is only laid out a moment after
+    // the items change; openAt() needs it before that.
+    readonly property real fullHeight: items.reduce((sum, i) => sum + heightOf(i), 0)
+    function heightOf(item) { return item.separator ? 9 : item.header ? 34 : 40 }
+
     // Opens at a point in `item`'s coordinates, kept inside the window.
     function openAt(item, x, y) {
         const p = item.mapToItem(T.Overlay.overlay, x, y)
         root.x = Math.min(p.x, T.Overlay.overlay.width - width - 8)
-        root.y = Math.min(p.y, T.Overlay.overlay.height - implicitHeight - 8)
+        root.y = Math.max(8, Math.min(p.y, T.Overlay.overlay.height - implicitHeight - 8))
         open()
     }
 
@@ -37,16 +43,26 @@ C.Popup {
 
     onOpened: Nav.first(contentItem)
 
-    contentItem: Column {
+    contentItem: Flickable {
+        id: scroller
+        implicitHeight: Math.min(root.fullHeight, (root.parent ? root.parent.height : 600) - 40)
+        contentHeight: root.fullHeight
+        clip: contentHeight > height
+        boundsBehavior: Flickable.StopAtBounds
         Keys.onPressed: event => event.accepted = Nav.move(root.contentItem, event.key)
+        WheelScroll { flickable: scroller }
+        Column {
+        id: column
+        width: scroller.width
         Repeater {
             model: root.items
             Item {
                 width: root.availableWidth
-                height: modelData.separator ? 9 : 40
+                height: root.heightOf(modelData)
                 id: row
                 readonly property bool on: modelData.enabled !== false
-                property bool navigable: on && !modelData.separator
+                readonly property bool plain: !modelData.separator && !modelData.header
+                property bool navigable: on && plain
                 function choose() { root.close(); root.triggered(modelData.action) }
                 Keys.onReturnPressed: event => { if (!event.isAutoRepeat) choose() }
                 Keys.onEnterPressed: choose()
@@ -59,15 +75,22 @@ C.Popup {
                     height: 1
                     color: Theme.outline
                 }
+                Text {
+                    visible: !!modelData.header
+                    anchors { left: parent.left; leftMargin: 12; bottom: parent.bottom; bottomMargin: 6 }
+                    text: modelData.header || ""
+                    color: Theme.textMuted
+                    font { family: Theme.font; pixelSize: Theme.textSmall; weight: Font.Medium }
+                }
                 Rectangle {
-                    visible: !modelData.separator
+                    visible: row.plain
                     anchors.fill: parent
                     radius: Theme.radiusMedium
                     color: modelData.danger ? Theme.red : Theme.text
                     opacity: !parent.on ? 0 : row.activeFocus && Input.device !== "mouse" ? 0.16 : ma.pressed ? 0.14 : ma.containsMouse ? 0.08 : 0
                 }
                 Row {
-                    visible: !modelData.separator
+                    visible: row.plain
                     anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
                     spacing: 12
                     opacity: parent.on ? 1 : 0.38
@@ -79,6 +102,8 @@ C.Popup {
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, row.width - 54)
+                        elide: Text.ElideMiddle
                         text: modelData.text || ""
                         color: modelData.danger ? Theme.red : Theme.text
                         font { family: Theme.font; pixelSize: Theme.textBody }
@@ -94,11 +119,12 @@ C.Popup {
                 MouseArea {
                     id: ma
                     anchors.fill: parent
-                    enabled: !modelData.separator && parent.on
+                    enabled: row.plain && parent.on
                     hoverEnabled: Input.device === "mouse"
                     onClicked: row.choose()
                 }
             }
         }
+    }
     }
 }

@@ -9,6 +9,8 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     WheelScroll { flickable: page }
 
+    signal setUpPad()
+
     function reset() { contentY = 0 }
     function toEnd() { contentY = Math.max(0, contentHeight - height) } // to what can't be focused down there
 
@@ -104,7 +106,7 @@ Flickable {
         Card {
             Layout.fillWidth: true
             title: qsTr("Library")
-            subtitle: qsTr("%1 games in all").arg(Library.revision >= 0 ? Library.games.rowCount() : 0)
+            subtitle: qsTr("%1 entries, with soundtracks and tools").arg(Library.revision >= 0 ? Library.games.rowCount() : 0)
             icon: Icons.games
             accent: Theme.green
             lobes: 6; hoverLobes: 8
@@ -119,10 +121,25 @@ Flickable {
         Card {
             Layout.fillWidth: true
             title: qsTr("Controller")
-            subtitle: Input.padName !== "" ? Input.padName : qsTr("None connected")
+            subtitle: Input.padName !== "" ? Input.padName : Input.unknownPads.length ? qsTr("%1 needs setting up").arg(Input.unknownPads[0]) : qsTr("None connected")
             icon: Icons.controller
             accent: Theme.orange
             lobes: 7; hoverLobes: 9
+
+            SettingRow {
+                title: qsTr("Set up the buttons")
+                description: qsTr("Press each button when it's asked for, to correct or change what it does. It also counts in your own games when they use SDL or run with Proton.")
+                Button { icon: Icons.tune; text: qsTr("Set up"); onClicked: page.setUpPad() }
+            }
+            Repeater {
+                model: Input.customPads
+                SettingRow {
+                    required property var modelData
+                    title: modelData.name
+                    description: qsTr("Set up by you")
+                    Button { kind: "text"; icon: Icons.trash; text: qsTr("Undo"); onClicked: Input.forgetPad(modelData.guid) }
+                }
+            }
 
             Flow {
                 Layout.fillWidth: true

@@ -21,16 +21,27 @@ controller, a keyboard or a mouse.
 - Steam games you own but haven't installed, with your own Steam Web API key
 - Your own games: programs, scripts, AppImages and Windows `.exe` files
 - Search, sorting (last played, name, most played, newly added), favourites and hidden games
+- Separate views for games, soundtracks and tools, going by what Steam says each one is. Anything
+  can be moved by hand
 - Notices when Steam installs or removes a game
 
 **Playing**
 - Steam games start through Steam, so its own settings, overlay and cloud saves apply
 - Steam-style launch options for your own games, such as `MANGOHUD=1 gamemoderun %command% -w`
 - Windows games run with Proton through umu-launcher, each with a prefix of its own
+- Run installers, Wine settings and winetricks components in a game's prefix
 - Playtime for both, also when a Steam game is started outside Pelihalli. Time the computer
   spends asleep isn't counted
 
+**Proton**
+- Download and remove versions of GE-Proton, dwproton and UMU-Proton, checked against their
+  published checksums. Valve's own Proton is installed through Steam
+- A default version, and another one for any game that needs it
+- Downloads are placed where Steam finds them too
+
 **Controller**
+- Set up the buttons by pressing each one when it's asked for. The layout also counts in your own
+  games when they use SDL or run with Proton
 - D-pad or left stick to move, with button hints for Xbox, PlayStation and Nintendo controllers
 - On-screen keyboard and a file picker that work without a mouse
 - Ignores the controller while another window, such as a game, has the focus
@@ -45,6 +56,7 @@ controller, a keyboard or a mouse.
 - Qt 6.5 or newer: Qt Base (with Qt SQL and Qt Network) and Qt Declarative (Qt Quick, Quick
   Controls, Quick Dialogs, Quick Layouts, Quick Shapes)
 - SDL 3
+- `tar` with xz support, for unpacking Proton
 - CMake 3.21 or newer and a C++20 compiler
 
 Optional, at run time:
@@ -93,7 +105,7 @@ This installs the program, its desktop entry and its icon under `/usr/local` (ch
 | Menu | Menu | Game menu |
 | LB, RB | Ctrl+Shift+Tab, Ctrl+Tab | Previous or next page |
 | LT, RT | Page Up, Page Down | Scroll faster |
-| | Ctrl+1 … Ctrl+3, Ctrl+, | Library, Installed, Favourites, Settings |
+| | Ctrl+1 … Ctrl+4, Ctrl+, | Library, Installed, Favourites, Proton, Settings |
 | | Ctrl+N | Add a game |
 | | Ctrl+R | Look for games again |
 | | F11 | Full screen |
@@ -108,11 +120,12 @@ Nintendo controllers keep A as confirm.
 | --- | --- |
 | `~/.config/pelihalli/pelihalli.conf` | Settings |
 | `~/.config/pelihalli/steam-api-key` | Your Steam Web API key, readable only by you |
+| `~/.config/pelihalli/controllers.txt` | Controllers you've set up, as SDL mappings |
 | `~/.local/share/pelihalli/library.db` | Library and playtime |
 | `~/.local/share/pelihalli/prefixes/` | Proton prefixes of Windows games |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each of your own games |
 
-Pelihalli never writes to Steam's folders.
+Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else there is written to.
 
 ## Troubleshooting
 
@@ -124,15 +137,23 @@ Pelihalli never writes to Steam's folders.
 - **A session is missing from your playtime:** when Pelihalli is closed during one of your own
   games, open it again before the game ends to have the whole session counted.
 
+- **A Steam game should use another Proton version or launch options:** Steam keeps those itself.
+  Choose *Steam properties* in the game's menu.
+- **Proton lists don't load:** GitHub allows 60 requests an hour without signing in. Wait a while.
+- **A new Proton version isn't in Steam:** restart Steam.
+
 ## Development
 
 ```
 src/          C++
   library     the library: scanning, merging, starting games, playtime
   steam, vdf  reading Steam's files and Web API answers
+  appinfo     what each Steam app is, from Steam's binary app list
+  proton      Proton versions: finding, downloading, removing
   processes   finding running games in /proc, launch options
   database    SQLite storage
   input       controllers (SDL), turned into key presses
+  calibration setting up a controller by hand
   nav         moving the focus with the arrow keys
   colorscheme wallpaper colours (OKLCH)
 qml/          the interface; Theme.qml holds colours, shapes and motion

@@ -1,4 +1,5 @@
 #include "library.h"
+#include "calibration.h"
 
 #include <QCollator>
 #include <QCoreApplication>
@@ -12,6 +13,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QThreadPool>
 #include <QUrlQuery>
@@ -61,6 +63,7 @@ QVariant GameModel::data(const QModelIndex &index, int role) const
     case AddedRole: return g.added;
     case FavoriteRole: return g.favorite;
     case HiddenRole: return g.hidden;
+    case KindRole: return g.kind;
     case StateRole: return m_states.value(g.id);
     }
     return {};
@@ -72,7 +75,7 @@ QHash<int, QByteArray> GameModel::roleNames() const
     return { { IdRole, "gameId" }, { SourceRole, "gameSource" }, { NameRole, "gameName" }, { InstalledRole, "installed" },
              { SizeRole, "diskSize" }, { CoverRole, "cover" }, { HeroRole, "hero" }, { LogoRole, "logo" },
              { PlaytimeRole, "playtime" }, { LastPlayedRole, "lastPlayed" }, { AddedRole, "added" },
-             { FavoriteRole, "favorite" }, { HiddenRole, "concealed" }, { StateRole, "gameState" } };
+             { FavoriteRole, "favorite" }, { HiddenRole, "concealed" }, { StateRole, "gameState" }, { KindRole, "kind" } };
 }
 
 void GameModel::put(const Game &game)
@@ -146,6 +149,7 @@ template <typename T> void GameFilter::set(T &member, const T &value)
 
 void GameFilter::setView(const QString &v) { set(m_view, v); }
 void GameFilter::setSource(const QString &v) { set(m_source, v); }
+void GameFilter::setKind(const QString &v) { set(m_kind, v); }
 void GameFilter::setSearch(const QString &v) { set(m_search, v); }
 void GameFilter::setShowHidden(bool v) { set(m_showHidden, v); }
 
@@ -179,6 +183,8 @@ bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const
         return false;
     if (!m_source.isEmpty() && i.data(GameModel::SourceRole).toString() != m_source)
         return false;
+    if (i.data(GameModel::KindRole).toString() != m_kind)
+        return false;
     // Every word has to be somewhere in the name
     const QString name = i.data(GameModel::NameRole).toString();
     for (const QString &word : m_search.split(u' ', Qt::SkipEmptyParts))
@@ -198,7 +204,8 @@ bool GameFilter::lessThan(const QModelIndex &a, const QModelIndex &b) const
             return x > y;
     }
     static const QCollator collator = [] {
-        QCollator c{ QLocale() }; // the "C" collation wouldn't know numbers
+        // The "C" collation doesn't know numbers
+        QCollator c{ QLocale().language() == QLocale::C ? QLocale(QLocale::English) : QLocale() };
         c.setNumericMode(true); // "Portal 2" before "Portal 10"
         c.setCaseSensitivity(Qt::CaseInsensitive);
         return c;
@@ -260,7 +267,9 @@ QVariantMap Library::get(const QString &id, int) const
              { u"installed"_s, g->installed }, { u"size"_s, g->size }, { u"cover"_s, g->cover }, { u"hero"_s, g->hero },
              { u"logo"_s, g->logo }, { u"path"_s, g->path }, { u"options"_s, g->options },
              { u"playtime"_s, g->playtime }, { u"lastPlayed"_s, g->lastPlayed }, { u"favorite"_s, g->favorite },
-             { u"hidden"_s, g->hidden }, { u"state"_s, m_model.state(id) } };
+             { u"hidden"_s, g->hidden }, { u"kind"_s, g->kind }, { u"proton"_s, g->proton },
+             { u"windows"_s, g->source == "own"_L1 && isWindowsProgram(g->path) },
+             { u"startable"_s, g->kind != "soundtrack"_L1 && !Steam::isTool(g->sourceId, g->name) }, { u"state"_s, m_model.state(id) } };
 }
 
 void Library::update(const Game &game) { put({ game }); }
@@ -293,6 +302,11 @@ Game Library::merged(const Game &old, Game fresh)
     fresh.added = old.added;
     fresh.favorite = old.favorite;
     fresh.hidden = old.hidden;
+    fresh.proton = old.proton;
+    if (old.kindOwn) {
+        fresh.kind = old.kind;
+        fresh.kindOwn = true;
+    }
     return fresh;
 }
 
@@ -324,6 +338,7 @@ void Library::mergeOwned(const QList<Game> &owned)
 {
     QList<Game> out;
     const qint64 now = nowSecs();
+    bool isNew = false;
     for (const Game &g : owned) {
         const Game *old = m_model.find(g.id);
         Game next = old ? *old : g;
@@ -331,11 +346,13 @@ void Library::mergeOwned(const QList<Game> &owned)
         next.lastPlayed = std::max(next.lastPlayed, g.lastPlayed);
         if (!old) {
             next.added = now;
-            Steam::applyPictures(next, m_steam.root, m_user);
+            isNew = true;
         }
         out << next;
     }
     put(out);
+    if (isNew)
+        rescan(); // for their kinds and pictures
 }
 
 void Library::rescan()
@@ -372,6 +389,7 @@ void Library::rescan()
                 pictures << g;
             }
             Steam::applyPlaytime(pictures, r.install.root, r.user);
+            Steam::applyKind(pictures, r.install.root);
         }
         QMetaObject::invokeMethod(qApp, [self, r, pictures]() {
             if (!self)
@@ -389,6 +407,8 @@ void Library::rescan()
                         g.cover = p.cover;
                         g.hero = p.hero;
                         g.logo = p.logo;
+                        if (!g.kindOwn)
+                            g.kind = p.kind;
                         g.playtime = std::max(g.playtime, p.playtime);
                         g.lastPlayed = std::max(g.lastPlayed, p.lastPlayed);
                         out << g;
@@ -498,6 +518,67 @@ QString Library::logPath(const QString &id) const
     return dir + u'/' + QString(id).replace(u':', u'-') + ".log"_L1;
 }
 
+QString Library::prefixOf(const QString &id) { return dataDir() + "/prefixes/"_L1 + id.section(u':', 1); }
+
+QString Library::prepareWindows(const Game &game, QProcessEnvironment &env)
+{
+    const QString umu = QStandardPaths::findExecutable(u"umu-run"_s);
+    if (umu.isEmpty()) {
+        emit failed(tr("Windows games need umu-launcher. Install it and try again."));
+        return {};
+    }
+    const QString choice = game.proton.isEmpty() ? QSettings().value(u"defaultProton"_s).toString() : game.proton;
+    if (choice.startsWith(u'/') && !QFileInfo::exists(choice + "/proton"_L1)) {
+        emit failed(tr("%1 isn't installed any more. Choose another Proton version.").arg(QFileInfo(choice).fileName()));
+        return {};
+    }
+    // Left unset, umu-launcher uses the newest UMU-Proton
+    if (!choice.isEmpty())
+        env.insert(u"PROTONPATH"_s, choice);
+    // Each game has a Windows folder of its own
+    if (!env.contains(u"WINEPREFIX"_s)) {
+        QDir().mkpath(prefixOf(game.id));
+        env.insert(u"WINEPREFIX"_s, prefixOf(game.id));
+    }
+    if (!env.contains(u"GAMEID"_s))
+        env.insert(u"GAMEID"_s, u"umu-default"_s);
+    return umu;
+}
+
+void Library::runInPrefix(const QString &id, const QString &what)
+{
+    const Game *g = m_model.find(id);
+    if (!g)
+        return;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QString umu = prepareWindows(*g, env);
+    if (umu.isEmpty())
+        return;
+    const bool program = what.startsWith(u'/');
+    QProcess p;
+    p.setProgram(umu);
+    p.setArguments(program ? QStringList{ what } : what.split(u' ', Qt::SkipEmptyParts));
+    if (program)
+        p.setWorkingDirectory(QFileInfo(what).absolutePath());
+    p.setProcessEnvironment(env);
+    p.setStandardInputFile(QProcess::nullDevice());
+    p.setStandardOutputFile(logPath(id + "-tools"_L1));
+    p.setProcessChannelMode(QProcess::MergedChannels);
+    if (p.startDetached())
+        emit message(tr("Starting it with %1's Proton. The first time can take a while.").arg(g->name));
+    else
+        emit failed(tr("umu-launcher couldn't be started."));
+}
+
+void Library::openPrefix(const QString &id)
+{
+    const QString drive = prefixOf(id) + "/drive_c"_L1;
+    if (QFileInfo::exists(drive))
+        QDesktopServices::openUrl(QUrl::fromLocalFile(drive));
+    else
+        emit failed(tr("There's no Windows folder yet. It's made the first time the game runs."));
+}
+
 bool Library::isWindowsProgram(const QString &path)
 {
     const QString ext = QFileInfo(path).suffix().toLower();
@@ -544,18 +625,14 @@ QString Library::play(const QString &id)
     const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(u"PELIHALLI_SESSION"_s, token);
+    // Buttons set up in Pelihalli count in games that use SDL, and through Wine in most Windows games
+    if (const QString pads = Calibration::saved().join(u'\n'); !pads.isEmpty() && !env.contains(u"SDL_GAMECONTROLLERCONFIG"_s))
+        env.insert(u"SDL_GAMECONTROLLERCONFIG"_s, pads);
     QStringList cmd;
     if (isWindowsProgram(g.path)) {
-        const QString umu = QStandardPaths::findExecutable(u"umu-run"_s);
+        const QString umu = prepareWindows(g, env);
         if (umu.isEmpty())
-            return fail(tr("Windows games need umu-launcher. Install it and try again."));
-        // Each game has a Windows folder of its own
-        const QString prefix = dataDir() + "/prefixes/"_L1 + id.section(u':', 1);
-        QDir().mkpath(prefix);
-        if (!env.contains(u"WINEPREFIX"_s))
-            env.insert(u"WINEPREFIX"_s, prefix);
-        if (!env.contains(u"GAMEID"_s))
-            env.insert(u"GAMEID"_s, u"umu-default"_s);
+            return u"error"_s;
         cmd << umu;
     } else if (!file.isExecutable()) {
         return u"notExecutable"_s;
@@ -756,6 +833,42 @@ void Library::setHidden(const QString &id, bool on)
     }
 }
 
+void Library::setKind(const QString &id, const QString &kind)
+{
+    if (const Game *g = m_model.find(id)) {
+        Game next = *g;
+        next.kind = kind;
+        next.kindOwn = true;
+        update(next);
+    }
+}
+
+void Library::setProton(const QString &id, const QString &choice)
+{
+    if (const Game *g = m_model.find(id)) {
+        Game next = *g;
+        next.proton = choice;
+        update(next);
+    }
+}
+
+void Library::dropProton(const QString &path)
+{
+    QList<Game> changed;
+    for (Game g : m_model.games()) {
+        if (g.proton == path) {
+            g.proton.clear();
+            changed << g;
+        }
+    }
+    put(changed);
+}
+
+int Library::usesOf(const QString &path, int) const
+{
+    return int(std::count_if(m_model.games().cbegin(), m_model.games().cend(), [&](const Game &g) { return g.proton == path; }));
+}
+
 QString Library::nameFromPath(const QString &path)
 {
     QString name = QFileInfo(path).completeBaseName();
@@ -806,6 +919,8 @@ QString Library::saveOwn(const QString &id, const QVariantMap &fields)
     if (cover.startsWith("file://"_L1))
         cover = QUrl(cover).toLocalFile();
     g.cover = cover;
+    if (fields.contains(u"proton"_s))
+        g.proton = fields.value(u"proton"_s).toString();
     g.installed = true;
     update(g);
     return g.id;

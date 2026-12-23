@@ -5,6 +5,8 @@ Item {
     id: page
     property string title
     property string view: "all"
+    property string source: "" // "", "steam" or "own"
+    readonly property string kind: kinds.current
     signal openGame(string id)
     signal gameMenu(string id, Item item, real x, real y)
     signal addGame()
@@ -19,6 +21,11 @@ Item {
     }
     function focusGrid() { if (grid.count > 0) grid.forceActiveFocus(); else Nav.first(page) }
     function toggleFavorite() { if (grid.currentItem) Library.setFavorite(filter.idAt(grid.currentIndex), !grid.currentItem.favorite) }
+    function countText(n) {
+        if (kind === "soundtrack") return n === 1 ? qsTr("1 soundtrack") : qsTr("%1 soundtracks").arg(n)
+        if (kind === "tool") return n === 1 ? qsTr("1 tool") : qsTr("%1 tools").arg(n)
+        return n === 1 ? qsTr("1 game") : qsTr("%1 games").arg(n)
+    }
     function focusSearch() { search.edit() }
     function startTyping(t) { search.startTyping(t) }
     // Esc goes back one step: out of the search text first. False when there's nothing to undo.
@@ -33,7 +40,8 @@ Item {
         id: filter
         sourceModel: Library.games
         view: page.view
-        source: sources.current
+        source: page.source
+        kind: kinds.current
         search: search.text
         order: Settings.order
         showHidden: Settings.showHidden
@@ -58,7 +66,7 @@ Item {
             Text {
                 width: parent.width
                 text: Library.scanning && !Library.ready ? qsTr("Looking for games…")
-                    : filter.count === 1 ? qsTr("1 game") : qsTr("%1 games").arg(filter.count)
+                    : page.countText(filter.count) + (page.source === "steam" ? qsTr(", from Steam") : page.source === "own" ? qsTr(", your own") : "")
                 color: Theme.textMuted
                 elide: Text.ElideRight
                 font { family: Theme.font; pixelSize: Theme.textSmall }
@@ -69,15 +77,15 @@ Item {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
             spacing: 10
             Segmented {
-                id: sources
-                current: ""
-                options: [{ label: qsTr("All"), value: "" }, { label: qsTr("Steam"), value: "steam" }, { label: qsTr("My own"), value: "own" }]
-                onPicked: v => current = v
+                id: kinds
+                current: "game"
+                options: [{ label: qsTr("Games"), value: "game" }, { label: qsTr("Soundtracks"), value: "soundtrack" }, { label: qsTr("Tools"), value: "tool" }]
+                onPicked: v => { current = v; page.currentId = ""; grid.currentIndex = 0; grid.positionViewAtBeginning() }
             }
             TextEntry {
                 id: search
                 pill: true
-                width: Math.max(180, Math.min(300, page.width - 760))
+                width: Math.max(180, Math.min(300, page.width - 800))
                 icon: Icons.search
                 placeholder: qsTr("Search")
                 onAccepted: page.focusGrid()
@@ -85,7 +93,8 @@ Item {
             IconButton {
                 id: sortButton
                 icon: Icons.sort
-                tip: qsTr("Sort")
+                tip: qsTr("Sort and filter")
+                checked: page.source !== ""
                 onClicked: sortMenu.openAt(sortButton, sortButton.width - sortMenu.width, sortButton.height + 8)
             }
             Button { kind: "filled"; icon: Icons.plus; text: qsTr("Add game"); onClicked: page.addGame() }
@@ -94,9 +103,19 @@ Item {
 
     ContextMenu {
         id: sortMenu
-        items: [["recent", qsTr("Last played")], ["name", qsTr("Name")], ["playtime", qsTr("Most played")], ["added", qsTr("Newly added")]]
-               .map(o => ({ action: o[0], text: o[1], icon: Settings.order === o[0] ? Icons.check : "" }))
-        onTriggered: a => { Settings.order = a; page.currentId = ""; grid.currentIndex = 0; grid.positionViewAtBeginning() }
+        items: [{ header: qsTr("Sort by") }]
+            .concat([["recent", qsTr("Last played")], ["name", qsTr("Name")], ["playtime", qsTr("Most played")], ["added", qsTr("Newly added")]]
+                    .map(o => ({ action: o[0], text: o[1], icon: Settings.order === o[0] ? Icons.check : "" })))
+            .concat([{ separator: true }, { header: qsTr("Show") }])
+            .concat([["", qsTr("Everything")], ["steam", qsTr("From Steam")], ["own", qsTr("My own")]]
+                    .map(o => ({ action: "source:" + o[0], text: o[1], icon: page.source === o[0] ? Icons.check : "" })))
+        onTriggered: a => {
+            if (a.startsWith("source:")) page.source = a.slice(7)
+            else Settings.order = a
+            page.currentId = "";
+            grid.currentIndex = 0
+            grid.positionViewAtBeginning()
+        }
     }
 
     GridView {
@@ -174,7 +193,8 @@ Item {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             text: empty.searching ? qsTr("Nothing called “%1”").arg(search.text)
-                : page.view === "favorites" ? qsTr("No favourites yet") : qsTr("No games here yet")
+                : page.view === "favorites" ? qsTr("No favourites yet")
+                : page.kind === "soundtrack" ? qsTr("No soundtracks here") : page.kind === "tool" ? qsTr("No tools here") : qsTr("No games here yet")
             color: Theme.text
             wrapMode: Text.Wrap
             font { family: Theme.font; pixelSize: Theme.textHeadline }
@@ -182,7 +202,7 @@ Item {
         Text {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            visible: !empty.searching
+            visible: !empty.searching && (page.kind === "game" || page.view === "favorites")
             text: page.view === "favorites" ? qsTr("Press Ctrl+D or X on a game to keep it here.")
                 : Library.steamFolder === "" ? qsTr("Steam wasn't found. Install it and its games show up here automatically, or add a game of your own.")
                 : qsTr("Games you install in Steam show up here automatically. You can also add your own.")

@@ -17,6 +17,7 @@ Dialog {
         name.text = g.name ?? ""
         options.text = g.options ?? ""
         cover.text = g.cover ?? ""
+        proton.value = g.proton ?? ""
         open()
     }
     title: gameId ? qsTr("Edit game") : qsTr("Add a game")
@@ -71,6 +72,13 @@ Dialog {
     Column {
         width: parent.width
         spacing: 6
+        visible: Library.isWindowsProgram(file.text)
+        Label { text: qsTr("Proton version") }
+        ProtonPicker { id: proton; forGame: true; onPicked: v => value = v }
+    }
+    Column {
+        width: parent.width
+        spacing: 6
         Label { text: qsTr("Cover picture") }
         Row {
             width: parent.width
@@ -93,7 +101,7 @@ Dialog {
             enabled: file.text.trim() !== ""
             text: root.gameId ? qsTr("Save") : qsTr("Add")
             onClicked: {
-                const id = Library.saveOwn(root.gameId, { path: file.text, name: name.text, options: options.text, cover: cover.text })
+                const id = Library.saveOwn(root.gameId, { path: file.text, name: name.text, options: options.text, cover: cover.text, proton: proton.value })
                 if (id === "") return // the reason is in a message
                 root.close()
                 root.saved(id, root.gameId === "")

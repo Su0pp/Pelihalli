@@ -38,7 +38,6 @@ bool Database::open(const QString &path)
         return false;
     }
     run(u"PRAGMA journal_mode=WAL"_s);
-    // user_version is there for later stages to migrate from.
     return run(u"CREATE TABLE IF NOT EXISTS games ("
                "id TEXT PRIMARY KEY, source TEXT NOT NULL, source_id TEXT, name TEXT NOT NULL,"
                "installed INTEGER, size INTEGER, cover TEXT, hero TEXT, logo TEXT,"
@@ -47,7 +46,28 @@ bool Database::open(const QString &path)
         && run(u"CREATE TABLE IF NOT EXISTS sessions ("
                "token TEXT PRIMARY KEY, game_id TEXT NOT NULL, started INTEGER, seen INTEGER,"
                "base INTEGER, open INTEGER)"_s)
-        && run(u"PRAGMA user_version=1"_s);
+        && migrate();
+}
+
+// Version 1 is the first stage's; each step below brings a file one version further.
+bool Database::migrate()
+{
+    QSqlQuery q(m_db);
+    int version = q.exec(u"PRAGMA user_version"_s) && q.next() ? q.value(0).toInt() : 0;
+    q.finish();
+    if (version < 2) {
+        m_db.transaction();
+        const bool ok = run(u"ALTER TABLE games ADD COLUMN kind TEXT DEFAULT 'game'"_s)
+                     && run(u"ALTER TABLE games ADD COLUMN kind_own INTEGER DEFAULT 0"_s)
+                     && run(u"ALTER TABLE games ADD COLUMN proton TEXT DEFAULT ''"_s)
+                     && run(u"PRAGMA user_version=2"_s);
+        if (!ok) {
+            m_db.rollback();
+            return false;
+        }
+        return m_db.commit();
+    }
+    return true;
 }
 
 QList<Game> Database::games() const
@@ -55,7 +75,7 @@ QList<Game> Database::games() const
     QList<Game> out;
     QSqlQuery q(m_db);
     q.exec(u"SELECT id, source, source_id, name, installed, size, cover, hero, logo, path, options, workdir,"
-           " playtime, last_played, added, favorite, hidden FROM games"_s);
+           " playtime, last_played, added, favorite, hidden, kind, kind_own, proton FROM games"_s);
     while (q.next()) {
         Game g;
         int i = 0;
@@ -76,6 +96,9 @@ QList<Game> Database::games() const
         g.added = q.value(i++).toLongLong();
         g.favorite = q.value(i++).toBool();
         g.hidden = q.value(i++).toBool();
+        g.kind = q.value(i++).toString();
+        g.kindOwn = q.value(i++).toBool();
+        g.proton = q.value(i++).toString();
         out << g;
     }
     return out;
@@ -83,9 +106,12 @@ QList<Game> Database::games() const
 
 bool Database::save(const Game &g)
 {
-    return run(u"INSERT OR REPLACE INTO games VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"_s,
+    return run(u"INSERT OR REPLACE INTO games (id, source, source_id, name, installed, size, cover, hero, logo, path, options, workdir,"
+               " playtime, last_played, added, favorite, hidden, kind, kind_own, proton)"
+               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"_s,
                { g.id, g.source, g.sourceId, g.name, int(g.installed), g.size, g.cover, g.hero, g.logo,
-                 g.path, g.options, g.workdir, g.playtime, g.lastPlayed, g.added, int(g.favorite), int(g.hidden) });
+                 g.path, g.options, g.workdir, g.playtime, g.lastPlayed, g.added, int(g.favorite), int(g.hidden),
+                 g.kind, int(g.kindOwn), g.proton });
 }
 
 bool Database::saveAll(const QList<Game> &games)

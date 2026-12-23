@@ -10,6 +10,7 @@
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QNetworkAccessManager>
+#include <QProcessEnvironment>
 #include <QQmlEngine>
 #include <QSortFilterProxyModel>
 #include <QTimer>
@@ -23,7 +24,7 @@ class GameModel : public QAbstractListModel
 public:
     enum Role {
         IdRole = Qt::UserRole + 1, SourceRole, NameRole, InstalledRole, SizeRole, CoverRole, HeroRole, LogoRole,
-        PlaytimeRole, LastPlayedRole, AddedRole, FavoriteRole, HiddenRole, StateRole
+        PlaytimeRole, LastPlayedRole, AddedRole, FavoriteRole, HiddenRole, StateRole, KindRole
     };
 
     using QAbstractListModel::QAbstractListModel;
@@ -54,6 +55,8 @@ class GameFilter : public QSortFilterProxyModel
     Q_PROPERTY(QString view MEMBER m_view WRITE setView NOTIFY changed)
     // "", "steam" or "own"
     Q_PROPERTY(QString source MEMBER m_source WRITE setSource NOTIFY changed)
+    // "game", "soundtrack" or "tool"
+    Q_PROPERTY(QString kind MEMBER m_kind WRITE setKind NOTIFY changed)
     Q_PROPERTY(QString search MEMBER m_search WRITE setSearch NOTIFY changed)
     // "recent", "name", "playtime" or "added"
     Q_PROPERTY(QString order MEMBER m_order WRITE setOrder NOTIFY changed)
@@ -63,6 +66,7 @@ public:
     explicit GameFilter(QObject *parent = nullptr);
     void setView(const QString &v);
     void setSource(const QString &v);
+    void setKind(const QString &v);
     void setSearch(const QString &v);
     void setOrder(const QString &v);
     void setShowHidden(bool v);
@@ -80,7 +84,7 @@ protected:
 
 private:
     template <typename T> void set(T &member, const T &value);
-    QString m_view = QStringLiteral("all"), m_source, m_search, m_order = QStringLiteral("recent");
+    QString m_view = QStringLiteral("all"), m_source, m_kind = QStringLiteral("game"), m_search, m_order = QStringLiteral("recent");
     bool m_showHidden = false;
 };
 
@@ -131,6 +135,18 @@ public:
 
     Q_INVOKABLE void setFavorite(const QString &id, bool on);
     Q_INVOKABLE void setHidden(const QString &id, bool on);
+    // Moves an entry among the games, soundtracks or tools for good.
+    Q_INVOKABLE void setKind(const QString &id, const QString &kind);
+    // Which Proton a Windows game uses; see Game::proton.
+    Q_INVOKABLE void setProton(const QString &id, const QString &choice);
+    // Puts every game that uses this build back to the default.
+    Q_INVOKABLE void dropProton(const QString &path);
+    // How many games use a Proton build
+    Q_INVOKABLE int usesOf(const QString &path, int revision = 0) const;
+    // Runs something in a Windows game's prefix: "winecfg", "winetricks <what to install>",
+    // or the path of a program.
+    Q_INVOKABLE void runInPrefix(const QString &id, const QString &what);
+    Q_INVOKABLE void openPrefix(const QString &id);
     // Adds an own game, or changes it when `id` is given. Fields: path, name, options, cover.
     // Returns its id, or "" when the fields aren't usable.
     Q_INVOKABLE QString saveOwn(const QString &id, const QVariantMap &fields);
@@ -154,6 +170,9 @@ signals:
 
 private:
     struct Session : Database::Session { qint64 seconds = 0; bool seenOnce = false; bool resumed = false; };
+    // umu-run with a game's prefix and Proton set in `env`; empty (after failed()) when it can't
+    QString prepareWindows(const Game &game, QProcessEnvironment &env);
+    static QString prefixOf(const QString &id);
     static Game merged(const Game &old, Game fresh);
     void update(const Game &game);
     void put(const QList<Game> &games);

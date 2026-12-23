@@ -36,6 +36,7 @@ public:
     QList<Session> openSessions() const;
 
 private:
+    bool migrate();
     bool run(const QString &sql, const QVariantList &args = {});
     QString m_name;
     QString m_error;

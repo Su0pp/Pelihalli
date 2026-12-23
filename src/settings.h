@@ -17,6 +17,8 @@ class Settings : public QObject
     // Mouse-wheel scrolling speed, 0.5×–3×
     Q_PROPERTY(double scrollSpeed READ scrollSpeed WRITE setScrollSpeed NOTIFY changed)
     Q_PROPERTY(QString order READ order WRITE setOrder NOTIFY changed)
+    // Proton for Windows games that don't choose their own; see Game::proton
+    Q_PROPERTY(QString defaultProton READ defaultProton WRITE setDefaultProton NOTIFY changed)
     Q_PROPERTY(bool showHidden READ showHidden WRITE setShowHidden NOTIFY changed)
     Q_PROPERTY(bool startFullscreen READ startFullscreen WRITE setStartFullscreen NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
@@ -32,6 +34,8 @@ public:
     void setScrollSpeed(double v) { set("scrollSpeed", v); }
     QString order() const { return get("order", QStringLiteral("recent")).toString(); }
     void setOrder(const QString &v) { set("order", v); }
+    QString defaultProton() const { return get("defaultProton", QString()).toString(); }
+    void setDefaultProton(const QString &v) { set("defaultProton", v); }
     bool showHidden() const { return get("showHidden", false).toBool(); }
     void setShowHidden(bool v) { set("showHidden", v); }
     bool startFullscreen() const { return get("startFullscreen", false).toBool(); }

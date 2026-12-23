@@ -9,6 +9,8 @@ Rectangle {
     readonly property var game: gameId === "" ? ({}) : Library.get(gameId, Library.revision)
     readonly property bool shown: gameId !== ""
     readonly property bool own: game.source === "own"
+    // Soundtracks and Proton itself have nothing to start: their button opens the folder
+    readonly property bool opens: !!game.installed && !game.startable
     readonly property string state_: game.state ?? ""
     signal closed(string id)
     signal play(string id)
@@ -106,13 +108,14 @@ Rectangle {
                 kind: "filled"
                 large: true
                 accent: page.state_ === "running" || page.state_ === "stopping" ? (page.own ? Theme.red : Theme.green) : Theme.blue
-                icon: page.state_ !== "" ? (page.own ? Icons.stop : Icons.controller) : page.game.installed ? Icons.play : Icons.download
+                icon: page.state_ !== "" ? (page.own ? Icons.stop : Icons.controller) : page.opens ? Icons.folder : page.game.installed ? Icons.play : Icons.download
                 text: page.state_ === "starting" ? qsTr("Starting…")
                     : page.state_ === "stopping" ? qsTr("Force stop")
                     : page.state_ === "running" ? (page.own ? qsTr("Stop") : qsTr("Playing now"))
-                    : page.game.installed ? qsTr("Play") : qsTr("Install in Steam")
+                    : page.opens ? qsTr("Open folder") : page.game.installed ? (page.game.kind === "tool" ? qsTr("Start") : qsTr("Play")) : qsTr("Install in Steam")
                 onClicked: {
-                    if (page.state_ === "") page.play(page.gameId)
+                    if (page.opens) Library.openFolder(page.gameId)
+                    else if (page.state_ === "") page.play(page.gameId)
                     else if (page.own) Library.stop(page.gameId)
                 }
             }
@@ -136,10 +139,11 @@ Rectangle {
         Flow {
             width: parent.width
             spacing: 10
-            StatChip { icon: Icons.clock; label: qsTr("Playtime"); value: Theme.duration(page.game.playtime ?? 0) }
-            StatChip { icon: Icons.calendar; label: qsTr("Last played"); value: Theme.when(page.game.lastPlayed ?? 0) }
+            StatChip { visible: page.game.kind === "game" || (page.game.playtime ?? 0) > 0; icon: Icons.clock; label: qsTr("Playtime"); value: Theme.duration(page.game.playtime ?? 0) }
+            StatChip { visible: page.game.kind === "game" || (page.game.lastPlayed ?? 0) > 0; icon: Icons.calendar; label: qsTr("Last played"); value: Theme.when(page.game.lastPlayed ?? 0) }
             StatChip { visible: (page.game.size ?? 0) > 0; icon: Icons.disk; label: qsTr("Size"); value: Qt.locale().formattedDataSize(page.game.size ?? 0) }
             StatChip { icon: page.own ? Icons.controller : Icons.steam; label: qsTr("From"); value: page.own ? qsTr("My own") : qsTr("Steam") }
+            StatChip { visible: !!page.game.windows; icon: Icons.proton; label: qsTr("Runs with"); value: Proton.nameOf(page.game.proton || Settings.defaultProton) }
         }
         Text {
             width: parent.width

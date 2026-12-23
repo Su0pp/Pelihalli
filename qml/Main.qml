@@ -18,7 +18,8 @@ Window {
         { icon: Icons.games, label: qsTr("Library"), page: 0 },
         { icon: Icons.disk, label: qsTr("Installed"), page: 1 },
         { icon: Icons.star, label: qsTr("Favourites"), page: 2 },
-        { icon: Icons.cog, label: qsTr("Settings"), page: 3, bottom: true }
+        { icon: Icons.proton, label: qsTr("Proton"), page: 3 },
+        { icon: Icons.cog, label: qsTr("Settings"), page: 4, bottom: true }
     ]
     property int page: 0
     property bool settled: false
@@ -27,14 +28,14 @@ Window {
         if (gamePage.shown) gamePage.close()
         page = i
         if (inLibrary) library.focusGrid()
-        else { settings.reset(); Nav.first(settings) }
+        else { const p = i === 3 ? proton : settings; p.reset(); Nav.first(p) }
     }
     // Up and down stay in the rail or on the page; left and right cross between them
     function moveFocus(key) {
         if (key === Qt.Key_Left || key === Qt.Key_Right) return Nav.move(root, key)
-        const here = rail.activeFocus ? rail : inLibrary ? library : settings
+        const here = rail.activeFocus ? rail : inLibrary ? library : page === 3 ? proton : settings
         if (Nav.move(here, key)) return true
-        if (here === settings && key === Qt.Key_Down) settings.toEnd()
+        if (!inLibrary && !rail.activeFocus && key === Qt.Key_Down) here.toEnd()
         return false
     }
     function toggleFullscreen() { visibility = visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
@@ -61,14 +62,18 @@ Window {
         const g = Library.get(id)
         const own = g.source === "own"
         menu.gameId = id
+        menu.anchor = { item: item, x: x, y: y }
         menu.items = [
-            { text: g.state ? qsTr("Playing now") : g.installed ? qsTr("Play") : qsTr("Install in Steam"), icon: g.installed ? Icons.play : Icons.download, action: "play", enabled: !g.state },
+            { text: g.state ? qsTr("Playing now") : !g.installed ? qsTr("Install in Steam") : g.kind === "tool" ? qsTr("Start") : qsTr("Play"), icon: g.installed ? Icons.play : Icons.download, action: "play", enabled: !g.state && (g.startable || !g.installed) },
             { text: g.favorite ? qsTr("Remove from favourites") : qsTr("Add to favourites"), icon: g.favorite ? Icons.star : Icons.starOutline, action: "favorite" },
             { text: g.hidden ? qsTr("Stop hiding") : qsTr("Hide"), icon: g.hidden ? Icons.eye : Icons.eyeOff, action: "hide" },
             { text: qsTr("Open folder"), icon: Icons.folder, action: "folder", enabled: !!g.installed }
-        ].concat(own ? [{ text: qsTr("Edit"), icon: Icons.pencil, action: "edit" }, { separator: true },
-                        { text: qsTr("Remove from library"), icon: Icons.trash, action: "remove", danger: true, enabled: !g.state }]
-                     : [{ text: qsTr("Show in Steam"), icon: Icons.steam, action: "steam" }])
+            , { text: qsTr("Move to…"), icon: Icons.move, action: "kinds" }
+        ].concat(own ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
+                        { text: qsTr("Edit"), icon: Icons.pencil, action: "edit" }, { separator: true },
+                        { text: qsTr("Remove from library"), icon: Icons.trash, action: "remove", danger: true, enabled: !g.state }])
+                     : [{ text: qsTr("Show in Steam"), icon: Icons.steam, action: "steam" },
+                        { text: qsTr("Steam properties"), icon: Icons.tune, action: "properties", enabled: !!g.installed }])
         menu.openAt(item, x, y)
     }
 
@@ -76,9 +81,10 @@ Window {
     Shortcut { sequence: "Ctrl+1"; onActivated: win.go(0) }
     Shortcut { sequence: "Ctrl+2"; onActivated: win.go(1) }
     Shortcut { sequence: "Ctrl+3"; onActivated: win.go(2) }
-    Shortcut { sequence: "Ctrl+,"; onActivated: win.go(3) }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go((win.page + 1) % 4) }
-    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go((win.page + 3) % 4) }
+    Shortcut { sequence: "Ctrl+4"; onActivated: win.go(3) }
+    Shortcut { sequence: "Ctrl+,"; onActivated: win.go(4) }
+    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go((win.page + 1) % 5) }
+    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go((win.page + 4) % 5) }
     Shortcut { sequence: "Ctrl+F"; onActivated: { if (!win.inLibrary || gamePage.shown) win.go(0); library.focusSearch() } }
     Shortcut { sequence: "Ctrl+D"; onActivated: if (gamePage.shown) gamePage.toggleFavorite(); else if (win.inLibrary) library.toggleFavorite() }
     Shortcut { sequence: "Ctrl+N"; onActivated: gameDialog.edit("") }
@@ -94,8 +100,8 @@ Window {
         Keys.onPressed: event => {
             event.accepted = true
             if (event.key === Qt.Key_F14) { if (win.inLibrary) library.focusSearch(); else win.go(0) }
-            else if (event.key === Qt.Key_F15) win.go((win.page + 3) % 4)
-            else if (event.key === Qt.Key_F16) win.go((win.page + 1) % 4)
+            else if (event.key === Qt.Key_F15) win.go((win.page + 4) % 5)
+            else if (event.key === Qt.Key_F16) win.go((win.page + 1) % 5)
             else if (event.key === Qt.Key_Escape) {
                 if (win.inLibrary && library.back()) return
                 if (!win.inLibrary) win.go(0)
@@ -129,7 +135,25 @@ Window {
             SettingsPage {
                 id: settings
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                visible: win.page === 4
+                onSetUpPad: padSetup.begin()
+            }
+            ProtonPage {
+                id: proton
+                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
                 visible: win.page === 3
+                onRemoveBuild: build => {
+                    const uses = Library.usesOf(build.path)
+                    confirm.icon = Icons.trash
+                    confirm.accent = Theme.red
+                    confirm.ask(qsTr("Remove %1?").arg(build.name),
+                                uses ? qsTr("Games that use it (%1) go back to the default version.").arg(uses) : qsTr("You can download it again at any time."),
+                                qsTr("Remove"), () => {
+                                    Library.dropProton(build.path)
+                                    if (Settings.defaultProton === build.path) Settings.defaultProton = ""
+                                    Proton.remove(build.path)
+                                })
+                }
             }
         }
 
@@ -169,6 +193,8 @@ Window {
     ContextMenu {
         id: menu
         property string gameId
+        property var anchor
+        width: 260
         onTriggered: action => {
             const id = gameId, g = Library.get(id)
             switch (action) {
@@ -180,6 +206,25 @@ Window {
                 break
             case "folder": Library.openFolder(id); break
             case "steam": Qt.openUrlExternally("steam://nav/games/details/" + g.sourceId); break
+            // Where Steam keeps a game's Proton version and launch options
+            case "properties": Qt.openUrlExternally("steam://gameproperties/" + g.sourceId); break
+            case "kinds":
+                submenu.items = [["game", qsTr("Games"), Icons.controller], ["soundtrack", qsTr("Soundtracks"), Icons.music], ["tool", qsTr("Tools"), Icons.tools]]
+                    .map(k => ({ text: k[1], icon: k[2], action: "kind:" + k[0], enabled: g.kind !== k[0] }))
+                submenu.openAt(anchor.item, anchor.x, anchor.y)
+                break
+            case "windows":
+                submenu.items = [{ header: qsTr("Proton version") }]
+                    .concat([{ label: qsTr("Default (%1)").arg(Proton.nameOf(Settings.defaultProton)), value: "" }, { label: Proton.nameOf("GE-Proton"), value: "GE-Proton" }]
+                        .concat(Proton.installed.map(b => ({ label: b.name, value: b.path })))
+                        .map(o => ({ text: o.label, icon: g.proton === o.value ? Icons.check : "", action: "proton:" + o.value })))
+                    .concat([{ separator: true }, { header: qsTr("Windows") },
+                        { text: qsTr("Run a program…"), icon: Icons.play, action: "run" },
+                        { text: qsTr("Install components…"), icon: Icons.box, action: "components" },
+                        { text: qsTr("Wine settings"), icon: Icons.cog, action: "winecfg" },
+                        { text: qsTr("Open the C: drive"), icon: Icons.folder, action: "prefix" }])
+                submenu.openAt(anchor.item, anchor.x, anchor.y)
+                break
             case "edit": gameDialog.edit(id); break
             case "remove":
                 confirm.icon = Icons.trash
@@ -190,6 +235,23 @@ Window {
             }
         }
     }
+    ContextMenu {
+        id: submenu
+        width: 320
+        onTriggered: action => {
+            const id = menu.gameId
+            if (action.startsWith("kind:")) {
+                Library.setKind(id, action.slice(5))
+                if (!gamePage.shown) library.focusGrid()
+            } else if (action.startsWith("proton:")) Library.setProton(id, action.slice(7))
+            else if (action === "run") files.pick(qsTr("Choose a program to run"), [], Library.get(id).path, p => Library.runInPrefix(id, p))
+            else if (action === "components") components.ask(id)
+            else if (action === "winecfg") Library.runInPrefix(id, "winecfg")
+            else if (action === "prefix") Library.openPrefix(id)
+        }
+    }
+    ComponentsDialog { id: components }
+    PadSetup { id: padSetup }
     ConfirmDialog { id: confirm }
     FilePicker { id: files }
     GameDialog { id: gameDialog; picker: files; 
@@ -205,6 +267,11 @@ Window {
         target: Library
         // The first start has no games until the first scan is done
         function onScanningChanged() { if (Library.ready && !win.settled) { win.settled = true; if (win.inLibrary && !gamePage.shown && Input.device === "mouse") library.focusGrid() } }
+        function onMessage(text) { snackbar.show(text) }
+        function onFailed(text) { snackbar.show(text, true) }
+    }
+    Connections {
+        target: Proton
         function onMessage(text) { snackbar.show(text) }
         function onFailed(text) { snackbar.show(text, true) }
     }

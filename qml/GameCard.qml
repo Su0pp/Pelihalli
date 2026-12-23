@@ -14,6 +14,8 @@ Item {
     required property bool concealed
     required property double playtime
     required property string gameState
+    required property string kind
+    required property double diskSize
 
     property real coverWidth: 180
     property bool current: false      // has the keyboard's or controller's focus
@@ -47,7 +49,7 @@ Item {
                 color: Theme.tint(plain.accent, 0.2)
                 lobesA: 6 + root.gameName.length % 5
                 depthA: 0.09
-                Icon { anchors.centerIn: parent; path: root.gameSource === "steam" ? Icons.steam : Icons.controller; size: parent.width * 0.5; color: plain.accent }
+                Icon { anchors.centerIn: parent; path: root.kind === "soundtrack" ? Icons.music : root.kind === "tool" ? Icons.tools : root.gameSource === "steam" ? Icons.steam : Icons.controller; size: parent.width * 0.5; color: plain.accent }
             }
             Text {
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14; bottomMargin: 20 }
@@ -108,7 +110,9 @@ Item {
             width: parent.width
             text: root.gameState === "running" ? qsTr("Playing now")
                 : root.gameState === "starting" ? qsTr("Starting…")
-                : root.gameState === "stopping" ? qsTr("Stopping…") : Theme.duration(root.playtime)
+                : root.gameState === "stopping" ? qsTr("Stopping…")
+                : root.kind === "game" || root.playtime > 0 ? Theme.duration(root.playtime)
+                : root.diskSize > 0 ? Qt.locale().formattedDataSize(root.diskSize) : root.installed ? qsTr("Installed") : qsTr("Not installed")
             color: root.active ? Theme.green : Theme.textMuted
             elide: Text.ElideRight
             font { family: Theme.font; pixelSize: Theme.textSmall }

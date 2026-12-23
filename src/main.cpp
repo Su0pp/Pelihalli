@@ -5,6 +5,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTimer>
+#include <QWheelEvent>
 
 #include "artprovider.h"
 
@@ -40,8 +41,8 @@ int main(int argc, char *argv[])
     if (engine.rootObjects().isEmpty())
         return 1;
 
-    // For testing: PELIHALLI_KEYS="Down Return wait:500 shot:/tmp/a.png" presses keys as a
-    // controller would, saves pictures of the window, and quits at the end.
+    // For testing: PELIHALLI_KEYS="Down Return wheel:-2 wait:500 shot:/tmp/a.png" presses keys
+    // as a controller would, turns the wheel, saves pictures of the window, and quits at the end.
     const QStringList script = qEnvironmentVariable("PELIHALLI_KEYS").split(u' ', Qt::SkipEmptyParts);
     if (!script.isEmpty()) {
         auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -57,7 +58,12 @@ int main(int argc, char *argv[])
             timer->setInterval(90);
             if (step.startsWith("wait:"_L1))
                 timer->setInterval(step.mid(5).toInt());
-            else if (step.startsWith("shot:"_L1))
+            else if (step.startsWith("wheel:"_L1)) { // notches, the way a mouse on Wayland sends them
+                const int n = step.mid(6).toInt();
+                const QPointF at(win->width() * 0.6, win->height() * 0.6);
+                QWheelEvent e(at, win->mapToGlobal(at), QPoint(0, 15 * n), QPoint(0, 120 * n), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(win, &e);
+            } else if (step.startsWith("shot:"_L1))
                 win->grabWindow().save(step.mid(5));
             else
                 QMetaObject::invokeMethod(input, "press", Q_ARG(int, QKeySequence(step)[0].key()));

@@ -97,6 +97,11 @@ QtObject {
         if (days < 14) return qsTr("%1 days ago").arg(days)
         return then.toLocaleDateString(Qt.locale(), Locale.ShortFormat)
     }
+    // What's printed on a face button. SDL names them by position: "a" is always the lowest.
+    function padGlyph(key) {
+        const marks = { playstation: { a: "✕", b: "○", x: "□", y: "△" }, nintendo: { a: "B", b: "A", x: "Y", y: "X" } }
+        return (marks[Input.padStyle] ?? {})[key] ?? key.toUpperCase()
+    }
     // A picture from disk with rounded corners, drawn by ArtProvider
     function art(path, radius) { return path ? "image://art/" + Math.round(radius) + "/" + encodeURIComponent(path) : "" }
 }
