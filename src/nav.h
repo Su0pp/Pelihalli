@@ -11,7 +11,8 @@
 // arrow keys its own controls don't use to move(), which looks for the nearest such item in
 // that direction. Nothing has to be wired up by hand, so new controls are reachable from
 // the start. An item with a `navItem` property is measured by that item instead: the games
-// grid uses it to stand in for its current card.
+// grid uses it to stand in for its current card. One with `property bool atTop: true` brings the
+// page back to its top.
 class Nav : public QObject
 {
     Q_OBJECT

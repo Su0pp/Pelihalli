@@ -1,0 +1,143 @@
+#pragma once
+
+#include "game.h"
+
+#include <QElapsedTimer>
+#include <QHash>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QQmlEngine>
+#include <QSet>
+#include <QTimer>
+#include <QVariantList>
+
+#include <functional>
+
+class Database;
+class GameModel;
+class QNetworkReply;
+
+// Game info and pictures from the internet.
+//
+//  Steam's store   info and official pictures, for Steam games and for own games that are
+//                  also sold there; needs no key
+//  SteamGridDB     pictures made by its users, to choose from; needs the user's key
+//  IGDB            info for games Steam doesn't have; needs the user's Twitch app keys
+//
+// Info is kept in the library file and pictures in ~/.local/share/pelihalli/art, so each
+// game is only looked up once. Nothing is asked while the setting is off.
+class Online : public QObject
+{
+    Q_OBJECT
+    QML_ANONYMOUS
+    Q_PROPERTY(bool hasGridKey READ hasGridKey NOTIFY keysChanged)
+    Q_PROPERTY(bool hasIgdbKeys READ hasIgdbKeys NOTIFY keysChanged)
+    // Goes up when any game's info changes, for bindings that call info()
+    Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
+    // { state: "" | "loading" | "ready" | "failed", list: [{ name, about, source, ref, thumb }] }
+    Q_PROPERTY(QVariantMap matches READ matches NOTIFY matchesChanged)
+    // { state, kind, more, list: [{ url, thumb, about }] }
+    Q_PROPERTY(QVariantMap pictures READ pictures NOTIFY picturesChanged)
+
+public:
+    Online(Database *db, const GameModel *games, QObject *parent = nullptr);
+
+    void load(); // once the library file is open
+
+    bool hasGridKey() const { return !m_gridKey.isEmpty(); }
+    bool hasIgdbKeys() const { return !m_igdbId.isEmpty(); }
+    int revision() const { return m_revision; }
+    QVariantMap matches() const { return m_matches; }
+    QVariantMap pictures() const { return m_pictures; }
+
+    // What's known about a game: { state: "" | "loading" | "ready" | "none" | "failed", match,
+    // name, description, developers, publishers, released, genres, score, source, url,
+    // screenshots: [{ thumb, full }] }
+    Q_INVOKABLE QVariantMap info(const QString &id, int revision = 0) const;
+    // Looks a game up when that hasn't been done (or was long ago), with the pictures it lacks.
+    Q_INVOKABLE void open(const QString &id);
+    // Covers for every game without one, and info for own games.
+    void fillIn();
+    void forget(const QString &id); // a removed game's info and pictures
+
+    // Choosing by hand which game an own one is. `ref` is "steam:<id>", "igdb:<id>" or "none".
+    Q_INVOKABLE void searchMatches(const QString &text);
+    Q_INVOKABLE void setMatch(const QString &id, const QString &ref);
+
+    // Choosing a picture. `kind` is "cover", "hero" or "logo".
+    Q_INVOKABLE void searchPictures(const QString &id, const QString &kind, bool more = false);
+    Q_INVOKABLE void usePicture(const QString &id, const QString &kind, const QString &url);
+    Q_INVOKABLE void useFile(const QString &id, const QString &kind, const QString &path);
+    Q_INVOKABLE void resetPicture(const QString &id, const QString &kind);
+
+    // Keys are tried out before they're kept. Empty removes them.
+    Q_INVOKABLE void setGridKey(const QString &key);
+    Q_INVOKABLE void setIgdbKeys(const QString &clientId, const QString &secret);
+
+    // Public for the tests
+    static QString plainName(const QString &name); // for comparing: "Portal™ 2" → "portal2"
+    static QJsonObject parseSteam(const QByteArray &json, const QString &appId);
+    static QJsonObject parseIgdb(const QJsonObject &game);
+
+signals:
+    void keysChanged();
+    void revisionChanged();
+    void matchesChanged();
+    void picturesChanged();
+    // A picture was saved; `chosen` when picked by hand. An empty path clears it.
+    void pictureReady(const QString &id, const QString &kind, const QString &path, bool chosen);
+    void message(const QString &text);
+    void failed(const QString &text);
+
+private:
+    using Answer = std::function<void(int status, const QByteArray &body)>; // status 0: not reached
+    struct Entry { QString state, match; QJsonObject json; qint64 fetched = 0; bool chosen = false; };
+
+    static bool enabled();
+    static QString address(const QString &service, const QString &path);
+    void get(const QUrl &url, const Answer &done, const QByteArray &bearer = {});
+    void store(const QUrl &url, const Answer &done); // spaced out, newest first
+    void nextStore();
+    void igdb(const QString &endpoint, const QByteArray &query, const Answer &done);
+    void igdbToken(const std::function<void(bool)> &done);
+
+    void look(const QString &id, const QString &match);
+    void lookSteam(const QString &id, const QString &appId);
+    void lookIgdb(const QString &id, const QByteArray &where);
+    void guess(const QString &id, const QString &name);
+    void settle(const QString &id, const QString &state, const QJsonObject &json = {}, const QString &match = {});
+    void changed() { ++m_revision; emit revisionChanged(); }
+
+    // Steam's own pictures: app id → { cover, hero, logo } addresses
+    void assets(const QStringList &appIds, const std::function<void(const QHash<QString, QHash<QString, QString>> &)> &done);
+    void missingPictures(const QString &id, const QString &appId, const QStringList &kinds);
+    void gridPictures(const QString &id, const QString &kind, int page, const std::function<void(int status, const QJsonObject &)> &done);
+    void firstFromGrid(const QString &id, const QString &kind);
+    void download(const QString &id, const QString &kind, const QString &url, bool chosen);
+    void nextDownload();
+    bool keep(const QString &id, const QString &kind, const QByteArray &data, const QString &from, bool chosen);
+    static QString folderOf(const QString &id);
+    QString steamIdOf(const QString &id) const;
+
+    Database *m_db;
+    const GameModel *m_games;
+    QNetworkAccessManager m_net;
+    QHash<QString, Entry> m_info;
+    QSet<QString> m_tried;  // covers asked for since the start
+    int m_revision = 0;
+    QString m_gridKey, m_igdbId, m_igdbSecret, m_token;
+    qint64 m_tokenUntil = 0;
+
+    struct Call { QUrl url; Answer done; };
+    QList<Call> m_store;
+    QTimer m_storeTimer;
+    QElapsedTimer m_lastStore;
+
+    struct Download { QString id, kind, url; bool chosen; };
+    QList<Download> m_downloads;
+    int m_downloading = 0;
+
+    QVariantMap m_matches, m_pictures;
+    int m_matchSearch = 0, m_pictureSearch = 0; // so late answers to an older search are dropped
+    int m_picturePage = 0;
+};

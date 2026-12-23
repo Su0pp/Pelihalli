@@ -68,8 +68,10 @@ Window {
             { text: g.favorite ? qsTr("Remove from favourites") : qsTr("Add to favourites"), icon: g.favorite ? Icons.star : Icons.starOutline, action: "favorite" },
             { text: g.hidden ? qsTr("Stop hiding") : qsTr("Hide"), icon: g.hidden ? Icons.eye : Icons.eyeOff, action: "hide" },
             { text: qsTr("Open folder"), icon: Icons.folder, action: "folder", enabled: !!g.installed }
+            , { text: qsTr("Artwork…"), icon: Icons.brush, action: "art" }
             , { text: qsTr("Move to…"), icon: Icons.move, action: "kinds" }
         ].concat(own ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
+                        { text: qsTr("Find the game…"), icon: Icons.search, action: "match" },
                         { text: qsTr("Edit"), icon: Icons.pencil, action: "edit" }, { separator: true },
                         { text: qsTr("Remove from library"), icon: Icons.trash, action: "remove", danger: true, enabled: !g.state }])
                      : [{ text: qsTr("Show in Steam"), icon: Icons.steam, action: "steam" },
@@ -162,6 +164,8 @@ Window {
             anchors.fill: parent
             onClosed: id => { library.select(id); library.focusGrid() }
             onPlay: id => win.play(id)
+            onMatch: id => matchDialog.ask(id)
+            onScreenshots: (list, i) => viewer.show(list, i)
             onMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
         }
 
@@ -225,6 +229,8 @@ Window {
                         { text: qsTr("Open the C: drive"), icon: Icons.folder, action: "prefix" }])
                 submenu.openAt(anchor.item, anchor.x, anchor.y)
                 break
+            case "art": artDialog.choose(id); break
+            case "match": matchDialog.ask(id); break
             case "edit": gameDialog.edit(id); break
             case "remove":
                 confirm.icon = Icons.trash
@@ -251,6 +257,9 @@ Window {
         }
     }
     ComponentsDialog { id: components }
+    ArtDialog { id: artDialog; picker: files }
+    MatchDialog { id: matchDialog }
+    ScreenshotViewer { id: viewer }
     PadSetup { id: padSetup }
     ConfirmDialog { id: confirm }
     FilePicker { id: files }

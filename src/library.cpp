@@ -1,5 +1,6 @@
 #include "library.h"
 #include "calibration.h"
+#include "secrets.h"
 
 #include <QCollator>
 #include <QCoreApplication>
@@ -30,7 +31,7 @@ constexpr qint64 startGrace = 90;   // seconds Steam gets to bring a game up
 constexpr qint64 ownStartGrace = 6; // seconds an own game may take to show up in /proc
 
 QString dataDir() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/pelihalli"_L1; }
-QString keyFile() { return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/pelihalli/steam-api-key"_L1; }
+const QString steamKeyName = u"steam-api-key"_s;
 qint64 nowSecs() { return QDateTime::currentSecsSinceEpoch(); }
 
 } // namespace
@@ -55,9 +56,9 @@ QVariant GameModel::data(const QModelIndex &index, int role) const
     case NameRole: return g.name;
     case InstalledRole: return g.installed;
     case SizeRole: return g.size;
-    case CoverRole: return g.cover;
-    case HeroRole: return g.hero;
-    case LogoRole: return g.logo;
+    case CoverRole: return g.art(u"cover");
+    case HeroRole: return g.art(u"hero");
+    case LogoRole: return g.art(u"logo");
     case PlaytimeRole: return g.playtime;
     case LastPlayedRole: return g.lastPlayed;
     case AddedRole: return g.added;
@@ -236,9 +237,17 @@ Library::Library(QObject *parent) : QObject(parent)
         }
     }
 
-    QFile key(keyFile());
-    if (key.open(QIODevice::ReadOnly))
-        m_steamKey = QString::fromLatin1(key.readAll()).trimmed();
+    m_online.load();
+    m_steamKey = Secrets::read(steamKeyName);
+    connect(&m_online, &Online::message, this, &Library::message);
+    connect(&m_online, &Online::failed, this, &Library::failed);
+    connect(&m_online, &Online::pictureReady, this, [this](const QString &id, const QString &kind, const QString &path, bool chosen) {
+        if (const Game *g = m_model.find(id)) {
+            Game next = *g;
+            next.slot(kind, chosen) = path;
+            update(next);
+        }
+    });
 
     m_rescanTimer.setSingleShot(true);
     m_rescanTimer.setInterval(3000);
@@ -264,8 +273,8 @@ QVariantMap Library::get(const QString &id, int) const
     if (!g)
         return {};
     return { { u"id"_s, g->id }, { u"source"_s, g->source }, { u"sourceId"_s, g->sourceId }, { u"name"_s, g->name },
-             { u"installed"_s, g->installed }, { u"size"_s, g->size }, { u"cover"_s, g->cover }, { u"hero"_s, g->hero },
-             { u"logo"_s, g->logo }, { u"path"_s, g->path }, { u"options"_s, g->options },
+             { u"installed"_s, g->installed }, { u"size"_s, g->size }, { u"cover"_s, g->art(u"cover") }, { u"hero"_s, g->art(u"hero") },
+             { u"logo"_s, g->art(u"logo") }, { u"ownCover"_s, g->cover }, { u"path"_s, g->path }, { u"options"_s, g->options },
              { u"playtime"_s, g->playtime }, { u"lastPlayed"_s, g->lastPlayed }, { u"favorite"_s, g->favorite },
              { u"hidden"_s, g->hidden }, { u"kind"_s, g->kind }, { u"proton"_s, g->proton },
              { u"windows"_s, g->source == "own"_L1 && isWindowsProgram(g->path) },
@@ -303,6 +312,9 @@ Game Library::merged(const Game &old, Game fresh)
     fresh.favorite = old.favorite;
     fresh.hidden = old.hidden;
     fresh.proton = old.proton;
+    for (const QStringView kind : { u"cover", u"hero", u"logo" })
+        for (const bool chosen : { true, false })
+            fresh.slot(kind, chosen) = Game(old).slot(kind, chosen);
     if (old.kindOwn) {
         fresh.kind = old.kind;
         fresh.kindOwn = true;
@@ -424,6 +436,7 @@ void Library::rescan()
             emit me->scanningChanged();
             if (first)
                 me->fetchOwned(true);
+            me->m_online.fillIn();
             if (std::exchange(me->m_scanAgain, false))
                 me->m_rescanTimer.start();
         }, Qt::QueuedConnection);
@@ -451,16 +464,9 @@ void Library::setSteamKey(const QString &key)
         emit failed(tr("That doesn't look like a Steam Web API key. It has 32 characters, 0–9 and A–F."));
         return;
     }
-    if (k.isEmpty()) {
-        QFile::remove(keyFile());
-    } else {
-        QDir().mkpath(QFileInfo(keyFile()).path());
-        QSaveFile f(keyFile());
-        if (!f.open(QIODevice::WriteOnly) || !f.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
-            || f.write(k.toLatin1()) < 0 || !f.commit()) {
-            emit failed(tr("The key couldn't be saved."));
-            return;
-        }
+    if (!Secrets::write(steamKeyName, k)) {
+        emit failed(tr("The key couldn't be saved."));
+        return;
     }
     m_steamKey = k;
     emit steamChanged();
@@ -923,6 +929,7 @@ QString Library::saveOwn(const QString &id, const QVariantMap &fields)
         g.proton = fields.value(u"proton"_s).toString();
     g.installed = true;
     update(g);
+    m_online.open(g.id);
     return g.id;
 }
 
@@ -932,6 +939,7 @@ void Library::removeOwn(const QString &id)
         return;
     m_db.remove(id);
     m_model.remove(id);
+    m_online.forget(id);
     ++m_revision;
     emit revisionChanged();
 }

@@ -8,7 +8,12 @@
 #include <QtEndian>
 #include <QSqlQuery>
 
+#include <QBuffer>
+#include <QDir>
+#include <QImage>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -82,6 +87,7 @@ private slots:
         const QString home = m_home.path();
         QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
         qputenv("HOME", home.toUtf8());
+        qputenv("PELIHALLI_ONLINE_API", "http://127.0.0.1:1"); // nothing goes out
         qputenv("XDG_DATA_HOME", (home + "/.local/share"_L1).toUtf8());
         qputenv("XDG_CONFIG_HOME", (home + "/.config"_L1).toUtf8());
         qputenv("XDG_STATE_HOME", (home + "/.local/state"_L1).toUtf8());
@@ -307,6 +313,162 @@ private slots:
         c.button(0, false, 1600);
         QCOMPARE(c.step(), 0);
         QCOMPARE(c.note(), u"needed"_s);
+    }
+
+    // ---- Info and pictures
+
+    void plainNames()
+    {
+        QCOMPARE(Online::plainName(u"Portal™ 2"_s), Online::plainName(u"PORTAL 2"_s));
+        QCOMPARE(Online::plainName(u"NieR:Automata"_s), Online::plainName(u"nier automata"_s));
+        QVERIFY(Online::plainName(u"Portal 2"_s) != Online::plainName(u"Portal"_s));
+        QCOMPARE(Online::plainName(u"原神"_s), u"原神"_s);
+    }
+
+    void online()
+    {
+        QByteArray png;
+        {
+            QImage img(60, 90, QImage::Format_RGB32);
+            img.fill(Qt::red);
+            QBuffer b(&png);
+            b.open(QIODevice::WriteOnly);
+            img.save(&b, "PNG");
+        }
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QByteArrayList asked;
+        QByteArray at = "http://127.0.0.1:" + QByteArray::number(server.serverPort());
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket *s = server.nextPendingConnection();
+            auto got = std::make_shared<QByteArray>();
+            connect(s, &QTcpSocket::readyRead, s, [&, s, got] {
+                *got += s->readAll();
+                const qsizetype head = got->indexOf("\r\n\r\n");
+                if (head < 0)
+                    return;
+                static const QRegularExpression length(u"content-length: (\\d+)"_s, QRegularExpression::CaseInsensitiveOption);
+                if (got->size() - head - 4 < length.match(QString::fromLatin1(got->left(head))).captured(1).toLongLong())
+                    return;
+                const QByteArray path = got->split(' ').value(1), body = got->mid(head + 4);
+                asked << path + (body.isEmpty() ? "" : " | " + body);
+                QByteArray out;
+                int status = 200;
+                if (path.startsWith("/store/api/appdetails") && path.contains("appids=70&"))
+                    out = R"({"70":{"success":true,"data":{"name":"Half-Life","short_description":"Crowbars &amp; crabs","developers":["Valve"],
+                          "publishers":["Valve"],"genres":[{"id":"1","description":"Action"}],"release_date":{"coming_soon":false,"date":"8 Nov, 1998"},
+                          "metacritic":{"score":96},"screenshots":[{"id":0,"path_thumbnail":"t.jpg","path_full":"f.jpg"}]}}})";
+                else if (path.startsWith("/store/api/appdetails"))
+                    out = R"({"367520":{"success":false}})";
+                else if (path.startsWith("/store/api/storesearch"))
+                    out = path.contains("Half") ? R"({"total":2,"items":[{"type":"app","name":"Half-Life 2","id":220},{"type":"app","name":"Half-Life®","id":70}]})" : R"({"total":0,"items":[]})";
+                else if (path.startsWith("/steam/IStoreBrowseService"))
+                    out = R"({"response":{"store_items":[{"appid":70,"assets":{"asset_url_format":"steam/apps/70/${FILENAME}?t=1",
+                          "library_capsule":"abc/library_capsule.jpg","library_hero":"library_hero.jpg"}}]}})";
+                else if (path.startsWith("/twitch"))
+                    out = body.contains("client_secret=good") ? R"({"access_token":"tok","expires_in":5000})" : R"({"status":403})";
+                else if (path == "/igdb/games")
+                    out = got->contains("Bearer tok") && body.contains("fields name,summary") ? R"([{"id":9,"name":"Old Thing","summary":"Gone.","first_release_date":0,
+                          "involved_companies":[{"company":{"name":"A"},"developer":true},{"company":{"name":"B"},"publisher":true}],"total_rating":71.6}])" : R"([{"id":9,"name":"Old Thing"}])";
+                else if (path.startsWith("/grid/search"))
+                    { status = got->contains("Bearer key") ? 200 : 401; out = R"({"success":true,"data":[{"id":5,"name":"Other"},{"id":6,"name":"Half-Life"}]})"; }
+                else if (path.startsWith("/grid/grids/steam/70"))
+                    out = R"({"success":true,"page":0,"total":60,"limit":50,"data":[{"url":")" + at + R"(/pic/one","thumb":"x","author":{"name":"Ann"}}]})";
+                else if (path.startsWith("/cdn/") && !path.contains("logo"))
+                    out = png;
+                else if (path.startsWith("/pic/"))
+                    out = png + "2";
+                else
+                    status = 404;
+                s->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nConnection: close\r\nContent-Length: " + QByteArray::number(out.size()) + "\r\n\r\n" + out);
+                s->disconnectFromHost();
+            });
+        });
+        qputenv("PELIHALLI_ONLINE_API", at);
+        write(m_home.path() + "/hl/hl.sh"_L1, "x");
+        const QString folder = m_home.path() + "/.local/share/pelihalli/art"_L1;
+        QString id;
+        {
+            Library lib;
+            QTRY_VERIFY(lib.ready());
+            Online *o = lib.online();
+            QSignalSpy failed(&lib, &Library::failed), message(&lib, &Library::message);
+
+            // An own game is recognised by its name, and gets Steam's info and pictures
+            id = lib.saveOwn({}, { { u"path"_s, m_home.path() + "/hl/hl.sh"_L1 }, { u"name"_s, u"Half Life"_s } });
+            QTRY_COMPARE_WITH_TIMEOUT(o->info(id)[u"state"_s].toString(), u"ready"_s, 15000);
+            QCOMPARE(o->info(id)[u"description"_s].toString(), u"Crowbars & crabs"_s);
+            QCOMPARE(o->info(id)[u"match"_s].toString(), u"steam:70"_s);
+            QCOMPARE(o->info(id)[u"score"_s].toInt(), 96);
+            QTRY_VERIFY(game(lib, id)->foundCover.startsWith(folder));
+            QTRY_VERIFY(!game(lib, id)->foundHero.isEmpty());
+            QVERIFY(QFile::exists(game(lib, id)->foundCover));
+
+            // Keys are tried before they're kept
+            o->setGridKey(u"wrong"_s);
+            QTRY_COMPARE(failed.count(), 1);
+            QVERIFY(!o->hasGridKey());
+            o->setGridKey(u"key"_s);
+            QTRY_VERIFY(o->hasGridKey());
+
+            // Choosing another picture, and going back
+            o->searchPictures(id, u"cover"_s);
+            QTRY_COMPARE(o->pictures()[u"state"_s].toString(), u"ready"_s);
+            const QVariantList list = o->pictures()[u"list"_s].toList();
+            QCOMPARE(list.size(), 2);
+            QCOMPARE(list[0].toMap()[u"about"_s].toString(), u"Steam"_s);
+            QCOMPARE(list[1].toMap()[u"about"_s].toString(), u"Ann"_s);
+            QVERIFY(o->pictures()[u"more"_s].toBool());
+            const QString before = game(lib, id)->art(u"cover");
+            o->usePicture(id, u"cover"_s, list[1].toMap()[u"url"_s].toString());
+            QTRY_VERIFY(game(lib, id)->art(u"cover") != before);
+            o->useFile(id, u"cover"_s, m_home.path() + "/hl/hl.sh"_L1); // not a picture
+            QCOMPARE(failed.count(), 2);
+            QVERIFY(!game(lib, id)->chosenCover.isEmpty());
+            o->resetPicture(id, u"cover"_s);
+            QCOMPARE(game(lib, id)->art(u"cover"), before);
+
+            // A game Steam no longer sells comes from IGDB
+            o->setIgdbKeys(u"id"_s, u"bad"_s);
+            QTRY_COMPARE(failed.count(), 3);
+            QVERIFY(!o->hasIgdbKeys());
+            o->setIgdbKeys(u"id"_s, u"good"_s);
+            QTRY_VERIFY(o->hasIgdbKeys() && QFile::exists(m_home.path() + "/.config/pelihalli/igdb-keys"_L1));
+            o->open(u"steam:367520"_s);
+            QTRY_COMPARE_WITH_TIMEOUT(o->info(u"steam:367520"_s)[u"state"_s].toString(), u"ready"_s, 15000);
+            QCOMPARE(o->info(u"steam:367520"_s)[u"developers"_s].toString(), u"A"_s);
+            QCOMPARE(o->info(u"steam:367520"_s)[u"score"_s].toInt(), 72);
+
+            o->setMatch(id, u"none"_s);
+            QCOMPARE(o->info(id)[u"state"_s].toString(), u"none"_s);
+            QVERIFY(game(lib, id)->art(u"cover").isEmpty());
+            o->setMatch(id, u"igdb:9"_s);
+            QTRY_COMPARE(o->info(id)[u"name"_s].toString(), u"Old Thing"_s);
+        }
+        asked.clear();
+        {
+            Library lib; // remembered, so nothing is asked again
+            QTRY_VERIFY(lib.ready());
+            QCOMPARE(lib.online()->info(id)[u"name"_s].toString(), u"Old Thing"_s);
+            lib.online()->open(id);
+            lib.online()->open(u"steam:367520"_s);
+            QTest::qWait(300);
+            for (const QByteArray &a : asked)
+                QVERIFY2(!a.startsWith("/store") && !a.startsWith("/igdb"), a);
+            // Turned off, even a new game stays unknown
+            QSettings().setValue(u"online"_s, false);
+            asked.clear();
+            const QString other = lib.saveOwn({}, { { u"path"_s, m_home.path() + "/hl/hl.sh"_L1 }, { u"name"_s, u"Half-Life"_s } });
+            QTest::qWait(200);
+            QVERIFY(asked.isEmpty());
+            QSettings().setValue(u"online"_s, true);
+            lib.removeOwn(other);
+            lib.removeOwn(id);
+            QVERIFY(!QDir(folder + u'/' + QString(id).replace(u':', u'-')).exists());
+            lib.online()->setGridKey({});
+            lib.online()->setIgdbKeys({}, {});
+        }
+        qputenv("PELIHALLI_ONLINE_API", "http://127.0.0.1:1");
     }
 
     // ---- Proton

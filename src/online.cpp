@@ -1,0 +1,806 @@
+#include "online.h"
+#include "database.h"
+#include "library.h"
+#include "secrets.h"
+
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QImageReader>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkReply>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QTextDocumentFragment>
+#include <QUrlQuery>
+
+#include <memory>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+constexpr int storeGap = 1500;                      // ms; Steam's store allows about 200 requests in 5 minutes
+constexpr qint64 refreshAfter = 60 * 24 * 60 * 60;  // seconds
+constexpr qint64 biggestPicture = 40 * 1024 * 1024;
+
+qint64 nowSecs() { return QDateTime::currentSecsSinceEpoch(); }
+
+QString joined(const QJsonArray &a, const QString &key = {})
+{
+    QStringList out;
+    for (const QJsonValue &v : a) {
+        const QString s = key.isEmpty() ? v.toString() : v.toObject().value(key).toString();
+        if (!s.isEmpty() && !out.contains(s))
+            out << s;
+    }
+    return out.join(u", "_s);
+}
+
+QString igdbImage(const QJsonValue &image, const char *size)
+{
+    const QString id = image.toObject().value("image_id"_L1).toString();
+    return id.isEmpty() ? QString() : u"https://images.igdb.com/igdb/image/upload/t_%1/%2.jpg"_s.arg(QLatin1String(size), id);
+}
+
+QJsonObject firstOf(const QByteArray &json) { return QJsonDocument::fromJson(json).array().at(0).toObject(); }
+
+} // namespace
+
+Online::Online(Database *db, const GameModel *games, QObject *parent) : QObject(parent), m_db(db), m_games(games)
+{
+    m_gridKey = Secrets::read(u"steamgriddb-key"_s);
+    const QString igdb = Secrets::read(u"igdb-keys"_s);
+    m_igdbId = igdb.section(u'\n', 0, 0);
+    m_igdbSecret = igdb.section(u'\n', 1, 1);
+    m_storeTimer.setSingleShot(true);
+    connect(&m_storeTimer, &QTimer::timeout, this, &Online::nextStore);
+}
+
+void Online::load()
+{
+    for (const Database::Info &i : m_db->infos())
+        m_info.insert(i.gameId, { i.json.isEmpty() ? u"none"_s : u"ready"_s, i.match, QJsonDocument::fromJson(i.json).object(), i.fetched, i.chosen });
+}
+
+bool Online::enabled() { return QSettings().value(u"online"_s, true).toBool(); }
+
+// PELIHALLI_ONLINE_API sends everything to a test server instead.
+QString Online::address(const QString &service, const QString &path)
+{
+    static const QHash<QString, QString> hosts{
+        { u"store"_s, u"https://store.steampowered.com"_s }, { u"steam"_s, u"https://api.steampowered.com"_s },
+        { u"cdn"_s, u"https://shared.steamstatic.com/store_item_assets/"_s }, { u"grid"_s, u"https://www.steamgriddb.com/api/v2"_s },
+        { u"igdb"_s, u"https://api.igdb.com/v4"_s }, { u"twitch"_s, u"https://id.twitch.tv"_s },
+    };
+    const QString test = qEnvironmentVariable("PELIHALLI_ONLINE_API");
+    return (test.isEmpty() ? hosts.value(service) : test + u'/' + service + (service == "cdn"_L1 ? u"/"_s : QString())) + path;
+}
+
+// ---- Requests
+
+static QNetworkRequest requestFor(const QUrl &url)
+{
+    QNetworkRequest r(url);
+    r.setTransferTimeout(20000);
+    r.setHeader(QNetworkRequest::UserAgentHeader, u"Pelihalli"_s);
+    r.setRawHeader("Accept", "application/json, image/*");
+    return r;
+}
+
+static void answer(QNetworkReply *reply, const std::function<void(int, const QByteArray &)> &done)
+{
+    reply->deleteLater();
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    done(status == 200 && reply->error() != QNetworkReply::NoError ? 0 : status, reply->readAll());
+}
+
+void Online::get(const QUrl &url, const Answer &done, const QByteArray &bearer)
+{
+    QNetworkRequest r = requestFor(url);
+    if (!bearer.isEmpty())
+        r.setRawHeader("Authorization", "Bearer " + bearer);
+    QNetworkReply *reply = m_net.get(r);
+    connect(reply, &QNetworkReply::finished, this, [reply, done] { answer(reply, done); });
+}
+
+void Online::store(const QUrl &url, const Answer &done)
+{
+    m_store.prepend({ url, done }); // the page that was just opened goes first
+    nextStore();
+}
+
+void Online::nextStore()
+{
+    if (m_store.isEmpty() || m_storeTimer.isActive())
+        return;
+    const qint64 since = m_lastStore.isValid() ? m_lastStore.elapsed() : storeGap;
+    if (since < storeGap) {
+        m_storeTimer.start(int(storeGap - since));
+        return;
+    }
+    m_lastStore.start();
+    const Call c = m_store.takeFirst();
+    get(c.url, c.done);
+    nextStore();
+}
+
+void Online::igdbToken(const std::function<void(bool)> &done)
+{
+    if (!m_token.isEmpty() && nowSecs() < m_tokenUntil) {
+        done(true);
+        return;
+    }
+    QNetworkRequest r = requestFor(QUrl(address(u"twitch"_s, u"/oauth2/token"_s)));
+    r.setHeader(QNetworkRequest::ContentTypeHeader, u"application/x-www-form-urlencoded"_s);
+    QUrlQuery form{ { u"client_id"_s, m_igdbId }, { u"client_secret"_s, m_igdbSecret }, { u"grant_type"_s, u"client_credentials"_s } };
+    QNetworkReply *reply = m_net.post(r, form.toString(QUrl::FullyEncoded).toUtf8());
+    connect(reply, &QNetworkReply::finished, this, [this, reply, done] {
+        answer(reply, [this, done](int, const QByteArray &body) {
+            const QJsonObject o = QJsonDocument::fromJson(body).object();
+            m_token = o.value("access_token"_L1).toString();
+            m_tokenUntil = nowSecs() + o.value("expires_in"_L1).toInteger() - 60;
+            done(!m_token.isEmpty());
+        });
+    });
+}
+
+void Online::igdb(const QString &endpoint, const QByteArray &query, const Answer &done)
+{
+    if (!hasIgdbKeys()) {
+        done(401, {});
+        return;
+    }
+    igdbToken([this, endpoint, query, done](bool ok) {
+        if (!ok) {
+            done(401, {});
+            return;
+        }
+        QNetworkRequest r = requestFor(QUrl(address(u"igdb"_s, u'/' + endpoint)));
+        r.setRawHeader("Client-ID", m_igdbId.toUtf8());
+        r.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
+        r.setHeader(QNetworkRequest::ContentTypeHeader, u"text/plain"_s);
+        QNetworkReply *reply = m_net.post(r, query);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, done] {
+            answer(reply, [this, done](int status, const QByteArray &body) {
+                if (status == 401)
+                    m_token.clear(); // a new one next time
+                done(status, body);
+            });
+        });
+    });
+}
+
+// ---- Info
+
+QString Online::plainName(const QString &name)
+{
+    QString out;
+    for (const QChar c : name.normalized(QString::NormalizationForm_KD).toLower())
+        if (c.isLetterOrNumber())
+            out += c;
+    // KD turns ™ into "tm"
+    if (name.contains(u'™') && out.contains("tm"_L1))
+        out.remove(out.indexOf("tm"_L1), 2);
+    return out;
+}
+
+QJsonObject Online::parseSteam(const QByteArray &json, const QString &appId)
+{
+    const QJsonObject app = QJsonDocument::fromJson(json).object().value(appId).toObject();
+    const QJsonObject d = app.value("data"_L1).toObject();
+    if (!app.value("success"_L1).toBool() || d.isEmpty())
+        return {};
+    QJsonArray shots;
+    for (const QJsonValue &v : d.value("screenshots"_L1).toArray())
+        shots << QJsonObject{ { u"thumb"_s, v.toObject().value("path_thumbnail"_L1) }, { u"full"_s, v.toObject().value("path_full"_L1) } };
+    return {
+        { u"name"_s, d.value("name"_L1) },
+        // Sent as HTML: "&amp;" and the like
+        { u"description"_s, QTextDocumentFragment::fromHtml(d.value("short_description"_L1).toString()).toPlainText().trimmed() },
+        { u"developers"_s, joined(d.value("developers"_L1).toArray()) },
+        { u"publishers"_s, joined(d.value("publishers"_L1).toArray()) },
+        { u"released"_s, d.value("release_date"_L1).toObject().value("date"_L1) },
+        { u"genres"_s, joined(d.value("genres"_L1).toArray(), u"description"_s) },
+        { u"score"_s, d.value("metacritic"_L1).toObject().value("score"_L1).toInt() },
+        { u"scoreFrom"_s, u"Metacritic"_s },
+        { u"screenshots"_s, shots },
+        { u"source"_s, u"Steam"_s },
+        { u"url"_s, "https://store.steampowered.com/app/"_L1 + appId },
+    };
+}
+
+QJsonObject Online::parseIgdb(const QJsonObject &g)
+{
+    if (g.value("name"_L1).toString().isEmpty())
+        return {};
+    QJsonArray makers, publishers, shots;
+    for (const QJsonValue &v : g.value("involved_companies"_L1).toArray()) {
+        const QJsonObject c = v.toObject();
+        const QJsonValue name = c.value("company"_L1).toObject().value("name"_L1);
+        if (c.value("developer"_L1).toBool())
+            makers << name;
+        if (c.value("publisher"_L1).toBool())
+            publishers << name;
+    }
+    for (const QJsonValue &v : g.value("screenshots"_L1).toArray())
+        shots << QJsonObject{ { u"thumb"_s, igdbImage(v, "screenshot_med") }, { u"full"_s, igdbImage(v, "1080p") } };
+    const qint64 released = g.value("first_release_date"_L1).toInteger();
+    return {
+        { u"name"_s, g.value("name"_L1) },
+        { u"description"_s, g.value("summary"_L1) },
+        { u"developers"_s, joined(makers) },
+        { u"publishers"_s, joined(publishers) },
+        { u"released"_s, released ? QLocale(QLocale::English).toString(QDateTime::fromSecsSinceEpoch(released).toUTC().date(), u"d MMM, yyyy"_s) : QString() },
+        { u"genres"_s, joined(g.value("genres"_L1).toArray(), u"name"_s) },
+        { u"score"_s, qRound(g.value("total_rating"_L1).toDouble()) },
+        { u"scoreFrom"_s, u"IGDB"_s },
+        { u"screenshots"_s, shots },
+        { u"source"_s, u"IGDB"_s },
+        { u"url"_s, g.value("url"_L1) },
+        // Only for finding pictures
+        { u"cover"_s, igdbImage(g.value("cover"_L1), "cover_big_2x") },
+        { u"hero"_s, igdbImage(g.value("artworks"_L1).toArray().isEmpty() ? g.value("screenshots"_L1).toArray().at(0) : g.value("artworks"_L1).toArray().at(0), "1080p") },
+    };
+}
+
+QVariantMap Online::info(const QString &id, int) const
+{
+    const Entry e = m_info.value(id);
+    QVariantMap out = e.json.toVariantMap();
+    out.insert(u"state"_s, e.state);
+    out.insert(u"match"_s, e.match);
+    return out;
+}
+
+QString Online::steamIdOf(const QString &id) const
+{
+    if (id.startsWith("steam:"_L1))
+        return id.mid(6);
+    const QString match = m_info.value(id).match;
+    return match.startsWith("steam:"_L1) ? match.mid(6) : QString();
+}
+
+void Online::open(const QString &id)
+{
+    const Game *g = m_games->find(id);
+    if (!g || !enabled())
+        return;
+    const Entry e = m_info.value(id);
+    if (e.state == "loading"_L1)
+        return;
+    const bool known = e.state == "ready"_L1 || e.state == "none"_L1;
+    if (known && (e.chosen || nowSecs() - e.fetched < refreshAfter)) {
+        if (const QString app = steamIdOf(id); !app.isEmpty())
+            missingPictures(id, app, { u"cover"_s, u"hero"_s, u"logo"_s });
+        return;
+    }
+    if (g->source == "steam"_L1 && g->kind == "tool"_L1 && Steam::isTool(g->sourceId, g->name))
+        return;
+    look(id, g->source == "steam"_L1 ? "steam:"_L1 + g->sourceId : e.match);
+}
+
+void Online::look(const QString &id, const QString &match)
+{
+    if (match == "none"_L1)
+        return;
+    m_info[id].state = u"loading"_s;
+    changed();
+    if (match.startsWith("steam:"_L1))
+        lookSteam(id, match.mid(6));
+    else if (match.startsWith("igdb:"_L1))
+        lookIgdb(id, "where id = " + QByteArray::number(match.mid(5).toLongLong()) + ";");
+    else if (const Game *g = m_games->find(id))
+        guess(id, g->name);
+}
+
+// Stores the outcome. Failures aren't kept, so they're tried again next time.
+void Online::settle(const QString &id, const QString &state, const QJsonObject &json, const QString &match)
+{
+    if (!m_games->find(id))
+        return; // removed meanwhile
+    Entry &e = m_info[id];
+    if (state == "failed"_L1) {
+        e.state = e.json.isEmpty() ? state : u"ready"_s; // old info is better than none
+        changed();
+        return;
+    }
+    e.state = state;
+    e.json = json;
+    if (!match.isEmpty())
+        e.match = match;
+    e.fetched = nowSecs();
+    m_db->saveInfo({ id, e.match, json.isEmpty() ? QByteArray() : QJsonDocument(json).toJson(QJsonDocument::Compact), e.fetched, e.chosen });
+    changed();
+}
+
+void Online::lookSteam(const QString &id, const QString &appId)
+{
+    missingPictures(id, appId, { u"cover"_s, u"hero"_s, u"logo"_s });
+    QUrl url(address(u"store"_s, u"/api/appdetails"_s));
+    url.setQuery(QUrlQuery{ { u"appids"_s, appId }, { u"l"_s, u"english"_s } });
+    store(url, [this, id, appId](int status, const QByteArray &body) {
+        const QJsonObject info = parseSteam(body, appId);
+        if (!info.isEmpty()) {
+            settle(id, u"ready"_s, info, "steam:"_L1 + appId);
+        } else if (status != 200) {
+            settle(id, u"failed"_s);
+        } else if (hasIgdbKeys()) { // no longer sold; IGDB remembers it. 1 is Steam there
+            lookIgdb(id, "where external_games.external_game_source = 1 & external_games.uid = \"" + QByteArray::number(appId.toLongLong()) + "\";");
+        } else {
+            settle(id, u"none"_s);
+        }
+    });
+}
+
+void Online::lookIgdb(const QString &id, const QByteArray &where)
+{
+    igdb(u"games"_s, "fields name,summary,first_release_date,genres.name,involved_companies.company.name,involved_companies.developer,"
+                     "involved_companies.publisher,total_rating,cover.image_id,artworks.image_id,screenshots.image_id,url; " + where + " limit 1;",
+         [this, id](int status, const QByteArray &body) {
+        if (status != 200) {
+            settle(id, u"failed"_s);
+            return;
+        }
+        const QJsonObject game = firstOf(body), info = parseIgdb(game);
+        settle(id, info.isEmpty() ? u"none"_s : u"ready"_s, info,
+               info.isEmpty() || id.startsWith("steam:"_L1) ? QString() : "igdb:"_L1 + QString::number(game.value("id"_L1).toInteger()));
+        const Game *g = m_games->find(id);
+        for (const QString &kind : { u"cover"_s, u"hero"_s })
+            if (g && g->art(kind).isEmpty() && !info.value(kind).toString().isEmpty())
+                download(id, kind, info.value(kind).toString(), false);
+    });
+}
+
+// An own game is taken for one with the very same name. Anything less sure is left to the user.
+void Online::guess(const QString &id, const QString &name)
+{
+    QUrl url(address(u"store"_s, u"/api/storesearch/"_s));
+    url.setQuery(QUrlQuery{ { u"term"_s, QString::fromUtf8(QUrl::toPercentEncoding(name)) }, { u"l"_s, u"english"_s }, { u"cc"_s, u"US"_s } });
+    store(url, [this, id, name](int status, const QByteArray &body) {
+        for (const QJsonValue &v : QJsonDocument::fromJson(body).object().value("items"_L1).toArray()) {
+            const QJsonObject o = v.toObject();
+            if (o.value("type"_L1).toString(u"app"_s) == "app"_L1 && plainName(o.value("name"_L1).toString()) == plainName(name)) {
+                lookSteam(id, QString::number(o.value("id"_L1).toInteger()));
+                return;
+            }
+        }
+        auto nothing = [this, id](bool asked) {
+            if (hasGridKey())
+                for (const QString &kind : { u"cover"_s, u"hero"_s, u"logo"_s })
+                    firstFromGrid(id, kind);
+            settle(id, asked ? u"none"_s : u"failed"_s);
+        };
+        if (!hasIgdbKeys()) {
+            nothing(status == 200);
+            return;
+        }
+        QString quoted = name;
+        igdb(u"games"_s, "search \"" + quoted.remove(u'"').remove(u'\\').toUtf8() + "\"; fields name; where version_parent = null; limit 10;",
+             [this, id, name, nothing](int s, const QByteArray &answer) {
+            for (const QJsonValue &v : QJsonDocument::fromJson(answer).array()) {
+                if (plainName(v.toObject().value("name"_L1).toString()) == plainName(name)) {
+                    lookIgdb(id, "where id = " + QByteArray::number(v.toObject().value("id"_L1).toInteger()) + ";");
+                    return;
+                }
+            }
+            nothing(s == 200);
+        });
+    });
+}
+
+void Online::fillIn()
+{
+    if (!enabled())
+        return;
+    QStringList apps;
+    for (const Game &g : m_games->games()) {
+        if (g.source == "steam"_L1) {
+            if (g.kind != "tool"_L1 && g.art(u"cover"_s).isEmpty() && !m_tried.contains(g.id)) {
+                m_tried.insert(g.id);
+                apps << g.sourceId;
+            }
+        } else if (m_info.value(g.id).state.isEmpty()) {
+            open(g.id);
+        }
+    }
+    for (qsizetype i = 0; i < apps.size(); i += 50) {
+        const QStringList some = apps.mid(i, 50);
+        assets(some, [this, some](const auto &found) {
+            for (const QString &app : some) {
+                const QString id = "steam:"_L1 + app, url = found.value(app).value(u"cover"_s);
+                if (!url.isEmpty())
+                    download(id, u"cover"_s, url, false);
+                else if (hasGridKey())
+                    firstFromGrid(id, u"cover"_s);
+            }
+        });
+    }
+}
+
+void Online::forget(const QString &id)
+{
+    m_info.remove(id);
+    m_db->removeInfo(id);
+    QDir(folderOf(id)).removeRecursively();
+}
+
+// ---- Matching by hand
+
+void Online::searchMatches(const QString &text)
+{
+    const int search = ++m_matchSearch;
+    if (text.trimmed().isEmpty()) {
+        m_matches = {};
+        emit matchesChanged();
+        return;
+    }
+    m_matches = { { u"state"_s, u"loading"_s }, { u"list"_s, QVariantList() } };
+    emit matchesChanged();
+
+    auto waiting = std::make_shared<int>(hasIgdbKeys() ? 2 : 1);
+    auto reached = std::make_shared<bool>(false);
+    auto add = [this, search, waiting, reached](bool ok, const QVariantList &found) {
+        if (search != m_matchSearch)
+            return;
+        *reached = *reached || ok;
+        --*waiting;
+        m_matches[u"list"_s] = m_matches[u"list"_s].toList() + found;
+        if (*waiting == 0)
+            m_matches[u"state"_s] = *reached ? u"ready"_s : u"failed"_s;
+        emit matchesChanged();
+    };
+    QUrl url(address(u"store"_s, u"/api/storesearch/"_s));
+    url.setQuery(QUrlQuery{ { u"term"_s, QString::fromUtf8(QUrl::toPercentEncoding(text)) }, { u"l"_s, u"english"_s }, { u"cc"_s, u"US"_s } });
+    store(url, [add](int status, const QByteArray &body) {
+        QVariantList found;
+        for (const QJsonValue &v : QJsonDocument::fromJson(body).object().value("items"_L1).toArray()) {
+            const QJsonObject o = v.toObject();
+            found << QVariantMap{ { u"name"_s, o.value("name"_L1).toString() }, { u"source"_s, u"Steam"_s }, { u"about"_s, u"Steam"_s },
+                                  { u"ref"_s, "steam:"_L1 + QString::number(o.value("id"_L1).toInteger()) }, { u"thumb"_s, o.value("tiny_image"_L1).toString() } };
+        }
+        add(status == 200, found);
+    });
+    if (!hasIgdbKeys())
+        return;
+    QString quoted = text;
+    igdb(u"games"_s, "search \"" + quoted.remove(u'"').remove(u'\\').toUtf8() + "\"; fields name,first_release_date,cover.image_id; where version_parent = null; limit 15;",
+         [add](int status, const QByteArray &body) {
+        QVariantList found;
+        for (const QJsonValue &v : QJsonDocument::fromJson(body).array()) {
+            const QJsonObject o = v.toObject();
+            const qint64 t = o.value("first_release_date"_L1).toInteger();
+            found << QVariantMap{ { u"name"_s, o.value("name"_L1).toString() }, { u"source"_s, u"IGDB"_s },
+                                  { u"about"_s, t ? u"IGDB  ·  %1"_s.arg(QDateTime::fromSecsSinceEpoch(t).toUTC().date().year()) : u"IGDB"_s },
+                                  { u"ref"_s, "igdb:"_L1 + QString::number(o.value("id"_L1).toInteger()) }, { u"thumb"_s, igdbImage(o.value("cover"_L1), "thumb") } };
+        }
+        add(status == 200, found);
+    });
+}
+
+void Online::setMatch(const QString &id, const QString &ref)
+{
+    if (!m_games->find(id))
+        return;
+    // Pictures of the game it was taken for go; ones chosen by hand stay
+    for (const QString &kind : { u"cover"_s, u"hero"_s, u"logo"_s })
+        emit pictureReady(id, kind, {}, false);
+    m_info[id] = { {}, ref, {}, 0, true };
+    if (ref == "none"_L1)
+        settle(id, u"none"_s, {}, ref);
+    else
+        look(id, ref);
+}
+
+// ---- Pictures
+
+void Online::assets(const QStringList &appIds, const std::function<void(const QHash<QString, QHash<QString, QString>> &)> &done)
+{
+    QJsonArray ids;
+    for (const QString &a : appIds)
+        ids << QJsonObject{ { u"appid"_s, a.toLongLong() } };
+    const QJsonObject input{ { u"ids"_s, ids }, { u"context"_s, QJsonObject{ { u"language"_s, u"english"_s }, { u"country_code"_s, u"US"_s } } },
+                             { u"data_request"_s, QJsonObject{ { u"include_assets"_s, true } } } };
+    QUrl url(address(u"steam"_s, u"/IStoreBrowseService/GetItems/v1/"_s));
+    url.setQuery("input_json="_L1 + QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(input).toJson(QJsonDocument::Compact)))));
+    get(url, [done](int, const QByteArray &body) {
+        QHash<QString, QHash<QString, QString>> out;
+        for (const QJsonValue &v : QJsonDocument::fromJson(body).object().value("response"_L1).toObject().value("store_items"_L1).toArray()) {
+            const QString id = QString::number(v.toObject().value("appid"_L1).toInteger());
+            const QJsonObject a = v.toObject().value("assets"_L1).toObject();
+            // "steam/apps/620/${FILENAME}?t=1", where a file name may have a folder in front
+            const QString format = a.value("asset_url_format"_L1).toString();
+            if (!format.startsWith("steam/apps/"_L1) || format.contains(".."_L1))
+                continue;
+            auto pick = [&](const char *kind, std::initializer_list<const char *> names) {
+                for (const char *n : names) {
+                    const QString file = a.value(QLatin1String(n)).toString();
+                    if (file.isEmpty() || file.contains(".."_L1))
+                        continue;
+                    out[id][QLatin1String(kind)] = Online::address(u"cdn"_s, QString(format).replace("${FILENAME}"_L1, file));
+                    return;
+                }
+            };
+            pick("cover", { "library_capsule_2x", "library_capsule" });
+            pick("hero", { "library_hero_2x", "library_hero" });
+            pick("logo", { "library_logo_2x", "library_logo", "logo" });
+        }
+        done(out);
+    });
+}
+
+void Online::missingPictures(const QString &id, const QString &appId, const QStringList &kinds)
+{
+    const Game *g = m_games->find(id);
+    QStringList need;
+    for (const QString &k : kinds)
+        if (g && g->art(k).isEmpty())
+            need << k;
+    if (need.isEmpty())
+        return;
+    assets({ appId }, [this, id, appId, need](const auto &found) {
+        for (const QString &kind : need) {
+            QString url = found.value(appId).value(kind);
+            // The store doesn't list logos; older games have theirs at a fixed address
+            if (url.isEmpty() && kind == "logo"_L1 && !hasGridKey())
+                url = address(u"cdn"_s, "steam/apps/"_L1 + appId + "/logo.png"_L1);
+            if (!url.isEmpty())
+                download(id, kind, url, false);
+            else if (hasGridKey())
+                firstFromGrid(id, kind);
+        }
+    });
+}
+
+void Online::gridPictures(const QString &id, const QString &kind, int page, const std::function<void(int, const QJsonObject &)> &done)
+{
+    const Game *g = m_games->find(id);
+    if (!g || !hasGridKey()) {
+        done(401, {});
+        return;
+    }
+    QStringList mimes{ u"image/png"_s };
+    if (kind != "logo"_L1)
+        mimes << u"image/jpeg"_s;
+    if (QImageReader::supportedImageFormats().contains("webp"))
+        mimes << u"image/webp"_s;
+    QUrlQuery q{ { u"types"_s, u"static"_s }, { u"nsfw"_s, u"false"_s }, { u"mimes"_s, mimes.join(u',') }, { u"page"_s, QString::number(page) } };
+    if (kind == "cover"_L1)
+        q.addQueryItem(u"dimensions"_s, u"600x900,342x482,660x930"_s);
+    const QString list = kind == "cover"_L1 ? u"/grids/"_s : kind == "hero"_L1 ? u"/heroes/"_s : u"/logos/"_s;
+    auto ask = [this, list, q, done](const QString &which, const std::function<void()> &otherwise) {
+        QUrl url(address(u"grid"_s, list + which));
+        url.setQuery(q);
+        get(url, [done, otherwise](int status, const QByteArray &body) {
+            const QJsonObject o = QJsonDocument::fromJson(body).object();
+            if (status == 404 && otherwise)
+                otherwise();
+            else
+                done(status, o);
+        }, m_gridKey.toUtf8());
+    };
+    auto byName = [this, name = g->name, ask, done] {
+        get(QUrl(address(u"grid"_s, "/search/autocomplete/"_L1 + QString::fromLatin1(QUrl::toPercentEncoding(name)))), [name, ask, done](int status, const QByteArray &body) {
+            const QJsonArray games = QJsonDocument::fromJson(body).object().value("data"_L1).toArray();
+            qint64 pick = games.at(0).toObject().value("id"_L1).toInteger();
+            for (const QJsonValue &v : games) {
+                if (plainName(v.toObject().value("name"_L1).toString()) == plainName(name)) {
+                    pick = v.toObject().value("id"_L1).toInteger();
+                    break;
+                }
+            }
+            if (pick)
+                ask("game/"_L1 + QString::number(pick), nullptr);
+            else
+                done(status, {});
+        }, m_gridKey.toUtf8());
+    };
+    if (const QString app = steamIdOf(id); !app.isEmpty())
+        ask("steam/"_L1 + app, byName);
+    else
+        byName();
+}
+
+void Online::firstFromGrid(const QString &id, const QString &kind)
+{
+    gridPictures(id, kind, 0, [this, id, kind](int, const QJsonObject &o) {
+        const QString url = o.value("data"_L1).toArray().at(0).toObject().value("url"_L1).toString();
+        const Game *g = m_games->find(id);
+        if (!url.isEmpty() && g && g->art(kind).isEmpty())
+            download(id, kind, url, false);
+    });
+}
+
+void Online::searchPictures(const QString &id, const QString &kind, bool more)
+{
+    const int search = ++m_pictureSearch;
+    m_picturePage = more ? m_picturePage + 1 : 0;
+    if (!more)
+        m_pictures = { { u"kind"_s, kind }, { u"list"_s, QVariantList() } };
+    m_pictures[u"state"_s] = u"loading"_s;
+    m_pictures[u"more"_s] = false;
+    emit picturesChanged();
+    if (!enabled()) {
+        m_pictures[u"state"_s] = u"ready"_s;
+        emit picturesChanged();
+        return;
+    }
+    auto waiting = std::make_shared<int>(0);
+    auto add = [this, search, waiting](const QVariantList &found, bool front) {
+        if (search != m_pictureSearch)
+            return;
+        const QVariantList list = m_pictures[u"list"_s].toList();
+        m_pictures[u"list"_s] = front ? found + list : list + found;
+        if (--*waiting == 0 && m_pictures[u"state"_s] != u"failed"_s)
+            m_pictures[u"state"_s] = u"ready"_s;
+        emit picturesChanged();
+    };
+    const QString app = steamIdOf(id);
+    if (!app.isEmpty() && !more)
+        ++*waiting;
+    if (hasGridKey())
+        ++*waiting;
+    if (*waiting == 0) {
+        *waiting = 1;
+        add({}, false);
+        return;
+    }
+    if (!app.isEmpty() && !more) {
+        assets({ app }, [add, app, kind](const auto &found) {
+            const QString url = found.value(app).value(kind);
+            add(url.isEmpty() ? QVariantList() : QVariantList{ QVariantMap{ { u"url"_s, url }, { u"thumb"_s, url }, { u"about"_s, u"Steam"_s } } }, true);
+        });
+    }
+    if (!hasGridKey())
+        return;
+    gridPictures(id, kind, m_picturePage, [this, search, add](int status, const QJsonObject &o) {
+        if (search != m_pictureSearch)
+            return;
+        QVariantList found;
+        const QJsonArray data = o.value("data"_L1).toArray();
+        for (const QJsonValue &v : data) {
+            const QJsonObject p = v.toObject();
+            found << QVariantMap{ { u"url"_s, p.value("url"_L1).toString() }, { u"thumb"_s, p.value("thumb"_L1).toString() },
+                                  { u"about"_s, p.value("author"_L1).toObject().value("name"_L1).toString() } };
+        }
+        const int limit = o.value("limit"_L1).toInt(50);
+        m_pictures[u"more"_s] = o.value("total"_L1).toInt() > (m_picturePage + 1) * limit;
+        if (status == 401 || status == 403)
+            emit failed(tr("SteamGridDB didn't accept the key. Check it in Settings."));
+        else if (status != 200 && status != 404)
+            m_pictures[u"state"_s] = u"failed"_s;
+        add(found, false);
+    });
+}
+
+QString Online::folderOf(const QString &id)
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/pelihalli/art/"_L1 + QString(id).replace(u':', u'-');
+}
+
+void Online::usePicture(const QString &id, const QString &kind, const QString &url) { download(id, kind, url, true); }
+
+void Online::useFile(const QString &id, const QString &kind, const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly) || f.size() > biggestPicture || !keep(id, kind, f.readAll(), path, true))
+        emit failed(tr("%1 can't be used as a picture.").arg(QFileInfo(path).fileName()));
+}
+
+void Online::resetPicture(const QString &id, const QString &kind)
+{
+    emit pictureReady(id, kind, {}, true);
+    if (const QString app = steamIdOf(id); !app.isEmpty() && enabled())
+        missingPictures(id, app, { kind });
+}
+
+void Online::download(const QString &id, const QString &kind, const QString &url, bool chosen)
+{
+    for (const Download &d : std::as_const(m_downloads))
+        if (d.id == id && d.kind == kind && d.chosen == chosen)
+            return;
+    const Download d{ id, kind, url, chosen };
+    chosen ? m_downloads.prepend(d) : m_downloads.append(d);
+    nextDownload();
+}
+
+void Online::nextDownload()
+{
+    while (m_downloading < 4 && !m_downloads.isEmpty()) {
+        const Download d = m_downloads.takeFirst();
+        ++m_downloading;
+        get(QUrl(d.url), [this, d](int status, const QByteArray &body) {
+            --m_downloading;
+            const bool ok = status == 200 && body.size() <= biggestPicture && keep(d.id, d.kind, body, d.url, d.chosen);
+            if (!ok && d.chosen)
+                emit failed(tr("The picture couldn't be downloaded."));
+            nextDownload();
+        });
+    }
+}
+
+bool Online::keep(const QString &id, const QString &kind, const QByteArray &data, const QString &from, bool chosen)
+{
+    if (!m_games->find(id))
+        return true; // removed meanwhile
+    QBuffer buffer;
+    buffer.setData(data);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
+    reader.setDecideFormatFromContent(true);
+    if (!reader.canRead() || reader.size().width() < 16)
+        return false;
+    // A new name for every picture: Qt remembers pictures by their name
+    const QString folder = folderOf(id), start = kind + (chosen ? "-chosen-"_L1 : "-found-"_L1);
+    const QString name = start + QString::fromLatin1(QCryptographicHash::hash(from.toUtf8() + data.left(4096), QCryptographicHash::Sha1).toHex().left(12))
+                       + u'.' + QString::fromLatin1(reader.format());
+    QDir().mkpath(folder);
+    QSaveFile f(folder + u'/' + name);
+    if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit())
+        return false;
+    for (const QString &old : QDir(folder).entryList({ start + u'*' }, QDir::Files))
+        if (old != name)
+            QFile::remove(folder + u'/' + old);
+    emit pictureReady(id, kind, folder + u'/' + name, chosen);
+    return true;
+}
+
+// ---- Keys
+
+void Online::setGridKey(const QString &key)
+{
+    const QString k = key.trimmed();
+    if (k.isEmpty()) {
+        Secrets::write(u"steamgriddb-key"_s, {});
+        m_gridKey.clear();
+        emit keysChanged();
+        return;
+    }
+    get(QUrl(address(u"grid"_s, u"/search/autocomplete/portal"_s)), [this, k](int status, const QByteArray &) {
+        if (status != 200) {
+            emit failed(status == 401 || status == 403 ? tr("SteamGridDB didn't accept that key.") : tr("SteamGridDB couldn't be reached, so the key wasn't saved."));
+            return;
+        }
+        if (!Secrets::write(u"steamgriddb-key"_s, k)) {
+            emit failed(tr("The key couldn't be saved."));
+            return;
+        }
+        m_gridKey = k;
+        emit keysChanged();
+        emit message(tr("SteamGridDB is connected"));
+        m_tried.clear();
+        fillIn();
+    }, k.toUtf8());
+}
+
+void Online::setIgdbKeys(const QString &clientId, const QString &secret)
+{
+    const QString oldId = m_igdbId, oldSecret = m_igdbSecret;
+    m_token.clear();
+    m_igdbId = clientId.trimmed();
+    m_igdbSecret = secret.trimmed();
+    if (m_igdbId.isEmpty() || m_igdbSecret.isEmpty()) {
+        m_igdbId.clear();
+        m_igdbSecret.clear();
+        Secrets::write(u"igdb-keys"_s, {});
+        emit keysChanged();
+        return;
+    }
+    igdbToken([this, oldId, oldSecret](bool ok) {
+        if (!ok || !Secrets::write(u"igdb-keys"_s, m_igdbId + u'\n' + m_igdbSecret)) {
+            m_igdbId = oldId;
+            m_igdbSecret = oldSecret;
+            emit failed(ok ? tr("The keys couldn't be saved.") : tr("Twitch didn't accept those keys, or couldn't be reached."));
+            return;
+        }
+        // Games nothing was found for get another chance
+        for (auto it = m_info.begin(); it != m_info.end(); ++it)
+            if (it->state == "none"_L1 && !it->chosen)
+                *it = {};
+        emit keysChanged();
+        changed();
+        emit message(tr("IGDB is connected"));
+        fillIn();
+    });
+}

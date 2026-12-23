@@ -65,17 +65,47 @@ bool Database::migrate()
             m_db.rollback();
             return false;
         }
+        if (!m_db.commit())
+            return false;
+    }
+    if (version < 3) {
+        m_db.transaction();
+        bool ok = run(u"CREATE TABLE info (game_id TEXT PRIMARY KEY, match TEXT, json BLOB, fetched INTEGER, chosen INTEGER)"_s);
+        for (const char *column : { "chosen_cover", "chosen_hero", "chosen_logo", "found_cover", "found_hero", "found_logo" })
+            ok = ok && run(u"ALTER TABLE games ADD COLUMN %1 TEXT DEFAULT ''"_s.arg(QLatin1String(column)));
+        if (!ok || !run(u"PRAGMA user_version=3"_s)) {
+            m_db.rollback();
+            return false;
+        }
         return m_db.commit();
     }
     return true;
 }
+
+QList<Database::Info> Database::infos() const
+{
+    QList<Info> out;
+    QSqlQuery q(m_db);
+    q.exec(u"SELECT game_id, match, json, fetched, chosen FROM info"_s);
+    while (q.next())
+        out << Info{ q.value(0).toString(), q.value(1).toString(), q.value(2).toByteArray(), q.value(3).toLongLong(), q.value(4).toBool() };
+    return out;
+}
+
+bool Database::saveInfo(const Info &i)
+{
+    return run(u"INSERT OR REPLACE INTO info VALUES (?,?,?,?,?)"_s, { i.gameId, i.match, i.json, i.fetched, int(i.chosen) });
+}
+
+bool Database::removeInfo(const QString &gameId) { return run(u"DELETE FROM info WHERE game_id=?"_s, { gameId }); }
 
 QList<Game> Database::games() const
 {
     QList<Game> out;
     QSqlQuery q(m_db);
     q.exec(u"SELECT id, source, source_id, name, installed, size, cover, hero, logo, path, options, workdir,"
-           " playtime, last_played, added, favorite, hidden, kind, kind_own, proton FROM games"_s);
+           " playtime, last_played, added, favorite, hidden, kind, kind_own, proton,"
+           " chosen_cover, chosen_hero, chosen_logo, found_cover, found_hero, found_logo FROM games"_s);
     while (q.next()) {
         Game g;
         int i = 0;
@@ -99,6 +129,8 @@ QList<Game> Database::games() const
         g.kind = q.value(i++).toString();
         g.kindOwn = q.value(i++).toBool();
         g.proton = q.value(i++).toString();
+        for (QString *s : { &g.chosenCover, &g.chosenHero, &g.chosenLogo, &g.foundCover, &g.foundHero, &g.foundLogo })
+            *s = q.value(i++).toString();
         out << g;
     }
     return out;
@@ -107,11 +139,13 @@ QList<Game> Database::games() const
 bool Database::save(const Game &g)
 {
     return run(u"INSERT OR REPLACE INTO games (id, source, source_id, name, installed, size, cover, hero, logo, path, options, workdir,"
-               " playtime, last_played, added, favorite, hidden, kind, kind_own, proton)"
-               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"_s,
+               " playtime, last_played, added, favorite, hidden, kind, kind_own, proton,"
+               " chosen_cover, chosen_hero, chosen_logo, found_cover, found_hero, found_logo)"
+               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"_s,
                { g.id, g.source, g.sourceId, g.name, int(g.installed), g.size, g.cover, g.hero, g.logo,
                  g.path, g.options, g.workdir, g.playtime, g.lastPlayed, g.added, int(g.favorite), int(g.hidden),
-                 g.kind, int(g.kindOwn), g.proton });
+                 g.kind, int(g.kindOwn), g.proton,
+                 g.chosenCover, g.chosenHero, g.chosenLogo, g.foundCover, g.foundHero, g.foundLogo });
 }
 
 bool Database::saveAll(const QList<Game> &games)

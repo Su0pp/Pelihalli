@@ -20,6 +20,9 @@ public:
         qint64 base = 0;  // the game's playtime when the session started
     };
 
+    // What was found online about a game; `json` is empty when nothing was.
+    struct Info { QString gameId, match; QByteArray json; qint64 fetched = 0; bool chosen = false; };
+
     ~Database();
     // Opens or creates the file; ":memory:" for tests. False with error() set when it can't.
     bool open(const QString &path);
@@ -29,6 +32,10 @@ public:
     bool save(const Game &game);
     bool saveAll(const QList<Game> &games);
     bool remove(const QString &id); // the game and its sessions
+
+    QList<Info> infos() const;
+    bool saveInfo(const Info &i);
+    bool removeInfo(const QString &gameId);
 
     bool startSession(const Session &s);
     bool touchSession(const QString &token, qint64 seen);

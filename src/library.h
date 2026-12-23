@@ -2,6 +2,7 @@
 
 #include "database.h"
 #include "game.h"
+#include "online.h"
 #include "processes.h"
 #include "steam.h"
 
@@ -95,6 +96,7 @@ class Library : public QObject
     QML_ELEMENT
     QML_SINGLETON
     Q_PROPERTY(GameModel *games READ games CONSTANT)
+    Q_PROPERTY(Online *online READ online CONSTANT)
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY scanningChanged) // the first scan is done
     Q_PROPERTY(QString steamFolder READ steamFolder NOTIFY steamChanged)
@@ -109,6 +111,7 @@ public:
     ~Library() override;
 
     GameModel *games() { return &m_model; }
+    Online *online() { return &m_online; }
     bool scanning() const { return m_scanning; }
     bool ready() const { return m_ready; }
     QString steamFolder() const { return m_steam.root; }
@@ -183,6 +186,7 @@ private:
 
     Database m_db;
     GameModel m_model;
+    Online m_online{ &m_db, &m_model };
     Steam::Install m_steam;
     Steam::User m_user;
     QString m_steamKey;

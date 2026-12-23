@@ -64,27 +64,33 @@ void Nav::focus(QQuickItem *item, int key)
     item->forceActiveFocus(back ? Qt::BacktabFocusReason : Qt::TabFocusReason);
 
     // Scroll whatever it sits in until it's in view, with some room around it
+    auto glide = [](QQuickItem *view, const char *property, double from, double to, double most) {
+        to = std::clamp(to, 0.0, std::max(0.0, most));
+        if (std::abs(to - from) <= 0.5)
+            return;
+        auto *a = new QPropertyAnimation(view, property, view);
+        a->setDuration(140);
+        a->setEasingCurve(QEasingCurve::OutCubic);
+        a->setEndValue(to);
+        a->start(QAbstractAnimation::DeleteWhenStopped);
+    };
     for (QQuickItem *p = item->parentItem(); p; p = p->parentItem()) {
         if (!p->inherits("QQuickFlickable"))
             continue;
-        const double y = p->property("contentY").toDouble();
-        const double contentHeight = p->property("contentHeight").toDouble();
         const QRectF r = item->mapRectToItem(p, QRectF(0, 0, item->width(), item->height()));
         const double room = 32, below = 88; // the button hints sit at the bottom
-        double to = y;
-        if (r.top() < room)
-            to = y + r.top() - room;
-        else if (r.bottom() > p->height() - below)
-            to = y + r.bottom() - p->height() + below;
-        to = std::clamp(to, 0.0, std::max(0.0, contentHeight - p->height()));
-        if (std::abs(to - y) > 0.5) {
-            auto *a = new QPropertyAnimation(p, "contentY", p);
-            a->setDuration(140);
-            a->setEasingCurve(QEasingCurve::OutCubic);
-            a->setEndValue(to);
-            a->start(QAbstractAnimation::DeleteWhenStopped);
+        const double y = p->property("contentY").toDouble(), tall = p->property("contentHeight").toDouble() - p->height();
+        if (tall > 0) {
+            const double to = item->property("atTop").toBool() ? 0
+                            : r.top() < room ? y + r.top() - room
+                            : r.bottom() > p->height() - below ? y + r.bottom() - p->height() + below : y;
+            glide(p, "contentY", y, to, tall);
         }
-        break;
+        const double x = p->property("contentX").toDouble(), wide = p->property("contentWidth").toDouble() - p->width();
+        if (wide > 0) {
+            const double to = r.left() < room ? x + r.left() - room : r.right() > p->width() - room ? x + r.right() - p->width() + room : x;
+            glide(p, "contentX", x, to, wide);
+        }
     }
 }
 

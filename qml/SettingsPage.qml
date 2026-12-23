@@ -71,6 +71,56 @@ Flickable {
 
         Card {
             Layout.fillWidth: true
+            title: qsTr("Info and artwork")
+            subtitle: !Settings.online ? qsTr("Off") : [qsTr("Steam's store"), Library.online.hasGridKey ? "SteamGridDB" : "", Library.online.hasIgdbKeys ? "IGDB" : ""].filter(t => t).join(", ")
+            icon: Icons.image
+            accent: Theme.yellow
+            lobes: 7; hoverLobes: 9
+
+            SettingRow {
+                title: qsTr("Look games up online")
+                description: qsTr("Descriptions, screenshots and missing pictures. The names of your own games are sent to find them.")
+                Switch { checked: Settings.online; onToggled: Settings.online = !Settings.online }
+            }
+            SettingRow {
+                title: "SteamGridDB"
+                description: qsTr("Covers, backgrounds and logos made by its users, to choose from. Free; needs an account.")
+                Row {
+                    Button { visible: !Library.online.hasGridKey; icon: Icons.open; text: qsTr("Get a key"); onClicked: Qt.openUrlExternally("https://www.steamgriddb.com/profile/preferences/api") }
+                    Button { visible: Library.online.hasGridKey; kind: "text"; text: qsTr("Remove key"); onClicked: Library.online.setGridKey("") }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !Library.online.hasGridKey
+                spacing: 8
+                TextEntry { id: gridKey; Layout.fillWidth: true; secret: true; icon: Icons.key; placeholder: qsTr("SteamGridDB API key"); onAccepted: saveGrid.clicked() }
+                Button { id: saveGrid; kind: "filled"; text: qsTr("Save"); enabled: gridKey.text.trim() !== ""; onClicked: Library.online.setGridKey(gridKey.text) }
+            }
+            SettingRow {
+                title: "IGDB"
+                description: qsTr("Info for games Steam doesn't sell. Free; register an app with Twitch, with the type Confidential and http://localhost as the address.")
+                Row {
+                    Button { visible: !Library.online.hasIgdbKeys; icon: Icons.open; text: qsTr("Get keys"); onClicked: Qt.openUrlExternally("https://dev.twitch.tv/console/apps/create") }
+                    Button { visible: Library.online.hasIgdbKeys; kind: "text"; text: qsTr("Remove keys"); onClicked: Library.online.setIgdbKeys("", "") }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !Library.online.hasIgdbKeys
+                spacing: 8
+                TextEntry { id: igdbId; Layout.fillWidth: true; icon: Icons.key; placeholder: qsTr("Client ID") }
+                TextEntry { id: igdbSecret; Layout.fillWidth: true; secret: true; icon: Icons.key; placeholder: qsTr("Client secret"); onAccepted: saveIgdb.clicked() }
+                Button { id: saveIgdb; kind: "filled"; text: qsTr("Save"); enabled: igdbId.text.trim() !== "" && igdbSecret.text.trim() !== ""; onClicked: Library.online.setIgdbKeys(igdbId.text, igdbSecret.text) }
+            }
+            Connections {
+                target: Library.online
+                function onKeysChanged() { gridKey.text = ""; igdbId.text = ""; igdbSecret.text = "" }
+            }
+        }
+
+        Card {
+            Layout.fillWidth: true
             title: qsTr("Appearance")
             subtitle: ColorScheme.fromWallpaper ? qsTr("Following your wallpaper") : qsTr("Tokyo Night")
             icon: Icons.palette

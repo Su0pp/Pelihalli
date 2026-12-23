@@ -19,6 +19,8 @@ class Settings : public QObject
     Q_PROPERTY(QString order READ order WRITE setOrder NOTIFY changed)
     // Proton for Windows games that don't choose their own; see Game::proton
     Q_PROPERTY(QString defaultProton READ defaultProton WRITE setDefaultProton NOTIFY changed)
+    // Whether info and pictures are looked up on the internet
+    Q_PROPERTY(bool online READ online WRITE setOnline NOTIFY changed)
     Q_PROPERTY(bool showHidden READ showHidden WRITE setShowHidden NOTIFY changed)
     Q_PROPERTY(bool startFullscreen READ startFullscreen WRITE setStartFullscreen NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
@@ -36,6 +38,8 @@ public:
     void setOrder(const QString &v) { set("order", v); }
     QString defaultProton() const { return get("defaultProton", QString()).toString(); }
     void setDefaultProton(const QString &v) { set("defaultProton", v); }
+    bool online() const { return get("online", true).toBool(); }
+    void setOnline(bool v) { set("online", v); }
     bool showHidden() const { return get("showHidden", false).toBool(); }
     void setShowHidden(bool v) { set("showHidden", v); }
     bool startFullscreen() const { return get("startFullscreen", false).toBool(); }

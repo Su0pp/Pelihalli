@@ -25,6 +25,14 @@ controller, a keyboard or a mouse.
   can be moved by hand
 - Notices when Steam installs or removes a game
 
+**Info and artwork**
+- Descriptions, developers, genres, scores and screenshots from Steam's store, also for your own
+  games when they're sold there. No key needed
+- Missing covers, backgrounds and logos are downloaded
+- Pick other artwork from SteamGridDB, or use a picture of your own
+- Info from IGDB for games Steam doesn't sell
+- Each game is looked up once and remembered. All of it can be turned off
+
 **Playing**
 - Steam games start through Steam, so its own settings, overlay and cloud saves apply
 - Steam-style launch options for your own games, such as `MANGOHUD=1 gamemoderun %command% -w`
@@ -54,7 +62,7 @@ controller, a keyboard or a mouse.
 
 - Linux
 - Qt 6.5 or newer: Qt Base (with Qt SQL and Qt Network) and Qt Declarative (Qt Quick, Quick
-  Controls, Quick Dialogs, Quick Layouts, Quick Shapes)
+  Controls, Quick Dialogs, Quick Effects, Quick Layouts, Quick Shapes)
 - SDL 3
 - `tar` with xz support, for unpacking Proton
 - CMake 3.21 or newer and a C++20 compiler
@@ -114,14 +122,26 @@ This installs the program, its desktop entry and its icon under `/usr/local` (ch
 The buttons are named after an Xbox controller; the others use the same positions, except that
 Nintendo controllers keep A as confirm.
 
+### Optional keys
+
+All of them are free and are added in Settings.
+
+| Key | For | Where |
+| --- | --- | --- |
+| Steam Web API | Listing games you own but haven't installed | [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey) |
+| SteamGridDB | Choosing artwork | [steamgriddb.com/profile/preferences/api](https://www.steamgriddb.com/profile/preferences/api) |
+| IGDB | Info for games Steam doesn't sell | [dev.twitch.tv/console](https://dev.twitch.tv/console/apps/create): register an app with the type Confidential and `http://localhost` as the redirect address |
+
 ### Files
 
 | Path | What |
 | --- | --- |
 | `~/.config/pelihalli/pelihalli.conf` | Settings |
 | `~/.config/pelihalli/steam-api-key` | Your Steam Web API key, readable only by you |
+| `~/.config/pelihalli/steamgriddb-key`, `igdb-keys` | Keys for SteamGridDB and IGDB, readable only by you |
 | `~/.config/pelihalli/controllers.txt` | Controllers you've set up, as SDL mappings |
 | `~/.local/share/pelihalli/library.db` | Library and playtime |
+| `~/.local/share/pelihalli/art/` | Downloaded and chosen artwork |
 | `~/.local/share/pelihalli/prefixes/` | Proton prefixes of Windows games |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each of your own games |
 
@@ -132,8 +152,7 @@ Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else th
 - **A game closes right after starting:** look at its log (above).
 - **Every button press counts twice, or the pointer moves with the stick:** Steam is turning the
   controller into a mouse and keyboard. Turn off its desktop layout in Steam's controller settings.
-- **Only some covers show for games that aren't installed:** Steam downloads covers as you browse
-  your library there. Pelihalli picks them up the next time it looks for games.
+- **One of your own games has the wrong info, or none:** choose *Find the game…* in its menu.
 - **A session is missing from your playtime:** when Pelihalli is closed during one of your own
   games, open it again before the game ends to have the whole session counted.
 
@@ -141,6 +160,13 @@ Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else th
   Choose *Steam properties* in the game's menu.
 - **Proton lists don't load:** GitHub allows 60 requests an hour without signing in. Wait a while.
 - **A new Proton version isn't in Steam:** restart Steam.
+
+## Privacy
+
+With *Look games up online* on, Pelihalli asks Steam's store about your Steam games by number and
+sends the names of your own games to Steam's store. With keys added, it asks SteamGridDB and IGDB
+the same way. The Proton page asks GitHub (and dawn.wine if GitHub fails) for versions. Nothing
+else is sent anywhere.
 
 ## Development
 
@@ -150,6 +176,7 @@ src/          C++
   steam, vdf  reading Steam's files and Web API answers
   appinfo     what each Steam app is, from Steam's binary app list
   proton      Proton versions: finding, downloading, removing
+  online      info and artwork: Steam's store, SteamGridDB, IGDB
   processes   finding running games in /proc, launch options
   database    SQLite storage
   input       controllers (SDL), turned into key presses
@@ -178,4 +205,5 @@ the implied warranty of merchantability or fitness for a particular purpose. See
 [LICENSE](LICENSE) file for details.
 
 The icons in `qml/Icons.qml` come from [Material Design Icons](https://pictogrammers.com/library/mdi/)
-by Pictogrammers, under the Apache License 2.0. Pelihalli isn't affiliated with Valve.
+by Pictogrammers, under the Apache License 2.0. Pelihalli isn't affiliated with Valve,
+SteamGridDB or IGDB.

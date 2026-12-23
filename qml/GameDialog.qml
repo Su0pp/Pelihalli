@@ -16,7 +16,7 @@ Dialog {
         file.text = g.path ?? ""
         name.text = g.name ?? ""
         options.text = g.options ?? ""
-        cover.text = g.cover ?? ""
+        cover.text = g.ownCover ?? ""
         proton.value = g.proton ?? ""
         open()
     }

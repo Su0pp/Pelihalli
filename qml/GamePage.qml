@@ -7,6 +7,8 @@ Rectangle {
     property string gameId
     // Follows the library, so playtime and state are live
     readonly property var game: gameId === "" ? ({}) : Library.get(gameId, Library.revision)
+    readonly property var info: gameId === "" ? ({}) : Library.online.info(gameId, Library.online.revision)
+    readonly property var shots: info.screenshots ?? []
     readonly property bool shown: gameId !== ""
     readonly property bool own: game.source === "own"
     // Soundtracks and Proton itself have nothing to start: their button opens the folder
@@ -15,8 +17,10 @@ Rectangle {
     signal closed(string id)
     signal play(string id)
     signal menu(string id, Item item, real x, real y)
+    signal match(string id)
+    signal screenshots(var list, int index)
 
-    function show(id) { gameId = id; playButton.forceActiveFocus(Qt.TabFocusReason) }
+    function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
     function toggleFavorite() { Library.setFavorite(gameId, !game.favorite) }
     function close() { const id = gameId; gameId = ""; closed(id) }
     onGameChanged: if (shown && game.id === undefined) close() // removed meanwhile
@@ -29,10 +33,18 @@ Rectangle {
 
     MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: {} } // nothing reaches the grid below
 
+    Flickable {
+        id: scroller
+        anchors.fill: parent
+        contentHeight: body.y + body.height + 96
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        WheelScroll { flickable: scroller }
+
     Item {
         id: top
         anchors { top: parent.top; left: parent.left; right: parent.right }
-        height: Math.max(300, page.height * 0.58)
+        height: Math.max(280, page.height * 0.52)
 
         // Without a hero picture: the game's colour and a big shape
         Rectangle {
@@ -90,15 +102,8 @@ Rectangle {
         }
     }
 
-    IconButton {
-        anchors { left: parent.left; top: parent.top; margins: Theme.edge }
-        icon: Icons.back
-        size: 44
-        tip: ""
-        onClicked: page.close()
-    }
-
     Column {
+        id: body
         anchors { top: top.bottom; topMargin: 8; left: parent.left; leftMargin: 56; right: parent.right; rightMargin: 56 }
         spacing: 24
         Row {
@@ -107,6 +112,7 @@ Rectangle {
                 id: playButton
                 kind: "filled"
                 large: true
+                property bool atTop: true
                 accent: page.state_ === "running" || page.state_ === "stopping" ? (page.own ? Theme.red : Theme.green) : Theme.blue
                 icon: page.state_ !== "" ? (page.own ? Icons.stop : Icons.controller) : page.opens ? Icons.folder : page.game.installed ? Icons.play : Icons.download
                 text: page.state_ === "starting" ? qsTr("Starting…")
@@ -120,6 +126,7 @@ Rectangle {
                 }
             }
             IconButton {
+                property bool atTop: true
                 size: 56
                 iconSize: 24
                 checked: !!page.game.favorite
@@ -129,6 +136,7 @@ Rectangle {
             }
             IconButton {
                 id: more
+                property bool atTop: true
                 size: 56
                 iconSize: 24
                 icon: Icons.dots
@@ -153,6 +161,94 @@ Rectangle {
             elide: Text.ElideMiddle
             font { family: Theme.font; pixelSize: Theme.textSmall }
         }
+
+        Column {
+            width: Math.min(parent.width, 900)
+            spacing: 12
+            visible: page.info.state === "ready"
+            Text {
+                width: parent.width
+                visible: text !== ""
+                text: page.info.description ?? ""
+                color: Theme.text
+                wrapMode: Text.Wrap
+                lineHeight: 1.35
+                font { family: Theme.font; pixelSize: Theme.textTitle }
+            }
+            Grid {
+                columns: 2
+                columnSpacing: 20
+                rowSpacing: 6
+                Repeater {
+                    // Flat pairs of label and value, so the grid lines them up
+                    model: [[qsTr("Developer"), page.info.developers], [qsTr("Publisher"), page.info.publishers], [qsTr("Released"), page.info.released],
+                            [qsTr("Genres"), page.info.genres], [page.info.scoreFrom, page.info.score > 0 ? qsTr("%1 / 100").arg(page.info.score) : ""],
+                            [qsTr("Info from"), page.info.source]].filter(p => p[1]).reduce((all, p) => all.concat(p), [])
+                    Text {
+                        required property var modelData
+                        required property int index
+                        width: index % 2 ? Math.min(implicitWidth, 700) : implicitWidth
+                        text: modelData
+                        color: index % 2 ? Theme.textDim : Theme.textMuted
+                        elide: Text.ElideRight
+                        font { family: Theme.font; pixelSize: Theme.textBody }
+                    }
+                }
+            }
+        }
+        Row {
+            spacing: 12
+            visible: text.text !== ""
+            Text {
+                id: text
+                anchors.verticalCenter: parent.verticalCenter
+                text: page.info.state === "loading" ? qsTr("Looking for info…")
+                    : page.info.state === "failed" ? qsTr("The info couldn't be loaded.")
+                    : page.info.state === "none" && page.info.match !== "none" ? qsTr("No info was found for this name.") : ""
+                color: Theme.textMuted
+                font { family: Theme.font; pixelSize: Theme.textBody }
+            }
+            Button { visible: page.own && page.info.state === "none" && page.info.match !== "none"; icon: Icons.search; text: qsTr("Find the game"); onClicked: page.match(page.gameId) }
+        }
+        Flickable {
+            id: strip
+            x: -56
+            width: page.width
+            height: 180
+            visible: page.shots.length > 0
+            contentWidth: shotRow.width + 112
+            boundsBehavior: Flickable.StopAtBounds
+            Row {
+                id: shotRow
+                x: 56
+                y: 6
+                spacing: 14
+                Repeater {
+                    model: page.shots
+                    Item {
+                        id: shot
+                        required property var modelData
+                        required property int index
+                        property bool navigable: true
+                        width: 296
+                        height: 166
+                        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) page.screenshots(page.shots, index) }
+                        Keys.onEnterPressed: page.screenshots(page.shots, index)
+                        NetImage { anchors.fill: parent; source: shot.modelData.thumb; FocusRing { target: shot } }
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: page.screenshots(page.shots, shot.index) }
+                    }
+                }
+            }
+        }
+    }
+    }
+
+    IconButton {
+        anchors { left: parent.left; top: parent.top; margins: Theme.edge }
+        icon: Icons.back
+        size: 44
+        tip: ""
+        onClicked: page.close()
     }
 
     Keys.onPressed: event => {
