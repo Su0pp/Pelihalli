@@ -22,9 +22,10 @@ controller, a keyboard or a mouse.
 - Steam games you own but haven't installed, with your own Steam Web API key
 - Your own games: programs, scripts, AppImages and Windows `.exe` files
 - Your Epic Games and GOG games
+- Games already installed with Heroic, Legendary, Rare, Lutris or Bottles, used where they are
 - Search, sorting (last played, name, most played, newly added), favourites and hidden games
-- Separate views for games, soundtracks and tools, going by what Steam says each one is. Anything
-  can be moved by hand
+- Separate views for games, soundtracks and tools, going by what Steam and its store say each
+  one is. Anything can be moved by hand
 - Notices when Steam installs or removes a game
 
 **Epic Games and GOG**
@@ -37,7 +38,8 @@ controller, a keyboard or a mouse.
 - Cloud saves for Windows versions, before a game starts and after it closes
 
 **Downloads**
-- One page for what's installing, what's next, updates, unfinished downloads and what finished lately
+- What's downloading now, with its progress, network speed, highest speed and disk usage
+- Below it what's up next, updates, unfinished downloads and what has completed
 - Change the order, or update everything at once
 
 **Info and artwork**
@@ -154,8 +156,22 @@ What isn't supported yet:
 - Cloud saves of GOG's Linux versions, which GOG doesn't have either
 - Games on Epic that install through the EA app or Ubisoft Connect. They're listed, but can't be
   installed
-- Using games already installed with another launcher
 - GOG Galaxy's achievements and multiplayer, and the Epic overlay
+
+### Games from other launchers
+
+*Look for games* in Settings, under Library, lists what's installed with Heroic, Legendary, Rare, Lutris
+and Bottles (native or Flatpak), and adds the ones you tick. For Epic Games and GOG games, sign in to
+the store first. An Epic or GOG game that's installed some other way can be added from its *Install*
+window: choose *It's already on this computer…* and its folder.
+
+- Nothing is moved or downloaded again, and the other launcher's own files aren't changed.
+- A Windows game goes on using the Windows folder (prefix) it has, with its saves. Pelihalli runs it with
+  Proton. If the folder was made with plain Wine, Proton brings it up to its own version, and the other
+  launcher may then have to do the same. 32-bit prefixes don't work with Proton, so those games get a new one.
+- Launch options, environment variables, playtime and the last time played are taken over.
+- Both launchers use the same files. Update a game from one of them only. Uninstalling it in Pelihalli
+  deletes the game, but not the other launcher's Windows folder.
 
 ### Cloud saves
 
@@ -187,7 +203,7 @@ All of them are free and are added in Settings.
 | `~/.config/pelihalli/controllers.txt` | Controllers you've set up, as SDL mappings |
 | `~/.local/share/pelihalli/library.db` | Library and playtime |
 | `~/.local/share/pelihalli/art/` | Downloaded and chosen artwork |
-| `~/.local/share/pelihalli/prefixes/` | Proton prefixes of Windows games |
+| `~/.local/share/pelihalli/prefixes/` | Proton prefixes of Windows games, except those added from another launcher |
 | `~/.local/share/pelihalli/saves/` | Copies of saves, made before syncing |
 | `~/.local/share/pelihalli/tools/` | Legendary and gogdl |
 | `~/.local/share/pelihalli/gog/` | What GOG games need for their first start, such as Visual C++ |
@@ -219,7 +235,7 @@ Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else th
 
 With *Look games up online* on, Pelihalli asks Steam's store about your Steam games by number and
 sends the names of your other games to Steam's store. With keys added, it asks SteamGridDB and IGDB
-the same way. The Proton page asks GitHub (and dawn.wine if GitHub fails) for versions.
+the same way. Steam's store is also asked which of your Steam entries are soundtracks. The Proton page asks GitHub (and dawn.wine if GitHub fails) for versions.
 
 Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and
 saves, with your account. For an installed game, its number at the store is sent to umu-launcher's public list
@@ -236,6 +252,8 @@ src/          C++
   online      info and artwork: Steam's store, SteamGridDB, IGDB
   stores      Epic Games and GOG, through Legendary and gogdl
   saves       cloud saves: which side is newer, copies, asking
+  importer    finding games other launchers have installed
+  yaml        reading the files Lutris and Bottles keep
   processes   finding running games in /proc, launch options
   database    SQLite storage
   input       controllers (SDL), turned into key presses

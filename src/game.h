@@ -27,6 +27,8 @@ struct Game
     QString version, newest; // installed, and offered by the store; as the store writes them
     bool absent = false; // no longer in the account, or signed out
     QByteArray details;  // JSON: what the store told about it, and choices made when installing
+    // The Windows folder of a game picked up from another launcher; empty for Pelihalli's own
+    QString prefix;
     // The SteamGridDB game to take pictures from, chosen by hand; empty finds it by itself
     QString gridId, gridName;
     // History

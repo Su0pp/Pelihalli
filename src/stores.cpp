@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
@@ -915,8 +916,17 @@ void Stores::ask(const QString &id, const QString &platform, const QString &lang
         QVariantList dlc;
         for (const QJsonValue &v : o.value("dlcs"_L1).toArray())
             dlc << v.toObject().value("title"_L1).toString();
+        double dlcDownload = 0, dlcDisk = 0;
+        for (const QJsonValue &v : o.value("dlcs"_L1).toArray()) {
+            for (const QString &part : { u"*"_s, chosen }) {
+                const QJsonObject of = v.toObject().value("size"_L1).toObject().value(part).toObject();
+                dlcDownload += of.value("download_size"_L1).toDouble();
+                dlcDisk += of.value("disk_size"_L1).toDouble();
+            }
+        }
         const QString version = o.value("buildId"_L1).toVariant().toString();
         answer({ { u"state"_s, u"ready"_s }, { u"download"_s, download }, { u"disk"_s, disk }, { u"dlc"_s, dlc }, { u"languages"_s, languages },
+                 { u"dlcDownload"_s, dlcDownload }, { u"dlcDisk"_s, dlcDisk },
                  { u"language"_s, chosen }, { u"folder"_s, folder }, { u"version"_s, version.isEmpty() ? o.value("versionName"_L1).toString() : version } });
     });
 }
@@ -1009,6 +1019,10 @@ void Stores::repair(const QString &id)
     const Game *g = m_games->find(id);
     if (!g || !g->installed)
         return;
+    if (g->source == "gog"_L1 && g->platform != "linux"_L1 && !QFile::exists(configFolder(u"gog"_s) + "/heroic_gogdl/manifests/"_L1 + g->sourceId)) {
+        emit failed(tr("%1 was installed with another program, which left no list of its files to check them against. An update brings one.").arg(g->name));
+        return;
+    }
     if (g->source == "epic"_L1)
         add(id, u"repair"_s, { u"-y"_s, u"repair"_s, g->sourceId, u"--skip-sdl"_s, u"--skip-dlcs"_s });
     else
@@ -1018,6 +1032,10 @@ void Stores::repair(const QString &id)
 void Stores::uninstall(const QString &id)
 {
     const Game *g = m_games->find(id);
+    if (g && !g->prefix.isEmpty() && (g->prefix + u'/').startsWith(g->path + u'/')) {
+        emit failed(tr("The Windows folder with the saves of %1 is inside the game's own folder, so it isn't deleted. Uninstall it from where it was installed.").arg(g->name));
+        return;
+    }
     if (g && g->fromStore() && !g->path.isEmpty())
         add(id, u"uninstall"_s, g->source == "epic"_L1 && g->installed ? QStringList{ u"-y"_s, u"uninstall"_s, g->sourceId } : QStringList());
 }
@@ -1034,6 +1052,10 @@ void Stores::add(const QString &id, const QString &action, const QStringList &ar
     job->id = id;
     job->action = action;
     job->arguments = arguments;
+    // Legendary says how much it is; for GOG it's what the install window showed
+    if (action == "install"_L1 && id.startsWith("gog:"_L1) && m_offer.value(u"id"_s) == id && !QFile::exists(m_games->find(id)->path + "/.gogdl-resume"_L1))
+        job->total = (m_offer.value(u"download"_s).toDouble()
+            + (detailsOf(*m_games->find(id)).value("dlc"_L1).toBool() ? m_offer.value(u"dlcDownload"_s).toDouble() : 0)) / 1048576;
     m_jobs << job;
     emit jobsChanged();
     if (m_jobs.size() == 1)
@@ -1045,7 +1067,9 @@ QVariantMap Stores::jobs() const
     QVariantMap out;
     for (const auto &j : m_jobs)
         out.insert(j->id, QVariantMap{ { u"action"_s, j->action }, { u"step"_s, j->step }, { u"progress"_s, j->progress },
-                                       { u"speed"_s, j->speed * 1024 * 1024 }, { u"left"_s, j->left } });
+                                       { u"speed"_s, j->speed * 1048576 }, { u"peak"_s, j->peak * 1048576 }, { u"disk"_s, j->disk * 1048576 },
+                                       { u"done"_s, (j->before + j->done) * 1048576 }, { u"total"_s, j->total > 0 ? (j->before + j->total) * 1048576 : 0.0 },
+                                       { u"left"_s, j->left } });
     return out;
 }
 
@@ -1080,13 +1104,25 @@ void Stores::remember(const Job &job, const QString &name, const QString &error)
 {
     m_history.removeIf([&](const QVariant &v) { return v.toMap()[u"id"_s] == job.id; });
     m_history.prepend(QVariantMap{ { u"id"_s, job.id }, { u"name"_s, name }, { u"action"_s, job.action },
-                                   { u"when"_s, double(QDateTime::currentSecsSinceEpoch()) }, { u"error"_s, error } });
+                                   { u"when"_s, double(QDateTime::currentSecsSinceEpoch()) }, { u"error"_s, error },
+                                   { u"size"_s, (job.before + job.done) * 1048576 } });
     while (m_history.size() > 20)
         m_history.removeLast();
+    saveHistory();
+}
+
+void Stores::saveHistory()
+{
     QSaveFile f(dataFolder(u"downloads.json"_s));
     if (f.open(QIODevice::WriteOnly) && f.write(compact({ { u"list"_s, QJsonArray::fromVariantList(m_history) } })) > 0)
         f.commit();
     emit historyChanged();
+}
+
+void Stores::forget(const QString &id)
+{
+    m_history.removeIf([&](const QVariant &v) { return v.toMap()[u"id"_s] == id; });
+    saveHistory();
 }
 
 void Stores::clearHistory()
@@ -1102,7 +1138,14 @@ Stores::Progress Stores::parseProgress(const QString &line)
     // gogdl:     "= Progress: 12.34 123456/999999, Running for: 00:00:10, ETA: 00:01:20"
     static const QRegularExpression progress(u"= Progress: ([\\d.]+)"_s), verify(u"Verification progress: .*\\(([\\d.]+)%\\)"_s),
         speed(u"\\+ Download\\s*- ([\\d.]+) MiB/s"_s), left(u"ETA: (\\d+):(\\d\\d):(\\d\\d)"_s);
+    static const QRegularExpression disk(u"\\+ Disk\\s*- ([\\d.]+) MiB/s"_s), done(u"Downloaded: ([\\d.]+) MiB"_s), total(u"Download size: ([\\d.]+) MiB"_s);
     Progress p;
+    if (const auto m = disk.match(line); m.hasMatch())
+        p.disk = m.captured(1).toDouble();
+    if (const auto m = done.match(line); m.hasMatch())
+        p.done = m.captured(1).toDouble();
+    if (const auto m = total.match(line); m.hasMatch())
+        p.total = m.captured(1).toDouble();
     if (const auto m = progress.match(line); m.hasMatch())
         p.part = std::clamp(m.captured(1).toDouble() / 100, 0.0, 1.0);
     else if (const auto v = verify.match(line); v.hasMatch())
@@ -1152,20 +1195,40 @@ void Stores::next()
             finish(job, why.isEmpty() ? tr("It stopped with an error. Try again.") : why);
             return;
         }
+        if (job->action == "import"_L1 && !readJson(configFolder(u"epic"_s) + "/installed.json"_L1).contains(game->sourceId)) {
+            const QString why = lastError(r.err);
+            finish(job, why.isEmpty() ? tr("The game wasn't found in that folder.") : why);
+            return;
+        }
         if (game->source == "gog"_L1 && game->platform == "windows"_L1 && (job->action == "install"_L1 || job->action == "update"_L1))
             gogExtras(job);
         else
             finish(job, {});
     }, [this, job](const QString &line) {
         const Progress p = parseProgress(line);
-        if (job->cancelled || (p.part < 0 && p.speed < 0))
+        if (job->cancelled)
+            return;
+        if (p.disk >= 0)
+            job->disk = p.disk;
+        const bool game = job->step != "finishing"_L1; // what's fetched after it has numbers of its own
+        if (game && p.done >= 0)
+            job->done = p.done;
+        if (game && p.total >= 0) { // DLC comes as a download of its own
+            job->before += job->done;
+            job->done = 0;
+            job->total = p.total;
+        }
+        if (p.part < 0 && p.speed < 0)
             return;
         const double before = job->progress;
         const QString step = line.contains("Verification"_L1) ? u"checking"_s : u"downloading"_s;
         if (p.part >= 0)
             job->progress = p.part;
         if (p.speed >= 0)
+        {
             job->speed = p.speed;
+            job->peak = std::max(job->peak, p.speed);
+        }
         if (p.left >= 0)
             job->left = p.left;
         if (step != job->step || p.speed >= 0 || int(before * 200) != int(job->progress * 200)) {
@@ -1240,9 +1303,7 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
                 emit message(tr("%1 is uninstalled").arg(name));
         } else {
             if (gog) {
-                QString version = readJson(findPath(path, u"goggame-%1.info"_s.arg(app))).value("buildId"_L1).toString();
-                if (version.isEmpty())
-                    version = readJson(findPath(path, u"goggame-%1.id"_s.arg(app))).value("buildId"_L1).toString();
+                const QString version = gogBuild(path, app);
                 edit(id, [&](Game &game) {
                     if (job->action != "repair"_L1 && QFileInfo(path).isDir() && hasFiles(path)) {
                         game.version = version.isEmpty() ? game.newest.isEmpty() ? u"1"_s : game.newest : version;
@@ -1257,12 +1318,13 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
             else if (job->action == "update"_L1 && now->hasUpdate())
                 why = tr("The newest version didn't arrive. Try again later.");
             else
-                emit message(job->action == "update"_L1 ? tr("%1 is up to date").arg(name)
+                emit message(job->action == "import"_L1 ? tr("%1 is in your library").arg(name)
+                             : job->action == "update"_L1 ? tr("%1 is up to date").arg(name)
                              : job->action == "repair"_L1 ? tr("The files of %1 are fine now").arg(name) : tr("%1 is ready to play").arg(name));
-            if (job->action == "install"_L1 && now->installed) {
+            if ((job->action == "install"_L1 || job->action == "import"_L1) && now->installed) {
                 umuId(id);
                 // Saves are compared from scratch: what's here now isn't what was last synced
-                QFile::remove(Library::prefixOf(id) + "/.pelihalli-saves"_L1);
+                QFile::remove(Library::markerOf(*now, u"saves"_s));
             }
         }
         if (!why.isEmpty())
@@ -1284,6 +1346,10 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
     if (!why.isEmpty())
         emit failed(why);
     next();
+    // Without Epic's own notes in the folder, what's there may be another version or incomplete
+    if (job->action == "import"_L1 && why.isEmpty() && !job->cancelled
+        && readJson(configFolder(u"epic"_s) + "/installed.json"_L1).value(id.mid(5)).toObject().value("needs_verification"_L1).toBool())
+        repair(id);
 }
 
 void Stores::cancel(const QString &id)
@@ -1309,6 +1375,137 @@ void Stores::cancel(const QString &id)
         });
         return;
     }
+}
+
+// ---- Taking over what's already installed
+
+QString Stores::gogBuild(const QString &folder, const QString &app)
+{
+    for (const char *file : { "goggame-%1.info", "goggame-%1.id" })
+        if (const QString build = readJson(findPath(folder, QString::fromLatin1(file).arg(app))).value("buildId"_L1).toString(); !build.isEmpty())
+            return build;
+    return {};
+}
+
+bool Stores::adoptEpic(const QString &id, const QString &config, QString *error)
+{
+    const Game *g = m_games->find(id);
+    if (!g || g->installed)
+        return false;
+    // Legendary holds on to the file while it installs something
+    if (std::any_of(m_jobs.cbegin(), m_jobs.cend(), [](const auto &j) { return j->id.startsWith("epic:"_L1); })) {
+        *error = tr("Something from Epic Games is being installed. Try again after that.");
+        return false;
+    }
+    const QString app = g->sourceId, mine = configFolder(u"epic"_s);
+    const QJsonObject theirs = readJson(config + "/installed.json"_L1), entry = theirs.value(app).toObject();
+    const QString folder = entry.value("install_path"_L1).toString();
+    if (!QFileInfo(folder).isDir()) {
+        *error = tr("Its folder isn't there: %1").arg(folder);
+        return false;
+    }
+    QJsonObject all = readJson(mine + "/installed.json"_L1);
+    if (all.isEmpty() && QFileInfo(mine + "/installed.json"_L1).size() > 4) {
+        *error = tr("The list of installed games couldn't be read.");
+        return false;
+    }
+    QStringList apps{ app };
+    for (auto it = theirs.begin(); it != theirs.end(); ++it) // its DLC
+        if (it.value().toObject().value("is_dlc"_L1).toBool() && it.value().toObject().value("install_path"_L1).toString() == folder)
+            apps << it.key();
+    QDir().mkpath(mine + "/manifests"_L1);
+    for (const QString &a : std::as_const(apps)) {
+        QJsonObject e = theirs.value(a).toObject();
+        e.remove("save_path"_L1); // worked out again for the Windows folder it gets here
+        all.insert(a, e);
+        const QDir manifests(config + "/manifests"_L1);
+        for (const QString &m : manifests.entryList(QDir::Files))
+            if (m.startsWith(a + u'_') && m.endsWith(".manifest"_L1) && !QFile::exists(mine + "/manifests/"_L1 + m))
+                QFile::copy(manifests.filePath(m), mine + "/manifests/"_L1 + m);
+    }
+    QSaveFile f(mine + "/installed.json"_L1);
+    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(all).toJson()) <= 0 || !f.commit()) {
+        *error = tr("%1 can't be written to.").arg(mine);
+        return false;
+    }
+    edit(id, [&](Game &game) {
+        QJsonObject d = detailsOf(game);
+        d.insert(u"dlc"_s, apps.size() > 1);
+        game.details = compact(d);
+    });
+    scan();
+    umuId(id);
+    return true;
+}
+
+bool Stores::adoptGog(const QString &id, const QString &folder, const QString &config, const QString &language, bool dlc, QString *error)
+{
+    const Game *g = m_games->find(id);
+    if (!g || g->installed || busy(id))
+        return false;
+    const QString app = g->sourceId;
+    const bool windows = QFileInfo(findPath(folder, u"goggame-%1.info"_s.arg(app))).isFile();
+    // Linux versions don't say which game they are by number everywhere, but they're all built alike
+    if (!windows && !(QFileInfo(folder + "/gameinfo"_L1).isFile() && QFileInfo(folder + "/start.sh"_L1).isFile())) {
+        *error = tr("%1 isn't in %2.").arg(g->name, folder);
+        return false;
+    }
+    if (std::any_of(m_games->games().cbegin(), m_games->games().cend(), [&](const Game &o) { return o.id != id && o.path == folder; })) {
+        *error = tr("That folder belongs to another game in your library.");
+        return false;
+    }
+    QString version = gogBuild(folder, app);
+    if (!windows)
+        version = QString::fromUtf8(readAll(folder + "/gameinfo"_L1)).section(u'\n', 1, 1).trimmed();
+    if (version.isEmpty()) // unknown, so any update counts as newer
+        version = u"0"_s;
+    if (!config.isEmpty()) {
+        const QString manifests = configFolder(u"gog"_s) + "/heroic_gogdl/manifests"_L1, support = dataFolder("gog/support/"_L1 + app);
+        QDir().mkpath(manifests);
+        QFile::copy(config + "/manifests/"_L1 + app, manifests + u'/' + app);
+        QThreadPool::globalInstance()->start([from = config + "/gog-support/"_L1 + app, support] {
+            QDirIterator it(from, QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                const QString file = it.next(), to = support + file.mid(from.size());
+                QDir().mkpath(QFileInfo(to).path());
+                QFile::copy(file, to);
+            }
+        });
+    }
+    edit(id, [&](Game &game) {
+        game.path = folder;
+        game.platform = windows ? u"windows"_s : u"linux"_s;
+        game.version = version;
+        game.newest = version; // until GOG says otherwise
+        game.installed = true;
+        QJsonObject d = detailsOf(game);
+        d.insert(u"language"_s, language.isEmpty() ? u"en-US"_s : language);
+        d.insert(u"dlc"_s, dlc);
+        game.details = compact(d);
+    });
+    umuId(id);
+    if (signedIn(u"gog"_s))
+        gogToken([this](const QByteArray &token, const QString &) { gogUpdates(token); });
+    return true;
+}
+
+void Stores::importFolder(const QString &id, const QString &chosen)
+{
+    const Game *g = m_games->find(id);
+    const QString folder = QDir::cleanPath(chosen);
+    if (!g || g->installed || busy(id) || !QFileInfo(folder).isDir())
+        return;
+    if (g->source == "epic"_L1) {
+        add(id, u"import"_s, { u"-y"_s, u"import"_s, g->sourceId, folder, u"--platform"_s, u"Windows"_s });
+        return;
+    }
+    QString error;
+    const QString name = g->name;
+    const int dlc = QDir(folder).entryList({ u"goggame-*.info"_s }, QDir::Files).size();
+    if (adoptGog(id, folder, {}, readJson(findPath(folder, u"goggame-%1.info"_s.arg(g->sourceId))).value("languages"_L1).toArray().at(0).toString(), dlc > 1, &error))
+        emit message(tr("%1 is in your library").arg(name));
+    else if (!error.isEmpty())
+        emit failed(error);
 }
 
 bool Stores::safeToDelete(const QString &path)

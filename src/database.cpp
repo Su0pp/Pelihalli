@@ -89,6 +89,15 @@ bool Database::migrate()
             m_db.rollback();
             return false;
         }
+        if (!m_db.commit())
+            return false;
+    }
+    if (version < 5) {
+        m_db.transaction();
+        if (!run(u"ALTER TABLE games ADD COLUMN prefix TEXT DEFAULT ''"_s) || !run(u"PRAGMA user_version=5"_s)) {
+            m_db.rollback();
+            return false;
+        }
         return m_db.commit();
     }
     return true;
@@ -118,7 +127,7 @@ QList<Game> Database::games() const
     q.exec(u"SELECT id, source, source_id, name, installed, size, cover, hero, logo, path, options, workdir,"
            " playtime, last_played, added, favorite, hidden, kind, kind_own, proton,"
            " chosen_cover, chosen_hero, chosen_logo, found_cover, found_hero, found_logo,"
-           " platform, version, newest, absent, details, grid_id, grid_name FROM games"_s);
+           " platform, version, newest, absent, details, grid_id, grid_name, prefix FROM games"_s);
     while (q.next()) {
         Game g;
         int i = 0;
@@ -151,6 +160,7 @@ QList<Game> Database::games() const
         g.details = q.value(i++).toByteArray();
         g.gridId = q.value(i++).toString();
         g.gridName = q.value(i++).toString();
+        g.prefix = q.value(i++).toString();
         out << g;
     }
     return out;
@@ -161,13 +171,13 @@ bool Database::save(const Game &g)
     return run(u"INSERT OR REPLACE INTO games (id, source, source_id, name, installed, size, cover, hero, logo, path, options, workdir,"
                " playtime, last_played, added, favorite, hidden, kind, kind_own, proton,"
                " chosen_cover, chosen_hero, chosen_logo, found_cover, found_hero, found_logo,"
-               " platform, version, newest, absent, details, grid_id, grid_name)"
-               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"_s,
+               " platform, version, newest, absent, details, grid_id, grid_name, prefix)"
+               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"_s,
                { g.id, g.source, g.sourceId, g.name, int(g.installed), g.size, g.cover, g.hero, g.logo,
                  g.path, g.options, g.workdir, g.playtime, g.lastPlayed, g.added, int(g.favorite), int(g.hidden),
                  g.kind, int(g.kindOwn), g.proton,
                  g.chosenCover, g.chosenHero, g.chosenLogo, g.foundCover, g.foundHero, g.foundLogo,
-                 g.platform, g.version, g.newest, int(g.absent), g.details, g.gridId, g.gridName });
+                 g.platform, g.version, g.newest, int(g.absent), g.details, g.gridId, g.gridName, g.prefix });
 }
 
 bool Database::saveAll(const QList<Game> &games)

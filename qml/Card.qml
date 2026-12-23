@@ -23,7 +23,7 @@ Rectangle {
     border.color: hover.hovered ? Theme.outline : Theme.outlineDim
     Behavior on border.color { ColorAnimation { duration: Theme.medium } }
 
-    implicitHeight: Theme.edge + header.height + Theme.pad + body.implicitHeight + Theme.edge
+    implicitHeight: Theme.edge + header.height + (body.implicitHeight > 0 ? Theme.pad + body.implicitHeight : 0) + Theme.edge
 
     HoverHandler { id: hover }
 

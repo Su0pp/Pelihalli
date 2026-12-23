@@ -489,9 +489,14 @@ void Online::fillIn()
 {
     if (!enabled())
         return;
-    QStringList apps;
+    QStringList apps, unknown;
     for (const Game &g : m_games->games()) {
         if (g.source == "steam"_L1) {
+            // Steam's own list on the disk doesn't know them all
+            if (g.kind == "game"_L1 && !g.kindOwn && !m_asked.contains(g.id) && !detailsOf(g).contains("type"_L1)) {
+                m_asked.insert(g.id);
+                unknown << g.sourceId;
+            }
             if (g.kind != "tool"_L1 && g.art(u"cover"_s).isEmpty() && !m_tried.contains(g.id)) {
                 m_tried.insert(g.id);
                 apps << g.sourceId;
@@ -504,6 +509,19 @@ void Online::fillIn()
         } else if (m_info.value(g.id).state.isEmpty()) {
             open(g.id);
         }
+    }
+    for (qsizetype i = 0; i < unknown.size(); i += 50) {
+        get(browse(unknown.mid(i, 50), false), [this](int, const QByteArray &body) {
+            QHash<QString, QString> types;
+            for (const QJsonValue &v : QJsonDocument::fromJson(body).object().value("response"_L1).toObject().value("store_items"_L1).toArray()) {
+                const QJsonObject o = v.toObject();
+                const int type = o.value("type"_L1).toInt(); // left out when it's 0
+                if (o.value("appid"_L1).toInteger() > 0 && o.value("success"_L1).toInt(1) == 1)
+                    types.insert("steam:"_L1 + QString::number(o.value("appid"_L1).toInteger()), type == 0 ? u"game"_s : type == 11 ? u"music"_s : u"other"_s);
+            }
+            if (!types.isEmpty())
+                emit typesReady(types);
+        });
     }
     for (qsizetype i = 0; i < apps.size(); i += 50) {
         const QStringList some = apps.mid(i, 50);
@@ -595,16 +613,21 @@ void Online::setMatch(const QString &id, const QString &ref)
 
 // ---- Pictures
 
-void Online::assets(const QStringList &appIds, const std::function<void(const QHash<QString, QHash<QString, QString>> &)> &done)
+QUrl Online::browse(const QStringList &appIds, bool assets)
 {
     QJsonArray ids;
     for (const QString &a : appIds)
         ids << QJsonObject{ { u"appid"_s, a.toLongLong() } };
     const QJsonObject input{ { u"ids"_s, ids }, { u"context"_s, QJsonObject{ { u"language"_s, u"english"_s }, { u"country_code"_s, u"US"_s } } },
-                             { u"data_request"_s, QJsonObject{ { u"include_assets"_s, true } } } };
+                             { u"data_request"_s, QJsonObject{ { u"include_assets"_s, assets } } } };
     QUrl url(address(u"steam"_s, u"/IStoreBrowseService/GetItems/v1/"_s));
     url.setQuery("input_json="_L1 + QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(input).toJson(QJsonDocument::Compact)))));
-    get(url, [done](int, const QByteArray &body) {
+    return url;
+}
+
+void Online::assets(const QStringList &appIds, const std::function<void(const QHash<QString, QHash<QString, QString>> &)> &done)
+{
+    get(browse(appIds, true), [done](int, const QByteArray &body) {
         QHash<QString, QHash<QString, QString>> out;
         for (const QJsonValue &v : QJsonDocument::fromJson(body).object().value("response"_L1).toObject().value("store_items"_L1).toArray()) {
             const QString id = QString::number(v.toObject().value("appid"_L1).toInteger());

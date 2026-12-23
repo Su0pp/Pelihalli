@@ -222,6 +222,13 @@ bool GameFilter::lessThan(const QModelIndex &a, const QModelIndex &b) const
 
 // ---- Library
 
+// What Steam's store said settles what the files on the disk don't
+static void applyType(Game &g)
+{
+    if (g.source == "steam"_L1 && !g.kindOwn && g.kind == "game"_L1 && detailsOf(g).value("type"_L1).toString() == "music"_L1)
+        g.kind = u"soundtrack"_s;
+}
+
 Library::Library(QObject *parent) : QObject(parent)
 {
     QDir().mkpath(dataDir());
@@ -255,6 +262,20 @@ Library::Library(QObject *parent) : QObject(parent)
         }
     });
 
+    connect(&m_online, &Online::typesReady, this, [this](const QHash<QString, QString> &types) {
+        QList<Game> out;
+        for (auto it = types.begin(); it != types.end(); ++it) {
+            if (const Game *g = m_model.find(it.key())) {
+                Game next = *g;
+                QJsonObject d = detailsOf(next);
+                d.insert(u"type"_s, it.value());
+                next.details = QJsonDocument(d).toJson(QJsonDocument::Compact);
+                applyType(next);
+                out << next;
+            }
+        }
+        put(out);
+    });
     connect(&m_online, &Online::gridGameChosen, this, [this](const QString &id, const QString &gridId, const QString &name) {
         if (const Game *g = m_model.find(id)) {
             Game next = *g;
@@ -301,7 +322,7 @@ QVariantMap Library::get(const QString &id, int) const
              { u"windows"_s, isWindowsGame(*g) }, { u"platform"_s, g->platform }, { u"update"_s, g->hasUpdate() },
              { u"platforms"_s, detailsOf(*g).value("platforms"_L1).toArray().toVariantList() },
              { u"partial"_s, g->fromStore() && !g->installed && !g->path.isEmpty() && QFileInfo(g->path).isDir() },
-             { u"gridId"_s, g->gridId }, { u"gridName"_s, g->gridName },
+             { u"prefix"_s, g->prefix }, { u"gridId"_s, g->gridId }, { u"gridName"_s, g->gridName },
              { u"startable"_s, g->kind != "soundtrack"_L1 && !Steam::isTool(g->sourceId, g->name) }, { u"state"_s, m_model.state(id) } };
 }
 
@@ -366,6 +387,9 @@ Game Library::merged(const Game &old, Game fresh)
         fresh.kind = old.kind;
         fresh.kindOwn = true;
     }
+    if (fresh.details.isEmpty())
+        fresh.details = old.details;
+    applyType(fresh);
     return fresh;
 }
 
@@ -499,6 +523,7 @@ void Library::rescan()
                         g.logo = p.logo;
                         if (!g.kindOwn)
                             g.kind = p.kind;
+                        applyType(g);
                         g.playtime = std::max(g.playtime, p.playtime);
                         g.lastPlayed = std::max(g.lastPlayed, p.lastPlayed);
                         out << g;
@@ -606,9 +631,16 @@ QString Library::logPath(const QString &id) const
     return dir + u'/' + QString(id).replace(u':', u'-') + ".log"_L1;
 }
 
-QString Library::prefixOf(const QString &id)
+QString Library::prefixOf(const Game &g)
 {
-    return dataDir() + "/prefixes/"_L1 + (id.startsWith("own:"_L1) ? id.mid(4) : QString(id).replace(u':', u'-').replace(u'/', u'-'));
+    if (!g.prefix.isEmpty())
+        return g.prefix;
+    return dataDir() + "/prefixes/"_L1 + (g.id.startsWith("own:"_L1) ? g.id.mid(4) : QString(g.id).replace(u':', u'-').replace(u'/', u'-'));
+}
+
+QString Library::markerOf(const Game &g, const QString &name)
+{
+    return prefixOf(g) + "/.pelihalli-"_L1 + name + (g.prefix.isEmpty() ? QString() : u'-' + QString(g.id).replace(u':', u'-').replace(u'/', u'-'));
 }
 
 QString Library::prepareWindows(const Game &game, QProcessEnvironment &env)
@@ -628,8 +660,8 @@ QString Library::prepareWindows(const Game &game, QProcessEnvironment &env)
         env.insert(u"PROTONPATH"_s, choice);
     // Each game has a Windows folder of its own
     if (!env.contains(u"WINEPREFIX"_s)) {
-        QDir().mkpath(prefixOf(game.id));
-        env.insert(u"WINEPREFIX"_s, prefixOf(game.id));
+        QDir().mkpath(prefixOf(game));
+        env.insert(u"WINEPREFIX"_s, prefixOf(game));
     }
     if (!env.contains(u"GAMEID"_s))
         env.insert(u"GAMEID"_s, u"umu-default"_s);
@@ -663,7 +695,10 @@ void Library::runInPrefix(const QString &id, const QString &what)
 
 void Library::openPrefix(const QString &id)
 {
-    const QString drive = prefixOf(id) + "/drive_c"_L1;
+    const Game *g = m_model.find(id);
+    if (!g)
+        return;
+    const QString drive = prefixOf(*g) + "/drive_c"_L1;
     if (QFileInfo::exists(drive))
         QDesktopServices::openUrl(QUrl::fromLocalFile(drive));
     else
@@ -794,7 +829,7 @@ void Library::setUp(const QString &id, const QString &token, const Stores::Launc
             return;
         }
     }
-    const QString marker = env.value(u"WINEPREFIX"_s) + "/.pelihalli-setup"_L1;
+    const QString marker = markerOf(g, u"setup"_s);
     if (windows && step == 0) {
         QFile f(marker);
         if (f.open(QIODevice::ReadOnly) && QString::fromUtf8(f.readAll()) == launch.setupKey)
@@ -1198,6 +1233,94 @@ QString Library::saveOwn(const QString &id, const QVariantMap &fields)
     update(g);
     m_online.open(g.id);
     return g.id;
+}
+
+QVariantList Library::findInstalled()
+{
+    m_found.clear();
+    QVariantList out;
+    QSet<QString> seen;
+    QStringList programs;
+    for (const Game &g : m_model.games())
+        if (g.source == "own"_L1)
+            programs << QFileInfo(g.path).canonicalFilePath();
+    for (Importer::Found &f : Importer::find()) {
+        QString problem;
+        if (f.source == "own"_L1) {
+            const QString file = QFileInfo(f.path).canonicalFilePath();
+            if (programs.contains(file) || seen.contains(file))
+                continue;
+            seen.insert(file);
+        } else {
+            const QString id = f.source + u':' + f.sourceId;
+            const Game *g = m_model.find(id);
+            if ((g && g->installed) || seen.contains(id))
+                continue;
+            seen.insert(id);
+            const QString store = f.source == "epic"_L1 ? u"Epic Games"_s : u"GOG"_s;
+            if (!g || g->absent)
+                problem = m_stores.accounts()[f.source].toMap()[u"state"_s] == u"in"_s ? tr("Not in your %1 library").arg(store) : tr("Sign in to %1 in Settings first").arg(store);
+            else if (m_stores.busy(id))
+                problem = tr("Being installed here right now");
+        }
+        out << QVariantMap{ { u"key"_s, f.key }, { u"name"_s, f.name }, { u"launcher"_s, f.launcher }, { u"source"_s, f.source }, { u"path"_s, f.path },
+                            { u"windows"_s, f.windows }, { u"keeps"_s, !f.prefix.isEmpty() }, { u"problem"_s, problem } };
+        m_found << f;
+    }
+    return out;
+}
+
+void Library::importFound(const QStringList &keys)
+{
+    int added = 0, later = 0;
+    QStringList problems;
+    for (const Importer::Found &f : std::as_const(m_found)) {
+        if (!keys.contains(f.key))
+            continue;
+        QString id, error;
+        if (f.source == "own"_L1) {
+            id = saveOwn({}, { { u"path"_s, f.path }, { u"name"_s, f.name } });
+        } else {
+            id = f.source + u':' + f.sourceId;
+            const bool noted = f.source == "epic"_L1 && f.config.isEmpty(); // only the folder is known, so Legendary looks into it
+            if (noted)
+                m_stores.importFolder(id, f.path);
+            else if (!(f.source == "epic"_L1 ? m_stores.adoptEpic(id, f.config, &error) : m_stores.adoptGog(id, f.path, f.config, f.language, f.dlc, &error)))
+                id.clear();
+            later += noted;
+            added -= noted;
+        }
+        const Game *g = m_model.find(id);
+        if (!g) {
+            problems << f.name + (error.isEmpty() ? QString() : ": "_L1 + error);
+            continue;
+        }
+        ++added;
+        Game next = *g;
+        if (f.windows)
+            next.prefix = f.prefix;
+        if (next.options.isEmpty())
+            next.options = f.options;
+        if (f.source == "own"_L1)
+            next.workdir = f.workdir;
+        next.playtime = std::max(next.playtime, f.playtime);
+        next.lastPlayed = std::max(next.lastPlayed, f.lastPlayed);
+        update(next);
+        // The other launcher has set that Windows folder up already
+        if (f.windows && !f.prefix.isEmpty() && next.fromStore()) {
+            QFile marker(markerOf(next, u"setup"_s));
+            if (marker.open(QIODevice::WriteOnly))
+                marker.write(f.source == "epic"_L1 ? "epic" : "gog-" + next.version.toUtf8());
+        }
+    }
+    m_found.clear();
+    m_online.fillIn();
+    if (!problems.isEmpty())
+        emit failed(tr("Not added: %1").arg(problems.join(u", "_s)));
+    else if (added)
+        emit message(added == 1 ? tr("1 game was added") : tr("%1 games were added").arg(added));
+    else if (later)
+        emit message(tr("Epic's files are being looked at. The games show up as they're done."));
 }
 
 void Library::removeOwn(const QString &id)

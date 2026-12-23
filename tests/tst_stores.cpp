@@ -6,12 +6,16 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSettings>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 
 using namespace Qt::StringLiterals;
 
@@ -117,6 +121,9 @@ private slots:
         QCOMPARE(Stores::parseProgress(u"[PROGRESS] INFO:  + Download\t- 21.50 MiB/s (raw) / 60.00 MiB/s (decompressed)"_s).speed, 21.5);
         QCOMPARE(Stores::parseProgress(u"Verification progress: 3/12 (25.0%) [100.0 MiB/s]\t"_s).part, 0.25);
         QCOMPARE(Stores::parseProgress(u"[DLManager] INFO:  - Downloaded: 5.00 MiB"_s).part, -1.0);
+        QCOMPARE(Stores::parseProgress(u"[PROGRESS] INFO: = Downloaded: 5.25 MiB, Written: 9.00 MiB"_s).done, 5.25);
+        QCOMPARE(Stores::parseProgress(u"[PROGRESS] INFO:  + Disk\t- 48.50 MiB/s (write) / 1.00 MiB/s (read)"_s).disk, 48.5);
+        QCOMPARE(Stores::parseProgress(u"[cli] INFO: Download size: 1536.00 MiB (Compression savings: 50.0%)"_s).total, 1536.0);
         // Never an address with a token in it
         const QString said = Stores::lastError(u"[cli] INFO: fine\n[cli] ERROR: Failed with url: /oauth/token?token=secret https://x/y?code=abc (timeout)\nbye"_s);
         QVERIFY(said.contains("timeout"_L1) && !said.contains("secret"_L1) && !said.contains("abc"_L1));
@@ -630,6 +637,180 @@ private slots:
     }
 
     // The programs come from GitHub, and only with the right checksum
+    // What Heroic, Lutris and Bottles have installed, in a home of its own
+    void imports()
+    {
+        const QByteArrayList names{ "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME" };
+        QByteArrayList before;
+        for (const QByteArray &n : names)
+            before << qgetenv(n);
+        const auto restore = qScopeGuard([&] { for (int i = 0; i < names.size(); ++i) qputenv(names[i], before[i]); });
+        const QString h = home("/second");
+        for (int i = 0; i < names.size(); ++i)
+            qputenv(names[i], (h + QStringList{ QString(), u"/.local/share"_s, u"/.config"_s, u"/.local/state"_s }[i]).toUtf8());
+        const QByteArray H = h.toUtf8();
+        write(home("/bin/umu-run"), "#!/bin/sh\nprintf '%s\\n' \"$WINEPREFIX|$*\" >> \"$HOME/umu.log\"\nsleep 8\n");
+
+        const QString heroic = h + "/.config/heroic"_L1, fern = h + "/Games/Heroic/FernHollow"_L1, bay = h + "/Games/Heroic/Lantern Bay"_L1;
+        write(fern + "/Binaries/Fern.exe"_L1, "MZ");
+        write(h + "/pfx/Fern/pfx/drive_c/x"_L1, "");
+        const QByteArray list = "{\"Fern\":{\"app_name\":\"Fern\",\"title\":\"Fern Hollow\",\"version\":\"1.0\",\"install_path\":\"" + fern.toUtf8()
+            + "\",\"platform\":\"Windows\",\"executable\":\"Binaries/Fern.exe\",\"launch_parameters\":\"\",\"save_path\":\"/theirs\",\"prereq_info\":{\"ids\":[\"x\"],\"name\":\"VC\",\"path\":\"prereq.exe\",\"args\":\"\"}},"
+              "\"FernDlc\":{\"app_name\":\"FernDlc\",\"title\":\"More\",\"is_dlc\":true,\"install_path\":\"" + fern.toUtf8() + "\"},"
+              "\"Gone\":{\"title\":\"Gone\",\"install_path\":\"/nowhere\"}}";
+        const QString theirs = heroic + "/legendaryConfig/legendary/installed.json"_L1;
+        write(theirs, list);
+        write(heroic + "/legendaryConfig/legendary/manifests/Fern_1.0.manifest"_L1, "m");
+        write(heroic + "/GamesConfig/Fern.json"_L1, "{\"Fern\":{\"winePrefix\":\"" + H + "/pfx/Fern\",\"enviromentOptions\":[{\"key\":\"A\",\"value\":\"b c\"}],"
+              "\"wrapperOptions\":[{\"exe\":\"wrap\",\"args\":\"-x\"}],\"launcherArgs\":\"-fast\"},\"version\":\"v0\"}");
+        write(heroic + "/store/timestamp.json"_L1, R"({"Fern":{"firstPlayed":"2025-01-01T10:00:00.000Z","lastPlayed":"2026-02-03T10:00:00.000Z","totalPlayed":90}})");
+        write(bay + "/goggame-1001.info"_L1, R"({"gameId":"1001","rootGameId":"1001","buildId":"4000","languages":["de-DE"],"playTasks":[]})");
+        write(heroic + "/gog_store/installed.json"_L1, "{\"installed\":[{\"appName\":\"1001\",\"install_path\":\"" + bay.toUtf8()
+              + "\",\"platform\":\"windows\",\"language\":\"de-DE\",\"installedDLCs\":[\"1002\"]}]}");
+        write(heroic + "/gogdlConfig/heroic_gogdl/manifests/1001"_L1, "gm");
+        write(heroic + "/gogdlConfig/heroic_gogdl/gog-support/1001/a/setup.exe"_L1, "s");
+        write(heroic + "/sideload_apps/library.json"_L1, "{\"games\":[{\"app_name\":\"side1\",\"title\":\"Tiny Tool\",\"install\":{\"executable\":\"" + H + "/tiny/tiny.exe\",\"platform\":\"Windows\"}}]}");
+        write(h + "/tiny/tiny.exe"_L1, "MZ");
+
+        const QString lutris = h + "/.local/share/lutris"_L1, mill = h + "/lutris/mill"_L1;
+        QDir().mkpath(lutris);
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(u"QSQLITE"_s, u"make"_s);
+            db.setDatabaseName(lutris + "/pga.db"_L1);
+            QVERIFY(db.open());
+            QSqlQuery q(db);
+            QVERIFY(q.exec(u"CREATE TABLE games (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, runner TEXT, directory TEXT, installed INTEGER, configpath TEXT, playtime REAL, lastplayed INTEGER)"_s));
+            const QString row = u"INSERT INTO games (name, runner, directory, installed, configpath, playtime, lastplayed) VALUES (%1)"_s;
+            QVERIFY(q.exec(row.arg("'Old Mill','wine','" + mill + "',1,'mill-1',2.5,1700000000"_L1)));
+            QVERIFY(q.exec(row.arg("'Native Thing','linux','" + h + "/native',1,'native-1',NULL,NULL"_L1)));
+            QVERIFY(q.exec(row.arg(u"'On Steam','steam','',1,'steam-1',1,1"_s)));
+            QVERIFY(q.exec(row.arg(u"'No File','wine','/nowhere',1,'nofile-1',1,1"_s)));
+            QVERIFY(q.exec(row.arg(u"'Removed','wine','/nowhere',0,'removed-1',1,1"_s)));
+        }
+        QSqlDatabase::removeDatabase(u"make"_s);
+        const QString root = mill + "/drive_c/GOG Games/Old Mill"_L1;
+        write(root + "/bin/mill.exe"_L1, "MZ");
+        write(root + "/goggame-1004.info"_L1, R"({"gameId":"1004","rootGameId":"1004","buildId":"7","languages":["en-US"],"playTasks":[]})");
+        write(mill + "/system.reg"_L1, "WINE REGISTRY Version 2\n\n#arch=win64\n");
+        write(h + "/.config/lutris/games/mill-1.yml"_L1, "game:\n  exe: drive_c/gog games/Old Mill/bin/mill.exe\n  prefix: " + mill.toUtf8() + "\nsystem:\n  env:\n    MILL: '1'\nwine: {}\n");
+        write(h + "/native/run.sh"_L1, "#!/bin/sh\n");
+        write(lutris + "/games/native-1.yml"_L1, "game:\n  args: -a\n  exe: " + H + "/native/run.sh\n");
+        write(h + "/.config/lutris/games/nofile-1.yml"_L1, "game:\n  exe: x.exe\n");
+
+        const QString bottle = h + "/.var/app/com.usebottles.bottles/data/bottles/bottles/Games"_L1;
+        write(bottle + "/drive_c/Puzzle/p.exe"_L1, "MZ");
+        write(bottle + "/system.reg"_L1, "WINE REGISTRY Version 2\n#arch=win32\n"); // of no use to Proton
+        write(bottle + "/bottle.yml"_L1, "Arch: win32\nExternal_Programs:\n  0f1e:\n    arguments: ''\n    executable: p.exe\n    name: Puzzle\n    path: " + bottle.toUtf8() + "/drive_c/Puzzle/p.exe\nName: Games\n");
+
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        Stores *s = lib.stores();
+        QSignalSpy failed(&lib, &Library::failed), message(&lib, &Library::message);
+        auto found = [&] {
+            QHash<QString, QVariantMap> out;
+            for (const QVariant &v : lib.findInstalled())
+                out.insert(v.toMap()[u"name"_s].toString(), v.toMap());
+            return out;
+        };
+        auto first = found();
+        QCOMPARE(QSet<QString>(first.keyBegin(), first.keyEnd()), QSet<QString>({ u"Fern Hollow"_s, u"Lantern Bay"_s, u"Tiny Tool"_s, u"Old Mill"_s, u"Native Thing"_s, u"Puzzle"_s }));
+        QVERIFY(first[u"Fern Hollow"_s][u"problem"_s].toString().contains("Sign in"_L1));
+        QVERIFY(first[u"Tiny Tool"_s][u"problem"_s].toString().isEmpty());
+        QVERIFY(!first[u"Puzzle"_s][u"keeps"_s].toBool());
+
+        QVERIFY(s->signIn(u"epic"_s, u"0123456789abcdef0123"_s));
+        QVERIFY(s->signIn(u"gog"_s, u"https://embed.gog.com/on_login_success?origin=client&code=abcdefgh12345678"_s));
+        QTRY_VERIFY(game(lib, "epic:Fern") && game(lib, "gog:1004") && game(lib, "gog:1001"));
+        QTRY_VERIFY(!s->accounts()[u"gog"_s].toMap()[u"listing"_s].toBool() && !s->accounts()[u"epic"_s].toMap()[u"listing"_s].toBool());
+        first = found();
+        QStringList keys;
+        for (const QVariantMap &f : std::as_const(first)) {
+            QVERIFY2(f[u"problem"_s].toString().isEmpty(), qPrintable(f[u"problem"_s].toString()));
+            keys << f[u"key"_s].toString();
+        }
+        failed.clear();
+        lib.importFound(keys);
+        QVERIFY2(failed.isEmpty(), qPrintable(text(failed)));
+        QCOMPARE(text(message), u"6 games were added"_s);
+        QCOMPARE(found().size(), 0);
+
+        const Game *g = game(lib, "epic:Fern");
+        QVERIFY(g->installed);
+        QCOMPARE(g->path, fern);
+        QCOMPARE(g->prefix, h + "/pfx/Fern/pfx"_L1);
+        QCOMPARE(g->options, u"A='b c' wrap -x %command% -fast"_s);
+        QCOMPARE(g->playtime, 5400);
+        QCOMPARE(g->lastPlayed, QDateTime(QDate(2026, 2, 3), QTime(10, 0), QTimeZone::UTC).toSecsSinceEpoch());
+        const QString mine = h + "/.config/pelihalli/epic"_L1;
+        const QJsonObject installed = QJsonDocument::fromJson(read(mine + "/installed.json"_L1)).object();
+        QCOMPARE(installed.keys(), QStringList({ u"Fern"_s, u"FernDlc"_s }));
+        QVERIFY(!installed[u"Fern"_s].toObject().contains("save_path"_L1));
+        QVERIFY(QFile::exists(mine + "/manifests/Fern_1.0.manifest"_L1));
+        QCOMPARE(read(theirs), list); // Heroic's own files are as they were
+
+        g = game(lib, "gog:1001");
+        QCOMPARE(g->path, bay);
+        QCOMPARE(g->version, u"4000"_s);
+        QCOMPARE(g->prefix, QString()); // Heroic had none for it
+        QCOMPARE(detailsOf(*g)[u"language"_s].toString(), u"de-DE"_s);
+        QVERIFY(QFile::exists(h + "/.config/pelihalli/gog/heroic_gogdl/manifests/1001"_L1));
+        QTRY_VERIFY(QFile::exists(h + "/.local/share/pelihalli/gog/support/1001/a/setup.exe"_L1));
+        QTRY_VERIFY(game(lib, "gog:1001")->hasUpdate());
+
+        g = game(lib, "gog:1004"); // Lutris had it as any Windows game
+        QCOMPARE(g->path, root);
+        QCOMPARE(g->prefix, mill);
+        QCOMPARE(g->options, u"MILL=1 %command%"_s);
+        QCOMPARE(g->playtime, 9000);
+        QVERIFY(QFile::exists(mill + "/.pelihalli-setup-gog-1004"_L1));
+
+        int own = 0;
+        for (const Game &o : lib.games()->games()) {
+            if (o.source != "own"_L1)
+                continue;
+            ++own;
+            if (o.name == "Native Thing"_L1)
+                QCOMPARE(o.options, u"-a"_s);
+            QCOMPARE(o.prefix, QString());
+        }
+        QCOMPARE(own, 3);
+
+        // It starts in the Windows folder it had, which isn't set up a second time
+        const QString log = h + "/umu.log"_L1;
+        lib.setOptions(u"epic:Fern"_s, u"-fast"_s);
+        lib.play(u"epic:Fern"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(read(log).contains("Fern.exe"), 9000);
+        QVERIFY2(read(log).contains((h + "/pfx/Fern/pfx|").toUtf8()), read(log));
+        QVERIFY(!read(log).contains("prereq"));
+        lib.stop(u"epic:Fern"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"epic:Fern"_s), QString(), 9000);
+
+        // Uninstalling takes the game, and leaves another launcher's Windows folder alone
+        s->uninstall(u"epic:Fern"_s);
+        QTRY_VERIFY(!game(lib, "epic:Fern")->installed);
+        QVERIFY(QFile::exists(h + "/pfx/Fern/pfx/drive_c/x"_L1));
+
+        // A folder chosen by hand. Without Epic's notes in it, its files are checked.
+        write(h + "/Else/Fern/Binaries/Fern.exe"_L1, "MZ");
+        failed.clear();
+        s->importFolder(u"epic:Fern"_s, h + "/tiny"_L1);
+        QTRY_COMPARE(failed.count(), 1);
+        QVERIFY(!game(lib, "epic:Fern")->installed);
+        s->importFolder(u"epic:Fern"_s, h + "/Else/Fern"_L1);
+        QTRY_VERIFY(game(lib, "epic:Fern")->installed);
+        QTRY_VERIFY(read(mine + "/calls.log"_L1).contains("repair Fern"));
+        QTRY_VERIFY(s->jobs().isEmpty());
+        QCOMPARE(game(lib, "epic:Fern")->path, h + "/Else/Fern"_L1);
+
+        // The numbers of the last download, for the list of finished ones
+        QVERIFY(s->history().first().toMap()[u"size"_s].toDouble() > 1e9);
+        const int past = int(s->history().size());
+        s->forget(u"epic:Fern"_s);
+        QVERIFY(s->history().size() < past);
+        s->signOut(u"epic"_s);
+        s->signOut(u"gog"_s);
+    }
+
     void fetchesPrograms()
     {
         if (QStandardPaths::findExecutable(u"python3"_s).isEmpty())

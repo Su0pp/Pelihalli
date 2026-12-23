@@ -87,13 +87,18 @@ void Saves::store(const QString &id, const QJsonObject &values)
 
 // When each folder was last the same on both sides. It's kept in the game's Windows folder, so
 // that a new Windows folder doesn't pass for one whose saves are known.
-QJsonObject Saves::marker(const QString &id) { return readJson(Library::prefixOf(id) + "/.pelihalli-saves"_L1); }
+QJsonObject Saves::marker(const QString &id) const
+{
+    const Game *g = m_games->find(id);
+    return g ? readJson(Library::markerOf(*g, u"saves"_s)) : QJsonObject();
+}
 
 void Saves::setMarker(const QString &id, const QString &place, qint64 time)
 {
     QJsonObject o = marker(id);
     o.insert(place, time);
-    writeJson(Library::prefixOf(id) + "/.pelihalli-saves"_L1, o);
+    if (const Game *g = m_games->find(id))
+        writeJson(Library::markerOf(*g, u"saves"_s), o);
 }
 
 bool Saves::supported(const Game &g) const
@@ -183,7 +188,7 @@ void Saves::findPlaces(const RunPtr &run, const std::function<void(const QString
         done(tr("The game is gone."));
         return;
     }
-    const QString prefix = Library::prefixOf(run->id), install = g->path;
+    const QString prefix = Library::prefixOf(*g), install = g->path;
     const QString lost = tr("It isn't clear where this game keeps its saves.");
     if (g->source == "epic"_L1) {
         const QString account = readJson(Stores::configFolder(u"epic"_s) + "/user.json"_L1).value("account_id"_L1).toString();
@@ -470,7 +475,7 @@ void Saves::begin(const QString &id, const QString &choice, bool quiet, const st
     }
     const Game *g = m_games->find(id);
     if (!g || !g->installed || !supported(*g) || !stored(id).value("on"_L1).toBool(true) || !m_stores->signedIn(g->source)
-        || !QFileInfo(Library::prefixOf(id) + "/drive_c"_L1).isDir()) { // no Windows folder yet, so not started yet either
+        || !QFileInfo(Library::prefixOf(*g) + "/drive_c"_L1).isDir()) { // no Windows folder yet, so not started yet either
         if (!quiet && g)
             emit failed(!m_stores->signedIn(g->source) ? tr("Sign in to the store first.") : tr("%1 has nothing to sync yet. Start it once first.").arg(g->name));
         done();

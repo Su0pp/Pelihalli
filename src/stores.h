@@ -33,12 +33,13 @@ class Stores : public QObject
     QML_ANONYMOUS
     // store → { state: "out" | "working" | "in", name, listing }
     Q_PROPERTY(QVariantMap accounts READ accounts NOTIFY accountsChanged)
-    // game id → { action: "install" | "update" | "repair" | "uninstall", step: "waiting" | "preparing" |
-    //             "downloading" | "checking" | "finishing" | "stopping", progress: 0–1, speed, left }
+    // game id → { action: "install" | "update" | "repair" | "import" | "uninstall", step: "waiting" | "preparing" |
+    //             "downloading" | "checking" | "finishing" | "stopping", progress: 0–1, left,
+    //             speed, peak, disk (bytes a second), done, total (bytes to download, 0 unknown) }
     Q_PROPERTY(QVariantMap jobs READ jobs NOTIFY jobsChanged)
     // The same jobs in order, the one being worked on first
     Q_PROPERTY(QStringList queue READ queue NOTIFY jobsChanged)
-    // What finished lately, newest first: [{ id, name, action, when, error }]
+    // What finished lately, newest first: [{ id, name, action, when, error, size }]
     Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
     // For the install window: { id, platform, state: "loading" | "ready" | "failed", error,
     //                           download, disk, dlc: [names], languages: [{ label, value }] }
@@ -78,6 +79,14 @@ public:
     Q_INVOKABLE void updateAll();
     Q_INVOKABLE void next(const QString &id); // puts a waiting job right after the current one
     Q_INVOKABLE void clearHistory();
+    Q_INVOKABLE void forget(const QString &id); // one line of it
+    // Takes over a game that's already on the disk, from wherever it was installed: the folder with
+    // the game in it. The first asks the store's program (Epic) or the files (GOG) what's there.
+    Q_INVOKABLE void importFolder(const QString &id, const QString &folder);
+    // From Heroic or Legendary itself, with everything it knows about the installation. `config` is
+    // Legendary's folder, or gogdl's. False when it can't; `error` says why.
+    bool adoptEpic(const QString &id, const QString &config, QString *error);
+    bool adoptGog(const QString &id, const QString &folder, const QString &config, const QString &language, bool dlc, QString *error);
     // Called before a game's folder goes, for the saves that may be in it
     std::function<void(const QString &id)> beforeRemoving;
     bool busy(const QString &id) const;
@@ -98,7 +107,7 @@ public:
     void prepare(const QString &id, const std::function<void(const Launch &launch, const QString &error)> &done);
 
     // Public for the tests
-    struct Progress { double part = -1; double speed = -1; int left = -1; };
+    struct Progress { double part = -1, speed = -1; int left = -1; double disk = -1, done = -1, total = -1; }; // speeds in MiB/s, sizes in MiB
     static QString codeIn(const QString &store, const QString &text, bool strict = false);
     static QList<Game> parseEpic(const QByteArray &json, bool *ok);
     static void applyEpicInstalled(QList<Game> &games, const QByteArray &installedJson);
@@ -107,6 +116,7 @@ public:
     static Launch epicLaunch(const QByteArray &json, QString *error);
     static Launch gogLaunch(const Game &game, const QByteArray &manifest, const QByteArray &redist, const QString &redistDir, const QString &supportDir, QString *error);
     static QString findPath(const QString &base, QString relative); // Windows paths don't mind upper and lower case
+    static QString gogBuild(const QString &folder, const QString &app); // which version is in a folder
     static bool safeToDelete(const QString &path);
     static QStringList splitArguments(const QString &line);
     static QString lastError(const QString &output); // what a program said went wrong, without addresses
@@ -130,7 +140,8 @@ private:
     {
         QString id, action, step = QStringLiteral("waiting");
         QStringList arguments;
-        double progress = 0, speed = 0;
+        double progress = 0, speed = 0, peak = 0, disk = 0; // MiB a second
+        double done = 0, total = 0, before = 0;             // MiB; `before` is of parts already finished
         int left = -1;
         QPointer<QProcess> process;
         bool cancelled = false;
@@ -175,6 +186,7 @@ private:
     void finish(const std::shared_ptr<Job> &job, const QString &error);
     void gogExtras(const std::shared_ptr<Job> &job); // what a Windows game needs besides itself
     void removeFolder(const QString &path);
+    void saveHistory();
     void remember(const Job &job, const QString &name, const QString &error);
     void edit(const QString &id, const std::function<void(Game &)> &change);
 

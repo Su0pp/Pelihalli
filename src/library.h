@@ -4,6 +4,7 @@
 #include "game.h"
 #include "online.h"
 #include "processes.h"
+#include "importer.h"
 #include "saves.h"
 #include "steam.h"
 #include "stores.h"
@@ -120,8 +121,10 @@ public:
     Online *online() { return &m_online; }
     Stores *stores() { return &m_stores; }
     Saves *saves() { return &m_saves; }
-    // A Windows game's own Windows folder
-    static QString prefixOf(const QString &id);
+    // A Windows game's own Windows folder, and a small file of ours in it. Other launchers let
+    // several games share one, so there the file is named after the game.
+    static QString prefixOf(const Game &game);
+    static QString markerOf(const Game &game, const QString &name);
     bool scanning() const { return m_scanning; }
     bool ready() const { return m_ready; }
     QString steamFolder() const { return m_steam.root; }
@@ -172,6 +175,12 @@ public:
     // Adds an own game, or changes it when `id` is given. Fields: path, name, options, cover.
     // Returns its id, or "" when the fields aren't usable.
     Q_INVOKABLE QString saveOwn(const QString &id, const QVariantMap &fields);
+    // Games installed with Heroic, Legendary, Lutris or Bottles that aren't here yet:
+    // [{ key, name, launcher, source, path, windows, keeps, problem }]. `keeps` is true when the
+    // Windows folder with its saves comes along; `problem` says why one can't be added.
+    Q_INVOKABLE QVariantList findInstalled();
+    // Adds the chosen ones from the last search. Nothing is moved or copied but notes about them.
+    Q_INVOKABLE void importFound(const QStringList &keys);
     Q_INVOKABLE void removeOwn(const QString &id);
     Q_INVOKABLE void openFolder(const QString &id);
     Q_INVOKABLE static QString nameFromPath(const QString &path);
@@ -221,6 +230,7 @@ private:
     bool m_scanning = false, m_scanAgain = false, m_ready = false, m_polling = false;
     int m_revision = 0;
 
+    QList<Importer::Found> m_found;
     QHash<QString, Session> m_sessions; // by game id
     QHash<QString, QString> m_preparing; // store games on their way: the session's token
     QHash<QString, qint64> m_starting;  // Steam games asked for, and when

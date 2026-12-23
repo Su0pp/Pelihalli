@@ -95,6 +95,8 @@ signals:
     void picturesChanged();
     void gridGamesChanged();
     void gridGameChosen(const QString &id, const QString &gridId, const QString &name);
+    // What Steam's store says some apps are: "game", "music" or something else
+    void typesReady(const QHash<QString, QString> &types); // id → type
     // A picture was saved; `chosen` when picked by hand. An empty path clears it.
     void pictureReady(const QString &id, const QString &kind, const QString &path, bool chosen);
     void message(const QString &text);
@@ -125,6 +127,7 @@ private:
     void changed() { ++m_revision; emit revisionChanged(); }
 
     // Steam's own pictures: app id → { cover, hero, logo } addresses
+    static QUrl browse(const QStringList &appIds, bool assets); // Steam's store, many apps at once
     void assets(const QStringList &appIds, const std::function<void(const QHash<QString, QHash<QString, QString>> &)> &done);
     void missingPictures(const QString &id, const QString &appId, const QStringList &kinds);
     void gridPictures(const QString &id, const QString &kind, int page, const std::function<void(int status, const QJsonObject &)> &done);
@@ -142,6 +145,7 @@ private:
     const GameModel *m_games;
     QNetworkAccessManager m_net;
     QHash<QString, Entry> m_info;
+    QSet<QString> m_asked;  // Steam apps whose type was asked for
     QSet<QString> m_tried;  // covers asked for since the start
     int m_revision = 0;
     QString m_gridKey, m_igdbId, m_igdbSecret, m_token;

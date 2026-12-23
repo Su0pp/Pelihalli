@@ -37,6 +37,7 @@ elif cmd in ("download", "update", "repair"):
         say(f"= Progress: {n * 2.5:.02f} {n * 50000000}/2000000000, Running for: 00:00:{n:02d}, ETA: 00:01:{40 - n:02d}")
         say(f"= Downloaded: {n * 22:.02f} MiB, Written: {n * 47:.02f} MiB")
         say(f" + Download\t- {30 + n % 5}.25 MiB/s (raw) / 80.00 MiB/s (decompressed)")
+        say(f" + Disk\t- {60 + n % 7}.50 MiB/s (write) / 0.00 MiB/s (read)")
         time.sleep(float(os.environ.get("STAND_IN_STEP", 0.02)))
     os.remove(resume)
     if windows:

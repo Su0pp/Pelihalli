@@ -1,4 +1,5 @@
 #include "../src/library.h"
+#include "../src/yaml.h"
 #include "../src/nav.h"
 #include "../src/appinfo.h"
 #include "../src/calibration.h"
@@ -196,7 +197,8 @@ private slots:
     void kinds()
     {
         QList<Game> games;
-        for (const char *line : { "1|Aria", "2|Aria Soundtrack", "3|Ghost OST", "4|Lost Coast", "5|Blender", "6|Proton 9.0", "7|Named Soundtrack The Game" }) {
+        for (const char *line : { "1|Aria", "2|Aria Soundtrack", "3|Ghost OST", "4|Lost Coast", "5|Blender", "6|Proton 9.0", "7|Named Soundtrack The Game",
+                                "8|The Dota 2 Remixes EP", "9|Mafia: Definitive Edition - Official Score", "10|Circles EP: Frostpunk Edition", "11|Sam EP 2", "12|In the music folder", "13|Final Score" }) {
             Game g;
             g.sourceId = QString::fromLatin1(line).section(u'|', 0, 0);
             g.name = QString::fromLatin1(line).section(u'|', 1);
@@ -204,13 +206,16 @@ private slots:
         }
         games[3].kind = u"tool"_s;
         games[3].kindOwn = true; // moved by hand
+        games[11].kind = u"soundtrack"_s;
+        games[11].installed = true;
         write(m_steam + "/appcache/appinfo.vdf"_L1, appInfo(29, { { "1", "Aria", "Music" }, { "4", "Lost Coast", "Game" },
-                                                                 { "5", "Blender", "Application" }, { "7", "Named", "game" } }));
+                                                                 { "5", "Blender", "Application" }, { "7", "Named", "game" }, { "10", "Circles", "DLC" }, { "12", "x", "DLC" } }));
         Steam::applyKind(games, m_steam);
         QStringList kinds;
         for (const Game &g : games)
             kinds << g.kind;
-        QCOMPARE(kinds, QStringList({ u"soundtrack"_s, u"soundtrack"_s, u"soundtrack"_s, u"tool"_s, u"tool"_s, u"tool"_s, u"game"_s }));
+        QCOMPARE(kinds, QStringList({ u"soundtrack"_s, u"soundtrack"_s, u"soundtrack"_s, u"tool"_s, u"tool"_s, u"tool"_s, u"game"_s,
+                                       u"soundtrack"_s, u"soundtrack"_s, u"soundtrack"_s, u"game"_s, u"soundtrack"_s, u"game"_s }));
     }
 
     // A library made by the first version opens with everything in it.
@@ -242,6 +247,41 @@ private slots:
             QVERIFY(db.save(games.first()));
             QCOMPARE(db.games().first(), games.first());
         }
+    }
+
+    void yaml()
+    {
+        const QVariantMap y = Yaml::parse(uR"(# a comment
+game:
+  args: -windowed 'two words' --name="a: b" and so on until the line gets too long
+    and goes on here
+  exe: drive_c/Games/It's here/game.exe
+  prefix: '/home/me/it''s: a #folder'
+  launch_configs:
+  - exe: other.exe
+    name: Other
+  - plain
+script: null
+system:
+  env:
+    DXVK_HUD: fps
+    "WINE\x44LL": "a\tb\u00e4 \
+      c"
+  flags: {}
+last: 'wrapped
+  text'
+)"_s);
+        const QVariantMap game = y[u"game"_s].toMap();
+        QCOMPARE(game[u"args"_s].toString(), u"-windowed 'two words' --name=\"a: b\" and so on until the line gets too long and goes on here"_s);
+        QCOMPARE(game[u"exe"_s].toString(), u"drive_c/Games/It's here/game.exe"_s);
+        QCOMPARE(game[u"prefix"_s].toString(), u"/home/me/it's: a #folder"_s);
+        QCOMPARE(game[u"launch_configs"_s].toList().value(0).toMap()[u"name"_s].toString(), u"Other"_s);
+        QCOMPARE(game[u"launch_configs"_s].toList().value(1).toString(), u"plain"_s);
+        QCOMPARE(y[u"system"_s].toMap()[u"env"_s].toMap()[u"DXVK_HUD"_s].toString(), u"fps"_s);
+        QCOMPARE(y[u"system"_s].toMap()[u"env"_s].toMap()[u"WINEDLL"_s].toString(), u"a\tb\u00e4 c"_s);
+        QCOMPARE(y[u"last"_s].toString(), u"wrapped text"_s);
+        for (const QString &odd : { u"a:\n\tb"_s, u"'"_s, u"- - -\n -"_s, u"a: \"\\"_s, u": :\n  :"_s, u"a:\n  - b:\n c"_s })
+            Yaml::parse(odd); // comes back at all
     }
 
     // ---- Calibration
@@ -362,6 +402,8 @@ private slots:
                     out = R"({"367520":{"success":false}})";
                 else if (path.startsWith("/store/api/storesearch"))
                     out = path.contains("Half") ? R"({"total":2,"items":[{"type":"app","name":"Half-Life 2","id":220},{"type":"app","name":"Half-Life®","id":70}]})" : R"({"total":0,"items":[]})";
+                else if (path.startsWith("/steam/IStoreBrowseService") && path.contains("include_assets%22%3Afalse"))
+                    out = R"({"response":{"store_items":[{"appid":620,"success":1},{"appid":367520,"success":1,"type":11}]}})";
                 else if (path.startsWith("/steam/IStoreBrowseService"))
                     out = R"({"response":{"store_items":[{"appid":70,"assets":{"asset_url_format":"steam/apps/70/${FILENAME}?t=1",
                           "library_capsule":"abc/library_capsule.jpg","library_hero":"library_hero.jpg"}}]}})";
@@ -405,6 +447,13 @@ private slots:
             QTRY_VERIFY(game(lib, id)->foundCover.startsWith(folder));
             QTRY_VERIFY(!game(lib, id)->foundHero.isEmpty());
             QVERIFY(QFile::exists(game(lib, id)->foundCover));
+
+            // What Steam's list on the disk doesn't know, its store does; a scan keeps it
+            QTRY_COMPARE(game(lib, u"steam:367520"_s)->kind, u"soundtrack"_s);
+            QCOMPARE(game(lib, u"steam:620"_s)->kind, u"game"_s);
+            lib.rescan();
+            QTRY_VERIFY(!lib.scanning());
+            QCOMPARE(game(lib, u"steam:367520"_s)->kind, u"soundtrack"_s);
 
             // Keys are tried before they're kept
             o->setGridKey(u"wrong"_s);

@@ -65,12 +65,14 @@ elif cmd in ("install", "repair"):
     resume = os.path.join(cfg, "tmp", app + ".resume"); os.makedirs(os.path.dirname(resume), exist_ok=True)
     start = int(open(resume).read()) if os.path.exists(resume) else 0
     say("INFO", f'Preparing download for "{g["app_title"]}" ({app})...')
+    say("INFO", "Download size: 1536.00 MiB (Compression savings: 50.0%)"); say("INFO", "Install size: 3072.00 MiB")
     try:
         for n in range(start, 41):
             open(os.path.join(root, "data.pak"), "w").write("x" * n); open(resume, "w").write(str(n))
             say("INFO", f"= Progress: {n * 2.5:.02f}% ({n}/40), Running for 00:00:{n:02d}, ETA: 00:01:{40 - n:02d}", "DLManager")
             say("INFO", f" - Downloaded: {n * 38.4:.02f} MiB, Written: {n * 76.8:.02f} MiB", "DLManager")
             say("INFO", f" + Download\t- {20 + n % 7}.50 MiB/s (raw) / 60.00 MiB/s (decompressed)", "DLManager")
+            say("INFO", f" + Disk\t- {50 + n % 5}.00 MiB/s (write) / 0.00 MiB/s (read)", "DLManager")
             time.sleep(float(os.environ.get("STAND_IN_STEP", 0.02)))
     except KeyboardInterrupt:
         say("WARNING", "Immediate exit requested!", "DLManager"); sys.exit(1)
@@ -81,6 +83,13 @@ elif cmd in ("install", "repair"):
                           can_run_offline=True, launch_parameters="-nosplash", prereq_info=dict(ids=["x"], name="VC", path="prereq.exe", args='/quiet "/log file"'))
     save("installed.json", installed)
     say("INFO", "Finished installation process in 3.00 seconds.")
+elif cmd == "import":
+    app, root = args[1], args[2]
+    g = next(x for x in games if x["app_name"] == app)
+    if not os.path.exists(os.path.join(root, "Binaries", "Fern.exe")): say("ERROR", f'Game executable could not be found at "{root}", please verify that the path is correct.'); sys.exit(0)
+    notes = os.path.isdir(os.path.join(root, ".egstore"))
+    installed[app] = dict(app_name=app, title=g["app_title"], version=newest, install_path=root, install_size=3221225472, platform="Windows", executable="Binaries/Fern.exe", needs_verification=not notes, launch_parameters="")
+    save("installed.json", installed); say("INFO", "Game has been imported.")
 elif cmd == "sync-saves":
     # The cloud is the folder cloud/<game>, with the time of its save in cloud/<game>.time
     import shutil

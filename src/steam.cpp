@@ -118,6 +118,8 @@ QList<Game> Steam::installedGames(const QString &root, const User &user)
             g.installed = true;
             g.size = app.number(u"SizeOnDisk");
             g.lastPlayed = app.number(u"LastPlayed");
+            if (installDir(folder, g.sourceId).startsWith(folder + "/music/"_L1))
+                g.kind = u"soundtrack"_s;
             applyPictures(g, root, user);
             games << g;
         }
@@ -141,12 +143,16 @@ void Steam::applyKind(QList<Game> &games, const QString &root)
         readFrom = file.filePath();
         readAt = file.lastModified();
     }
-    static const QRegularExpression soundtrack(u"\\b(soundtrack|OST)\\b"_s, QRegularExpression::CaseInsensitiveOption);
+    // "EP" is a record, "EP 2" an episode
+    static const QRegularExpression soundtrack(u"\\b(?i:soundtrack|OST|(official|original|game) score)\\b|\\bEP\\b(?!\\W*\\d)"_s);
     for (Game &g : games) {
         if (g.kindOwn)
             continue;
         const QString type = apps.value(g.sourceId).type;
-        if (type == "music"_L1 || (type.isEmpty() && soundtrack.match(g.name).hasMatch()))
+        // Older soundtracks were sold as add-ons, and some still go by that here
+        if (g.kind == "soundtrack"_L1 && g.installed && type != "game"_L1)
+            continue; // it's in Steam's music folder
+        if (type == "music"_L1 || ((type.isEmpty() || type == "dlc"_L1) && soundtrack.match(g.name).hasMatch()))
             g.kind = u"soundtrack"_s;
         else if (type == "tool"_L1 || type == "application"_L1 || type == "config"_L1 || isTool(g.sourceId, g.name))
             g.kind = u"tool"_s;

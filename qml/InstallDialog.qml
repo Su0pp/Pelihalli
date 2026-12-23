@@ -99,6 +99,12 @@ Dialog {
         color: Theme.yellow
         text: qsTr("Windows games run with Proton through umu-launcher, which isn't installed. The game can be installed now, but not played before that.")
     }
+    Button {
+        kind: "text"
+        icon: Icons.disk
+        text: qsTr("It's already on this computer…")
+        onClicked: root.picker.pickFolder(qsTr("The folder %1 is in").arg(root.game.name ?? ""), folder.text, p => { root.close(); Library.stores.importFolder(root.gameId, p) })
+    }
     Row {
         anchors.right: parent.right
         spacing: 8

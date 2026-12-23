@@ -95,8 +95,8 @@ private:
     bool supported(const Game &game) const;
     QJsonObject stored(const QString &id) const;
     void store(const QString &id, const QJsonObject &values);
-    static QJsonObject marker(const QString &id);
-    static void setMarker(const QString &id, const QString &place, qint64 time);
+    QJsonObject marker(const QString &id) const;
+    void setMarker(const QString &id, const QString &place, qint64 time);
 
     void begin(const QString &id, const QString &choice, bool quiet, const std::function<void()> &done);
     void findPlaces(const RunPtr &run, const std::function<void(const QString &error)> &done);

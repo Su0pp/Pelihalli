@@ -96,18 +96,21 @@ QtObject {
         return s.busy ? Icons.cloudSync : !s.on ? Icons.cloudOff : s.state === "synced" ? Icons.cloudCheck : s.state === "failed" || s.state === "ask" ? Icons.cloudAlert : Icons.cloud
     }
     // What a store is doing with a game, from Library.stores.jobs
+    function timeLeft(secs) {
+        return secs < 0 ? "" : secs < 60 ? qsTr("less than a minute left") : secs < 5400 ? qsTr("%1 min left").arg(Math.round(secs / 60))
+             : qsTr("%1 h left").arg((secs / 3600).toLocaleString(Qt.locale(), "f", 1))
+    }
     function jobText(job, long) {
         const percent = Math.floor(job.progress * 100)
         if (job.step === "waiting") return qsTr("Waiting for its turn")
         if (job.step === "stopping") return qsTr("Stopping…")
         if (job.action === "uninstall") return qsTr("Uninstalling…")
+        if (job.action === "import") return qsTr("Looking at its files…")
         if (job.step === "preparing") return qsTr("Preparing…")
         if (job.step === "finishing") return qsTr("Fetching what it needs…")
         if (job.step === "checking") return qsTr("Checking files, %1 %").arg(percent)
         if (!long) return qsTr("Downloading, %1 %").arg(percent)
-        const left = job.left < 0 ? "" : job.left < 60 ? qsTr("less than a minute left") : job.left < 5400 ? qsTr("%1 min left").arg(Math.round(job.left / 60))
-                   : qsTr("%1 h left").arg((job.left / 3600).toLocaleString(Qt.locale(), "f", 1))
-        return [qsTr("Downloading, %1 %").arg(percent), job.speed > 0 ? qsTr("%1/s").arg(Qt.locale().formattedDataSize(job.speed, 1)) : "", left].filter(t => t).join("  ·  ")
+        return [qsTr("Downloading, %1 %").arg(percent), job.speed > 0 ? qsTr("%1/s").arg(Qt.locale().formattedDataSize(job.speed, 1)) : "", timeLeft(job.left)].filter(t => t).join("  ·  ")
     }
 
     // "Not played", "35 min", "12.4 h", "1 204 h"

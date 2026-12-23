@@ -167,6 +167,7 @@ Window {
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
                 visible: win.page === 5
                 onSetUpPad: padSetup.begin()
+                onFindInstalled: importDialog.ask()
                 onSignIn: store => signIn.begin(store)
             }
             DownloadsPage {
@@ -305,6 +306,7 @@ Window {
     GridGameDialog { id: gridGames; onChosen: artDialog.reload() }
     SignInDialog { id: signIn }
     InstallDialog { id: installDialog; picker: files }
+    ImportDialog { id: importDialog }
     OptionsDialog { id: optionsDialog }
     SavesDialog { id: savesDialog }
     SavesQuestion { id: savesQuestion }

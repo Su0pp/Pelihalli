@@ -10,6 +10,7 @@ Flickable {
     WheelScroll { flickable: page }
 
     signal setUpPad()
+    signal findInstalled()
     signal signIn(string store)
 
     function reset() { contentY = 0 }
@@ -169,6 +170,11 @@ Flickable {
                 title: qsTr("Show hidden games")
                 description: qsTr("Dimmed, among the others. Hide a game from its menu.")
                 Switch { checked: Settings.showHidden; onToggled: Settings.showHidden = !Settings.showHidden }
+            }
+            SettingRow {
+                title: qsTr("Games from other launchers")
+                description: qsTr("Adds what's already installed with Heroic, Legendary, Rare, Lutris or Bottles, without downloading it again.")
+                Button { icon: Icons.search; text: qsTr("Look for games"); onClicked: page.findInstalled() }
             }
         }
 
