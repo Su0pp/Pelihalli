@@ -22,6 +22,8 @@ class Settings : public QObject
     // Whether info and pictures are looked up on the internet
     Q_PROPERTY(bool online READ online WRITE setOnline NOTIFY changed)
     Q_PROPERTY(bool showHidden READ showHidden WRITE setShowHidden NOTIFY changed)
+    // Whether copies of a game from different stores are shown as one
+    Q_PROPERTY(bool mergeCopies READ mergeCopies WRITE setMergeCopies NOTIFY changed)
     Q_PROPERTY(bool startFullscreen READ startFullscreen WRITE setStartFullscreen NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
@@ -42,6 +44,8 @@ public:
     void setOnline(bool v) { set("online", v); }
     bool showHidden() const { return get("showHidden", false).toBool(); }
     void setShowHidden(bool v) { set("showHidden", v); }
+    bool mergeCopies() const { return get("mergeCopies", true).toBool(); }
+    void setMergeCopies(bool v) { set("mergeCopies", v); }
     bool startFullscreen() const { return get("startFullscreen", false).toBool(); }
     void setStartFullscreen(bool v) { set("startFullscreen", v); }
     QString version() const { return QStringLiteral(PROJECT_VERSION_STRING); }

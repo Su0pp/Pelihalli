@@ -10,6 +10,9 @@
 #include <QSqlQuery>
 
 #include <QBuffer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QDir>
 #include <QImage>
 #include <QProcess>
@@ -360,6 +363,7 @@ last: 'wrapped
     void plainNames()
     {
         QCOMPARE(Online::plainName(u"Portal™ 2"_s), Online::plainName(u"PORTAL 2"_s));
+        QCOMPARE(Online::plainName(u"Batman™"_s), Online::plainName(u"Batman"_s));
         QCOMPARE(Online::plainName(u"NieR:Automata"_s), Online::plainName(u"nier automata"_s));
         QVERIFY(Online::plainName(u"Portal 2"_s) != Online::plainName(u"Portal"_s));
         QCOMPARE(Online::plainName(u"原神"_s), u"原神"_s);
@@ -400,10 +404,12 @@ last: 'wrapped
                           "metacritic":{"score":96},"screenshots":[{"id":0,"path_thumbnail":"t.jpg","path_full":"f.jpg"}]}}})";
                 else if (path.startsWith("/store/api/appdetails"))
                     out = R"({"367520":{"success":false}})";
+                else if (path.startsWith("/store/tagdata"))
+                    out = R"([{"tagid":19,"name":"Action"},{"tagid":122,"name":"RPG"}])";
                 else if (path.startsWith("/store/api/storesearch"))
                     out = path.contains("Half") ? R"({"total":2,"items":[{"type":"app","name":"Half-Life 2","id":220},{"type":"app","name":"Half-Life®","id":70}]})" : R"({"total":0,"items":[]})";
                 else if (path.startsWith("/steam/IStoreBrowseService") && path.contains("include_assets%22%3Afalse"))
-                    out = R"({"response":{"store_items":[{"appid":620,"success":1},{"appid":367520,"success":1,"type":11}]}})";
+                    out = R"({"response":{"store_items":[{"appid":620,"success":1,"tagids":[19]},{"appid":367520,"success":1,"type":11},{"appid":70,"success":1,"tags":[{"tagid":122,"weight":9},{"tagid":5,"weight":8},{"tagid":19,"weight":7}]}]}})";
                 else if (path.startsWith("/steam/IStoreBrowseService"))
                     out = R"({"response":{"store_items":[{"appid":70,"assets":{"asset_url_format":"steam/apps/70/${FILENAME}?t=1",
                           "library_capsule":"abc/library_capsule.jpg","library_hero":"library_hero.jpg"}}]}})";
@@ -454,6 +460,9 @@ last: 'wrapped
             lib.rescan();
             QTRY_VERIFY(!lib.scanning());
             QCOMPARE(game(lib, u"steam:367520"_s)->kind, u"soundtrack"_s);
+
+            QTRY_COMPARE(o->tags(id), (QStringList{ u"RPG"_s, u"Action"_s }));
+            QCOMPARE(o->tags(u"steam:620"_s), QStringList{ u"Action"_s });
 
             // Keys are tried before they're kept
             o->setGridKey(u"wrong"_s);
@@ -550,7 +559,8 @@ last: 'wrapped
             lib.online()->open(u"steam:367520"_s);
             QTest::qWait(300);
             for (const QByteArray &a : asked)
-                QVERIFY2(!a.startsWith("/store") && !a.startsWith("/igdb"), a);
+                if (!a.contains("tagdata") && !a.contains("term=Zed") && !a.contains("term=Old")) // tags still come in
+                    QVERIFY2(!a.startsWith("/store") && !a.startsWith("/igdb"), a);
             // Turned off, even a new game stays unknown
             QSettings().setValue(u"online"_s, false);
             asked.clear();
@@ -891,6 +901,224 @@ last: 'wrapped
         QCOMPARE(ids(), u"b"_s);
     }
 
+    void copies()
+    {
+        GameModel model;
+        auto add = [&](const char *id, const char *name, qint64 played, bool installed = false) {
+            Game g;
+            g.id = QLatin1String(id); g.source = g.id.section(u':', 0, 0); g.sourceId = g.id.section(u':', 1);
+            g.name = QLatin1String(name); g.playtime = played; g.lastPlayed = played; g.installed = installed;
+            model.put(g);
+        };
+        auto change = [&](const char *id, auto edit) { Game g = *model.find(QLatin1String(id)); edit(g); model.put(g); };
+        GameFilter f;
+        f.setOrder(u"name"_s);
+        f.setSourceModel(&model);
+        auto ids = [&] { QStringList s; for (int i = 0; i < f.count(); ++i) s += f.idAt(i); return s.join(u' '); };
+        add("steam:1", "Control", 50);
+        add("gog:9", "CONTROL", 20);
+        add("steam:2", "Prey", 5);
+        add("steam:3", "Prey", 5);
+        add("epic:p", "Prey", 5);
+        // One entry with the time of both. Two Preys on Steam: which one is Epic's is anyone's guess
+        QCOMPARE(ids(), u"steam:1 steam:2 steam:3 epic:p"_s);
+        QCOMPARE(model.lead(u"gog:9"_s), u"steam:1"_s);
+        QCOMPARE(f.index(f.rowOf(u"steam:1"_s), 0).data(GameModel::PlaytimeRole).toInt(), 70);
+        QCOMPARE(f.index(f.rowOf(u"steam:1"_s), 0).data(GameModel::CopiesRole).toInt(), 2);
+        // The installed one takes over, unless one was chosen
+        change("gog:9", [](Game &g) { g.installed = true; g.path = u"/x"_s; });
+        QCOMPARE(model.lead(u"steam:1"_s), u"gog:9"_s);
+        QCOMPARE(f.rowOf(u"steam:1"_s), -1);
+        change("steam:1", [](Game &g) { g.preferred = true; });
+        QCOMPARE(model.lead(u"gog:9"_s), u"steam:1"_s);
+        f.setView(u"installed"_s);
+        QCOMPARE(ids(), u"steam:1"_s);
+        f.setView(u"all"_s);
+        f.setSource(u"gog"_s);
+        QCOMPARE(ids(), u"steam:1"_s);
+        f.setSource({});
+        // A running copy shows on the one that's visible
+        model.setState(u"gog:9"_s, u"running"_s);
+        QCOMPARE(f.index(f.rowOf(u"steam:1"_s), 0).data(GameModel::StateRole).toString(), u"running"_s);
+        model.setState(u"gog:9"_s, {});
+        // A picture chosen for one counts for all
+        change("gog:9", [](Game &g) { g.chosenCover = u"/mine.png"_s; });
+        QCOMPARE(f.index(f.rowOf(u"steam:1"_s), 0).data(GameModel::CoverRole).toString(), u"/mine.png"_s);
+        // Hiding only one leaves the other
+        change("steam:1", [](Game &g) { g.hidden = true; });
+        QCOMPARE(model.lead(u"steam:1"_s), u"gog:9"_s);
+        QVERIFY(f.rowOf(u"gog:9"_s) >= 0);
+        change("steam:1", [](Game &g) { g.hidden = false; });
+        // Apart, and joined by hand under different names
+        change("gog:9", [](Game &g) { g.merge = u"-"_s; });
+        QCOMPARE(f.count(), 5);
+        QCOMPARE(model.copies(u"steam:1"_s), QStringList{ u"steam:1"_s });
+        change("steam:3", [](Game &g) { g.merge = u"k"_s; });
+        change("epic:p", [](Game &g) { g.merge = u"k"_s; });
+        QCOMPARE(model.copies(u"epic:p"_s), (QStringList{ u"steam:3"_s, u"epic:p"_s }));
+        QCOMPARE(f.count(), 4);
+        // No longer owned there: nothing left to take together
+        change("epic:p", [](Game &g) { g.absent = true; });
+        QCOMPARE(model.copies(u"steam:3"_s).size(), 1);
+        change("gog:9", [](Game &g) { g.merge.clear(); });
+        QCOMPARE(model.copies(u"gog:9"_s).size(), 2);
+        model.setMerging(false);
+        QCOMPARE(model.copies(u"gog:9"_s).size(), 1);
+        model.setMerging(true);
+        model.remove(u"gog:9"_s);
+        QCOMPARE(model.copies(u"steam:1"_s), QStringList{ u"steam:1"_s });
+        QVERIFY(f.rowOf(u"steam:1"_s) >= 0);
+    }
+
+    void collections()
+    {
+        QTemporaryDir dir;
+        const QString file = dir.path() + "/c.db"_L1;
+        QString byHand, byRule;
+        GameModel model;
+        auto add = [&](const char *id, const char *name, qint64 played, bool installed) {
+            Game g;
+            g.id = QLatin1String(id); g.source = g.id.section(u':', 0, 0); g.name = QLatin1String(name); g.playtime = played; g.installed = installed;
+            model.put(g);
+        };
+        add("steam:220", "Half-Life 2", 9000, true);
+        add("gog:5", "Half-Life 2", 0, false);
+        add("steam:620", "Portal 2", 0, false);
+        add("epic:a", "Alan Wake", 600, false);
+        {
+            Database db;
+            QVERIFY(db.open(file));
+            QVERIFY(db.saveTags({ { u"steam:220"_s, { u"FPS"_s, u"Classic"_s } }, { u"steam:620"_s, { u"Puzzle"_s, u"FPS"_s } }, { u"epic:a"_s, {} } }));
+            Online online(&db, &model);
+            online.load();
+            Collections c(&db, &model, &online);
+            c.load();
+            QCOMPARE(c.create(u"  "_s), QString());
+            byHand = c.create(u" Best "_s);
+            byRule = c.create(u"Shooters"_s, { { u"tags"_s, QStringList{ u"FPS"_s } } });
+            c.put(byHand, { u"gog:5"_s, u"epic:a"_s, u"steam:99"_s }, true);
+            // Kept for the game, whichever copy is shown
+            QCOMPARE(c.games(byHand), (QStringList{ u"steam:220"_s, u"epic:a"_s }));
+            QVERIFY(c.has(byHand, u"steam:220"_s));
+            c.put(byHand, { u"steam:220"_s }, false);
+            QVERIFY(!c.has(byHand, u"gog:5"_s));
+            QCOMPARE(c.games(byRule), (QStringList{ u"steam:220"_s, u"steam:620"_s }));
+            QCOMPARE(c.countFor({}), 3);
+            QCOMPARE(c.countFor({ { u"source"_s, u"gog"_s } }), 1);
+            QCOMPARE(c.countFor({ { u"played"_s, u"never"_s } }), 1);
+            QCOMPARE(c.countFor({ { u"played"_s, u"little"_s } }), 1);
+            QCOMPARE(c.countFor({ { u"played"_s, u"yes"_s }, { u"installed"_s, false } }), 1);
+            QCOMPARE(c.countFor({ { u"tags"_s, QStringList{ u"FPS"_s } }, { u"played"_s, u"never"_s } }), 1);
+            QCOMPARE(c.tags().first().toMap().value(u"name"_s).toString(), u"FPS"_s);
+            QCOMPARE(c.tags().first().toMap().value(u"count"_s).toInt(), 2);
+            QCOMPARE(c.summary(byRule).value(u"count"_s).toInt(), 2);
+            c.move(byRule, -1);
+            c.move(byRule, -1);
+
+            const QString cloud = dir.path() + "/userdata/7/config/cloudstorage"_L1;
+            QVERIFY(QDir().mkpath(cloud));
+            QFile f(cloud + "/cloud-storage-namespace-1.json"_L1);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            auto entry = [](const char *key, const QJsonObject &value, bool gone = false) {
+                return QJsonArray{ "user-collections."_L1 + QLatin1String(key), QJsonObject{ { u"is_deleted"_s, gone }, { u"value"_s, QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact)) } } };
+            };
+            const QJsonArray some{ 620, 12345 };
+            f.write(QJsonDocument(QJsonArray{ QJsonArray{ u"showcases"_s, QJsonObject{ { u"value"_s, u"[1]"_s } } }, 5,
+                entry("uc-1", { { u"name"_s, u"From Steam"_s }, { u"added"_s, some } }), entry("favorite", { { u"name"_s, u"Favorites"_s }, { u"added"_s, some } }),
+                entry("uc-2", { { u"name"_s, u"Gone"_s }, { u"added"_s, some } }, true), entry("uc-3", {}) }).toJson());
+            f.close();
+            QCOMPARE(c.inSteam(dir.path(), u"7"_s).size(), 1);
+            QCOMPARE(c.takeFromSteam(dir.path(), u"7"_s), 1);
+            QCOMPARE(c.takeFromSteam(dir.path(), u"7"_s), 1); // nothing twice
+            QCOMPARE(c.list().size(), 3);
+            QCOMPARE(c.games(u"steam-uc-1"_s), QStringList{ u"steam:620"_s });
+            c.remove(u"steam-uc-1"_s);
+        }
+        Database db;
+        QVERIFY(db.open(file));
+        Online online(&db, &model);
+        online.load();
+        Collections c(&db, &model, &online);
+        c.load();
+        QCOMPARE(c.list().size(), 2);
+        QCOMPARE(c.list().first().toMap().value(u"id"_s).toString(), byRule);
+        QCOMPARE(c.list().last().toMap().value(u"name"_s).toString(), u"Best"_s);
+        QCOMPARE(c.games(byHand), QStringList{ u"epic:a"_s });
+    }
+
+    // Everything is worked out again whenever a game changes, so it has to be quick
+    void manyGames()
+    {
+        GameModel model;
+        GameFilter f;
+        f.setSourceModel(&model);
+        Database db;
+        QVERIFY(db.open(u":memory:"_s));
+        QHash<QString, QStringList> tags;
+        QElapsedTimer t;
+        t.start();
+        for (int i = 0; i < 2000; ++i) {
+            Game g;
+            g.source = i % 4 ? u"steam"_s : u"epic"_s; g.id = g.source + u':' + QString::number(i);
+            g.name = u"Some Game™ %1"_s.arg(i % 4 ? i : i + 1); g.playtime = i; g.lastPlayed = i;
+            tags.insert(g.id, { u"RPG"_s, u"Tag %1"_s.arg(i % 50) });
+            model.put(g);
+        }
+        QCOMPARE(f.count(), 1500);
+        const qint64 filled = t.restart();
+        QVERIFY(db.saveTags(tags));
+        Online online(&db, &model);
+        online.load();
+        Collections c(&db, &model, &online);
+        const QString id = c.create(u"x"_s, { { u"tags"_s, QStringList{ u"RPG"_s } } });
+        t.restart();
+        QCOMPARE(c.summary(id).value(u"count"_s).toInt(), 1500);
+        const qint64 summed = t.restart();
+        QCOMPARE(c.tags().size(), 51);
+        const qint64 counted = t.elapsed();
+        qInfo() << "filled" << filled << "ms, collection" << summed << "ms, tags" << counted << "ms";
+        QVERIFY(filled < 3000 && summed < 300 && counted < 300);
+    }
+
+    void gameMode()
+    {
+        QTemporaryDir dir;
+        auto process = [&](int pid, int parent) {
+            QDir().mkpath(dir.path() + u'/' + QString::number(pid));
+            QFile f(dir.path() + u'/' + QString::number(pid) + "/stat"_L1);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QByteArray::number(pid) + " (a) b (c) S " + QByteArray::number(parent) + " 1 1 0");
+        };
+        process(50, 1); process(20, 50); process(30, 20); process(70, 1);
+        QCOMPARE(GameMode::outermost({ 20, 30, 50 }, dir.path()), 50);
+        QCOMPARE(GameMode::outermost({ 20, 30, 50, 70 }, dir.path()), 50);
+        QCOMPARE(GameMode::outermost({}, dir.path()), 0);
+
+        // A stand-in for NewShell that writes down what it's told
+        const QString log = dir.path() + "/log"_L1;
+        QFile shell(dir.path() + "/NewShell"_L1);
+        QVERIFY(shell.open(QIODevice::WriteOnly));
+        shell.write("#!/bin/sh\necho $* >> " + log.toUtf8() + "\n");
+        shell.close();
+        shell.setPermissions(shell.permissions() | QFile::ExeOwner);
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", dir.path().toUtf8() + ':' + path);
+        auto told = [&] { QFile f(log); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        const qint64 me = QCoreApplication::applicationPid();
+        const QByteArray line = "game-mode hold " + QByteArray::number(me) + "\n";
+        GameMode mode;
+        QVERIFY(mode.enabled());
+        mode.follow({ { u"a"_s, { me } } });
+        QTRY_COMPARE(told(), line);
+        mode.follow({ { u"a"_s, { me } } }); // the same game: once is enough
+        mode.follow({});
+        QTest::qWait(150);
+        QCOMPARE(told(), line);
+        mode.follow({ { u"a"_s, { me } } });
+        QTRY_COMPARE(told(), line + line);
+        qputenv("PATH", path);
+    }
+
     void nearest()
     {
         // . 0 1
@@ -902,6 +1130,9 @@ last: 'wrapped
         QCOMPARE(Nav::nearest(r[0], r, Qt::Key_Down), 3);
         QCOMPARE(Nav::nearest(r[1], r, Qt::Key_Right), -1);
         QCOMPARE(Nav::nearest(r[2], r, Qt::Key_Up), 0);
+        // Under a wide field, the next row even when the one after it is closer to the middle
+        const QList<QRectF> wide{ { 0, 0, 760, 50 }, { 0, 66, 160, 40 }, { 160, 66, 90, 40 }, { 530, 122, 80, 40 }, { 620, 122, 130, 40 } };
+        QCOMPARE(Nav::nearest(wide[0], wide, Qt::Key_Down), 2);
     }
 };
 

@@ -107,7 +107,7 @@ Flickable {
 
             SettingRow {
                 title: qsTr("Look games up online")
-                description: qsTr("Descriptions, screenshots and missing pictures. The names of your own, Epic and GOG games are sent to find them.")
+                description: qsTr("Descriptions, screenshots and missing pictures. The names of games that aren't from Steam are sent to find them.")
                 Switch { checked: Settings.online; onToggled: Settings.online = !Settings.online }
             }
             SettingRow {
@@ -195,9 +195,30 @@ Flickable {
                 Switch { checked: Settings.showHidden; onToggled: Settings.showHidden = !Settings.showHidden }
             }
             SettingRow {
+                title: qsTr("One entry for each game")
+                description: qsTr("A game you have from several stores is shown once, with its playtime added up. Choose which copy to play on its page.")
+                Switch { checked: Settings.mergeCopies; onToggled: Settings.mergeCopies = !Settings.mergeCopies }
+            }
+            SettingRow {
                 title: qsTr("Games from other launchers")
                 description: qsTr("Adds what's already installed with Epic's new launcher, Heroic, Legendary, Rare, Lutris or Bottles, without downloading it again.")
                 Button { icon: Icons.search; text: qsTr("Look for games"); onClicked: page.findInstalled() }
+            }
+        }
+
+        Card {
+            Layout.fillWidth: true
+            visible: Library.shellFound
+            title: qsTr("Playing")
+            subtitle: qsTr("While a game runs")
+            icon: Icons.play
+            accent: Theme.purple
+            lobes: 9; hoverLobes: 7
+
+            SettingRow {
+                title: qsTr("NewShell's game mode")
+                description: qsTr("Turns on when a game starts, also for games in a window, and off when it closes. Needs NewShell 0.51 or newer.")
+                Switch { checked: Library.tellShell; onToggled: Library.tellShell = !Library.tellShell }
             }
         }
 

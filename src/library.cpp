@@ -21,7 +21,9 @@
 #include <QUrlQuery>
 #include <QUuid>
 
+#include <algorithm>
 #include <csignal>
+#include <tuple>
 
 using namespace Qt::StringLiterals;
 
@@ -59,20 +61,157 @@ QVariant GameModel::data(const QModelIndex &index, int role) const
     case NameRole: return g.name;
     case InstalledRole: return g.installed;
     case SizeRole: return g.size;
-    case CoverRole: return g.art(u"cover");
-    case HeroRole: return g.art(u"hero");
-    case LogoRole: return g.art(u"logo");
-    case PlaytimeRole: return g.playtime;
-    case LastPlayedRole: return g.lastPlayed;
-    case AddedRole: return g.added;
-    case FavoriteRole: return g.favorite;
+    case CoverRole: return art(g, u"cover");
+    case HeroRole: return art(g, u"hero");
+    case LogoRole: return art(g, u"logo");
+    // The numbers of all its copies together
+    case PlaytimeRole:
+    case LastPlayedRole:
+    case AddedRole:
+    case FavoriteRole: {
+        qint64 played = 0, last = 0, added = g.added;
+        bool favorite = false;
+        auto count = [&](const Game &c) {
+            played += c.playtime;
+            last = std::max(last, c.lastPlayed);
+            added = std::min(added, c.added);
+            favorite = favorite || c.favorite;
+        };
+        if (const QStringList *ids = group(g.id)) {
+            for (const QString &id : *ids)
+                count(*find(id));
+        } else {
+            count(g);
+        }
+        return role == PlaytimeRole ? QVariant(played) : role == LastPlayedRole ? QVariant(last) : role == AddedRole ? QVariant(added) : QVariant(favorite);
+    }
+    case CopiesRole: {
+        const QStringList *ids = group(g.id);
+        return ids ? int(ids->size()) : 1;
+    }
     case HiddenRole: return g.hidden;
     case KindRole: return g.kind;
     case GoneRole: return g.absent && !g.installed;
     case UpdateRole: return g.hasUpdate();
-    case StateRole: return m_states.value(g.id);
+    case StateRole:
+        if (const QStringList *ids = group(g.id); ids && !m_states.contains(g.id))
+            for (const QString &id : *ids)
+                if (m_states.contains(id))
+                    return m_states.value(id);
+        return m_states.value(g.id);
     }
     return {};
+}
+
+QString GameModel::keyOf(const Game &g) const
+{
+    if (g.merge == "-"_L1 || g.isLauncher() || (g.absent && !g.installed))
+        return {};
+    if (!g.merge.isEmpty())
+        return u'!' + g.merge;
+    const QString plain = m_merging && g.kind == "game"_L1 ? Online::plainName(g.name) : QString();
+    return plain.isEmpty() ? QString() : u'=' + plain;
+}
+
+const QStringList *GameModel::group(const QString &id) const
+{
+    const auto key = m_keys.constFind(id);
+    if (key == m_keys.cend())
+        return nullptr;
+    const auto it = m_groups.constFind(*key);
+    if (it == m_groups.cend() || it->size() < 2)
+        return nullptr;
+    if (key->startsWith(u'=')) {
+        // Two of the same name in one store aren't the same game, and then nobody knows which
+        // of them the other store's is
+        QSet<QStringView> sources;
+        for (const QString &one : *it)
+            sources.insert(QStringView(one).left(one.indexOf(u':')));
+        if (sources.size() != it->size())
+            return nullptr;
+    }
+    return &*it;
+}
+
+QStringList GameModel::copies(const QString &id) const
+{
+    static const QStringList order{ u"steam"_s, u"gog"_s, u"epic"_s, u"ea"_s, u"ubisoft"_s, u"battlenet"_s, u"own"_s };
+    const QStringList *ids = group(id);
+    if (!ids)
+        return { id };
+    QStringList out = *ids;
+    std::sort(out.begin(), out.end(), [](const QString &a, const QString &b) {
+        const auto x = order.indexOf(a.section(u':', 0, 0)), y = order.indexOf(b.section(u':', 0, 0));
+        return x != y ? x < y : a < b;
+    });
+    return out;
+}
+
+QString GameModel::lead(const QString &id) const
+{
+    if (!group(id))
+        return id;
+    const Game *best = nullptr;
+    auto worth = [](const Game &g) {
+        // Hidden copies come last, so hiding one of them by hand keeps working
+        const bool begun = (g.fromStore() || g.fromLauncher()) && !g.path.isEmpty();
+        return std::tuple(!g.hidden, g.preferred, g.installed, begun, g.playtime);
+    };
+    for (const QString &one : copies(id))
+        if (const Game *g = find(one); !best || worth(*g) > worth(*best))
+            best = g;
+    return best->id;
+}
+
+QString GameModel::art(const Game &game, QStringView kind) const
+{
+    if (const QStringList *ids = group(game.id); ids && Game(game).slot(kind, true).isEmpty())
+        for (const QString &id : *ids)
+            if (const QString picture = Game(*find(id)).slot(kind, true); !picture.isEmpty())
+                return picture;
+    return game.art(kind);
+}
+
+void GameModel::join(const Game &game)
+{
+    if (const QString key = keyOf(game); !key.isEmpty()) {
+        m_keys.insert(game.id, key);
+        m_groups[key] << game.id;
+    }
+}
+
+void GameModel::leave(const QString &id)
+{
+    const QString key = m_keys.take(id);
+    if (const auto it = m_groups.find(key); it != m_groups.end()) {
+        it->removeOne(id);
+        if (it->isEmpty())
+            m_groups.erase(it);
+    }
+}
+
+// The other copies may have to come or go, or show another number
+void GameModel::tell(const QString &key, const QString &except)
+{
+    for (const QString &id : m_groups.value(key)) {
+        if (id != except) {
+            const QModelIndex i = index(int(m_rows.value(id)));
+            emit dataChanged(i, i);
+        }
+    }
+}
+
+void GameModel::setMerging(bool on)
+{
+    if (m_merging == on)
+        return;
+    m_merging = on;
+    m_keys.clear();
+    m_groups.clear();
+    for (const Game &g : std::as_const(m_games))
+        join(g);
+    if (!m_games.isEmpty())
+        emit dataChanged(index(0), index(int(m_games.size()) - 1));
 }
 
 // "state" and "source" would hide properties every QML item has, hence the longer names.
@@ -82,7 +221,7 @@ QHash<int, QByteArray> GameModel::roleNames() const
              { SizeRole, "diskSize" }, { CoverRole, "cover" }, { HeroRole, "hero" }, { LogoRole, "logo" },
              { PlaytimeRole, "playtime" }, { LastPlayedRole, "lastPlayed" }, { AddedRole, "added" },
              { FavoriteRole, "favorite" }, { HiddenRole, "concealed" }, { StateRole, "gameState" }, { KindRole, "kind" },
-             { UpdateRole, "hasUpdate" } };
+             { UpdateRole, "hasUpdate" }, { CopiesRole, "copies" } };
 }
 
 void GameModel::put(const Game &game)
@@ -93,11 +232,23 @@ void GameModel::put(const Game &game)
         beginInsertRows({}, row, row);
         m_games << game;
         m_rows.insert(game.id, row);
+        join(game);
         endInsertRows();
+        tell(m_keys.value(game.id), game.id);
     } else if (m_games.at(*it) != game) {
-        m_games[*it] = game;
-        const QModelIndex i = index(int(*it));
+        const int row = int(*it);
+        const QString before = m_keys.value(game.id);
+        const bool moves = keyOf(game) != before;
+        if (moves)
+            leave(game.id);
+        m_games[row] = game;
+        if (moves)
+            join(game);
+        const QModelIndex i = index(row);
         emit dataChanged(i, i);
+        tell(before, game.id);
+        if (moves)
+            tell(m_keys.value(game.id), game.id);
     }
 }
 
@@ -107,13 +258,16 @@ void GameModel::remove(const QString &id)
     if (it == m_rows.cend())
         return;
     const int row = int(*it);
+    const QString key = m_keys.value(id);
     beginRemoveRows({}, row, row);
+    leave(id);
     m_games.removeAt(row);
     m_states.remove(id);
     m_rows.clear();
     for (qsizetype i = 0; i < m_games.size(); ++i)
         m_rows.insert(m_games.at(i).id, i);
     endRemoveRows();
+    tell(key, {});
 }
 
 void GameModel::setState(const QString &id, const QString &state)
@@ -126,6 +280,7 @@ void GameModel::setState(const QString &id, const QString &state)
         m_states.insert(id, state);
     const QModelIndex i = index(int(m_rows.value(id)));
     emit dataChanged(i, i, { StateRole });
+    tell(m_keys.value(id), id);
 }
 
 // ---- GameFilter
@@ -159,6 +314,8 @@ void GameFilter::setSource(const QString &v) { set(m_source, v); }
 void GameFilter::setKind(const QString &v) { set(m_kind, v); }
 void GameFilter::setSearch(const QString &v) { set(m_search, v); }
 void GameFilter::setShowHidden(bool v) { set(m_showHidden, v); }
+void GameFilter::setLimited(bool v) { set(m_limited, v); }
+void GameFilter::setWithin(const QStringList &v) { set(m_within, QSet<QString>(v.begin(), v.end())); }
 
 void GameFilter::setOrder(const QString &v)
 {
@@ -182,17 +339,26 @@ int GameFilter::rowOf(const QString &id) const
 bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const
 {
     const QModelIndex i = sourceModel()->index(row, 0, parent);
+    const auto *model = qobject_cast<const GameModel *>(sourceModel());
+    const QString id = i.data(GameModel::IdRole).toString();
+    if (!model || model->lead(id) != id)
+        return false;
+    const QStringList copies = model->copies(id);
+    // Whether it's true for any of the copies this one stands for
+    const auto any = [&](auto test) { return std::any_of(copies.begin(), copies.end(), [&](const QString &c) { return test(*model->find(c)); }); };
     if (i.data(GameModel::GoneRole).toBool())
         return false;
     if (!m_showHidden && i.data(GameModel::HiddenRole).toBool())
         return false;
-    if (m_view == "installed"_L1 && !i.data(GameModel::InstalledRole).toBool())
+    if (m_view == "installed"_L1 && !any([](const Game &g) { return g.installed; }))
         return false;
     if (m_view == "favorites"_L1 && !i.data(GameModel::FavoriteRole).toBool())
         return false;
-    if (!m_source.isEmpty() && i.data(GameModel::SourceRole).toString() != m_source)
+    if (!m_source.isEmpty() && !any([this](const Game &g) { return g.source == m_source; }))
         return false;
-    if (i.data(GameModel::KindRole).toString() != m_kind)
+    if (m_limited && !any([this](const Game &g) { return m_within.contains(g.id); }))
+        return false;
+    if (!m_kind.isEmpty() && i.data(GameModel::KindRole).toString() != m_kind)
         return false;
     // Every word has to be somewhere in the name
     const QString name = i.data(GameModel::NameRole).toString();
@@ -279,6 +445,7 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     }
 
     m_online.load();
+    m_collections.load();
     m_steamKey = Secrets::read(steamKeyName);
     connect(&m_online, &Online::message, this, &Library::message);
     connect(&m_online, &Online::failed, this, &Library::failed);
@@ -312,6 +479,8 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
             update(next);
         }
     });
+    connect(&m_collections, &Collections::message, this, &Library::message);
+    connect(&m_collections, &Collections::failed, this, &Library::failed);
     connect(&m_stores, &Stores::message, this, &Library::message);
     connect(&m_stores, &Stores::failed, this, &Library::failed);
     connect(&m_saves, &Saves::message, this, &Library::message);
@@ -375,11 +544,21 @@ QVariantMap Library::get(const QString &id, int) const
     if (!g)
         return {};
     // Everything in a launcher's Windows folder runs with the same Proton
+    QVariantList copies;
+    qint64 played = 0, last = 0;
+    bool favorite = false;
+    for (const QString &c : m_model.copies(id)) {
+        const Game &copy = *m_model.find(c);
+        copies << QVariantMap{ { u"id"_s, c }, { u"source"_s, copy.source }, { u"name"_s, copy.name }, { u"installed"_s, copy.installed }, { u"preferred"_s, copy.preferred } };
+        played += copy.playtime;
+        last = std::max(last, copy.lastPlayed);
+        favorite = favorite || copy.favorite;
+    }
     const Game *runner = g->fromLauncher() && !g->isLauncher() ? m_model.find(Launchers::entryId(g->source)) : g;
     return { { u"id"_s, g->id }, { u"source"_s, g->source }, { u"sourceId"_s, g->sourceId }, { u"name"_s, g->name },
-             { u"installed"_s, g->installed }, { u"size"_s, g->size }, { u"cover"_s, g->art(u"cover") }, { u"hero"_s, g->art(u"hero") },
-             { u"logo"_s, g->art(u"logo") }, { u"ownCover"_s, g->cover }, { u"path"_s, g->path }, { u"options"_s, g->options },
-             { u"playtime"_s, g->playtime }, { u"lastPlayed"_s, g->lastPlayed }, { u"favorite"_s, g->favorite },
+             { u"installed"_s, g->installed }, { u"size"_s, g->size }, { u"cover"_s, m_model.art(*g, u"cover") }, { u"hero"_s, m_model.art(*g, u"hero") },
+             { u"logo"_s, m_model.art(*g, u"logo") }, { u"ownCover"_s, g->cover }, { u"path"_s, g->path }, { u"options"_s, g->options },
+             { u"playtime"_s, played }, { u"lastPlayed"_s, last }, { u"favorite"_s, favorite }, { u"copies"_s, copies }, { u"apart"_s, g->merge == "-"_L1 },
              { u"hidden"_s, g->hidden }, { u"kind"_s, g->kind }, { u"proton"_s, runner ? runner->proton : g->proton }, { u"launcher"_s, g->isLauncher() },
              { u"windows"_s, isWindowsGame(*g) }, { u"platform"_s, g->platform }, { u"update"_s, g->hasUpdate() },
              { u"platforms"_s, detailsOf(*g).value("platforms"_L1).toArray().toVariantList() },
@@ -442,6 +621,8 @@ Game Library::merged(const Game &old, Game fresh)
     fresh.favorite = old.favorite;
     fresh.hidden = old.hidden;
     fresh.proton = old.proton;
+    fresh.merge = old.merge;
+    fresh.preferred = old.preferred;
     for (const QStringView kind : { u"cover", u"hero", u"logo" })
         for (const bool chosen : { true, false })
             fresh.slot(kind, chosen) = Game(old).slot(kind, chosen);
@@ -1343,6 +1524,18 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
     }
     if (!updates.isEmpty())
         m_db.saveAll(updates);
+    if (m_gameMode.enabled()) {
+        QHash<QString, QList<qint64>> playing;
+        for (auto it = m_sessions.cbegin(); it != m_sessions.cend(); ++it) {
+            const Game *g = m_model.find(it.key());
+            if (!g || g->kind != "game"_L1)
+                continue;
+            const QList<qint64> pids = g->source == "steam"_L1 ? running.steam.value(g->sourceId) : g->fromLauncher() ? running.in(g->path) : running.tokens.value(it->token);
+            if (!pids.isEmpty())
+                playing.insert(it.key(), pids);
+        }
+        m_gameMode.follow(playing);
+    }
 
     for (auto it = m_starting.begin(); it != m_starting.end();) {
         if (now - *it > (it.key().startsWith("steam:"_L1) ? startGrace : launcherGrace)) { // cancelled in Steam, or it never started
@@ -1383,22 +1576,71 @@ void Library::flush()
 
 // ---- Editing
 
+void Library::setMerging(bool on)
+{
+    if (on == m_model.merging())
+        return;
+    m_model.setMerging(on);
+    ++m_revision;
+    emit revisionChanged();
+}
+
+void Library::setTellShell(bool on)
+{
+    if (on == m_gameMode.enabled())
+        return;
+    m_gameMode.setEnabled(on);
+    emit tellShellChanged();
+}
+
+// Changes every copy of a game
+void Library::each(const QString &id, const std::function<void(Game &)> &change)
+{
+    if (!m_model.find(id))
+        return;
+    QList<Game> out;
+    for (const QString &c : m_model.copies(id)) {
+        out << *m_model.find(c);
+        change(out.last());
+    }
+    put(out);
+}
+
+void Library::prefer(const QString &id, const QString &copy)
+{
+    each(id, [&copy](Game &g) { g.preferred = g.id == copy; });
+}
+
+void Library::mergeWith(const QString &id, const QString &other)
+{
+    if (id == other || !m_model.find(id) || !m_model.find(other))
+        return;
+    const QString key = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QList<Game> out;
+    QStringList ids = m_model.copies(id) + m_model.copies(other);
+    ids.removeDuplicates();
+    for (const QString &c : std::as_const(ids)) {
+        Game next = *m_model.find(c);
+        next.merge = key;
+        next.preferred = false;
+        out << next;
+    }
+    put(out);
+}
+
+void Library::separate(const QString &id)
+{
+    each(id, [](Game &g) { g.merge = u"-"_s; g.preferred = false; });
+}
+
 void Library::setFavorite(const QString &id, bool on)
 {
-    if (const Game *g = m_model.find(id)) {
-        Game next = *g;
-        next.favorite = on;
-        update(next);
-    }
+    each(id, [on](Game &g) { g.favorite = on; });
 }
 
 void Library::setHidden(const QString &id, bool on)
 {
-    if (const Game *g = m_model.find(id)) {
-        Game next = *g;
-        next.hidden = on;
-        update(next);
-    }
+    each(id, [on](Game &g) { g.hidden = on; });
 }
 
 void Library::setKind(const QString &id, const QString &kind)

@@ -1,7 +1,9 @@
 #pragma once
 
+#include "collections.h"
 #include "database.h"
 #include "game.h"
+#include "gamemode.h"
 #include "online.h"
 #include "processes.h"
 #include "importer.h"
@@ -21,6 +23,8 @@
 #include <QSortFilterProxyModel>
 #include <QTimer>
 
+#include <functional>
+
 // Every game Pelihalli knows, as rows for QML. Rows are added, changed and removed one at
 // a time and never reset, so the focused card keeps its focus while a scan comes in.
 class GameModel : public QAbstractListModel
@@ -31,7 +35,7 @@ public:
     enum Role {
         IdRole = Qt::UserRole + 1, SourceRole, NameRole, InstalledRole, SizeRole, CoverRole, HeroRole, LogoRole,
         PlaytimeRole, LastPlayedRole, AddedRole, FavoriteRole, HiddenRole, StateRole, KindRole,
-        GoneRole, UpdateRole
+        GoneRole, UpdateRole, CopiesRole
     };
 
     using QAbstractListModel::QAbstractListModel;
@@ -47,9 +51,29 @@ public:
     QString state(const QString &id) const { return m_states.value(id); }
     void setState(const QString &id, const QString &state);
 
+    // Copies of one game from different stores. Only the first of them, its lead, is shown, with
+    // the playtime of all. Alone in the list when there's no other.
+    QStringList copies(const QString &id) const;
+    // The copy to show and play: the one chosen by hand, or else an installed one
+    QString lead(const QString &id) const;
+    // Whether same-named games of different stores are taken together by themselves
+    bool merging() const { return m_merging; }
+    void setMerging(bool on);
+    // The picture to show: one chosen by hand for any of the copies counts for all
+    QString art(const Game &game, QStringView kind) const;
+
 private:
+    QString keyOf(const Game &game) const;
+    const QStringList *group(const QString &id) const; // null when it's the only copy
+    void join(const Game &game);
+    void leave(const QString &id);
+    void tell(const QString &key, const QString &except);
+
     QList<Game> m_games;
     QHash<QString, qsizetype> m_rows;
+    QHash<QString, QString> m_keys;       // id → the key of its group
+    QHash<QString, QStringList> m_groups; // key → ids
+    bool m_merging = true;
     QHash<QString, QString> m_states;
 };
 
@@ -62,12 +86,15 @@ class GameFilter : public QSortFilterProxyModel
     Q_PROPERTY(QString view MEMBER m_view WRITE setView NOTIFY changed)
     // "", "own", or any other source
     Q_PROPERTY(QString source MEMBER m_source WRITE setSource NOTIFY changed)
-    // "game", "soundtrack" or "tool"
+    // "game", "soundtrack" or "tool"; "" for all
     Q_PROPERTY(QString kind MEMBER m_kind WRITE setKind NOTIFY changed)
     Q_PROPERTY(QString search MEMBER m_search WRITE setSearch NOTIFY changed)
     // "recent", "name", "playtime" or "added"
     Q_PROPERTY(QString order MEMBER m_order WRITE setOrder NOTIFY changed)
     Q_PROPERTY(bool showHidden MEMBER m_showHidden WRITE setShowHidden NOTIFY changed)
+    // With `limited`, only the games in `within`
+    Q_PROPERTY(bool limited MEMBER m_limited WRITE setLimited NOTIFY changed)
+    Q_PROPERTY(QStringList within READ within WRITE setWithin NOTIFY changed)
     Q_PROPERTY(int count READ count NOTIFY countChanged)
 public:
     explicit GameFilter(QObject *parent = nullptr);
@@ -77,6 +104,9 @@ public:
     void setSearch(const QString &v);
     void setOrder(const QString &v);
     void setShowHidden(bool v);
+    void setLimited(bool v);
+    void setWithin(const QStringList &v);
+    QStringList within() const { return m_within.values(); }
     int count() const { return rowCount(); }
     Q_INVOKABLE QString idAt(int row) const;
     Q_INVOKABLE int rowOf(const QString &id) const;
@@ -92,7 +122,8 @@ protected:
 private:
     template <typename T> void set(T &member, const T &value);
     QString m_view = QStringLiteral("all"), m_source, m_kind = QStringLiteral("game"), m_search, m_order = QStringLiteral("recent");
-    bool m_showHidden = false;
+    bool m_showHidden = false, m_limited = false;
+    QSet<QString> m_within;
 };
 
 // The library: scans Steam, keeps the database, starts games and measures playtime.
@@ -106,10 +137,17 @@ class Library : public QObject
     Q_PROPERTY(Stores *stores READ stores CONSTANT)
     Q_PROPERTY(Saves *saves READ saves CONSTANT)
     Q_PROPERTY(Launchers *launchers READ launchers CONSTANT)
+    Q_PROPERTY(Collections *collections READ collections CONSTANT)
+    // Whether copies of a game from different stores are shown as one
+    Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
+    // Whether NewShell is told about running games
+    Q_PROPERTY(bool tellShell READ tellShell WRITE setTellShell NOTIFY tellShellChanged)
+    Q_PROPERTY(bool shellFound READ shellFound CONSTANT)
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY scanningChanged) // the first scan is done
     Q_PROPERTY(QString steamFolder READ steamFolder NOTIFY steamChanged)
     Q_PROPERTY(QString steamUser READ steamUser NOTIFY steamChanged)
+    Q_PROPERTY(QString steamAccount READ steamAccount NOTIFY steamChanged) // the name of its folder
     Q_PROPERTY(bool hasSteamKey READ hasSteamKey NOTIFY steamChanged)
     Q_PROPERTY(bool umuFound READ umuFound CONSTANT)
     // Goes up when any game changes
@@ -124,6 +162,12 @@ public:
     Stores *stores() { return &m_stores; }
     Saves *saves() { return &m_saves; }
     Launchers *launchers() { return &m_launchers; }
+    Collections *collections() { return &m_collections; }
+    bool merging() const { return m_model.merging(); }
+    void setMerging(bool on);
+    bool tellShell() const { return m_gameMode.enabled(); }
+    void setTellShell(bool on);
+    bool shellFound() const { return !GameMode::program().isEmpty(); }
     // A Windows game's own Windows folder, and a small file of ours in it. Other launchers let
     // several games share one, so there the file is named after the game.
     static QString prefixOf(const Game &game);
@@ -132,6 +176,7 @@ public:
     bool ready() const { return m_ready; }
     QString steamFolder() const { return m_steam.root; }
     QString steamUser() const { return m_user.name; }
+    QString steamAccount() const { return m_user.accountId; }
     bool hasSteamKey() const { return !m_steamKey.isEmpty(); }
     bool umuFound() const;
     int revision() const { return m_revision; }
@@ -162,6 +207,12 @@ public:
     Q_INVOKABLE void setFavorite(const QString &id, bool on);
     Q_INVOKABLE void setHidden(const QString &id, bool on);
     // Moves an entry among the games, soundtracks or tools for good.
+    // Copies of one game: the one to show for any of them, which one to play ("" chooses by
+    // itself), taking two games together, and showing each copy on its own again.
+    Q_INVOKABLE QString leadOf(const QString &id) const { return m_model.lead(id); }
+    Q_INVOKABLE void prefer(const QString &id, const QString &copy);
+    Q_INVOKABLE void mergeWith(const QString &id, const QString &other);
+    Q_INVOKABLE void separate(const QString &id);
     Q_INVOKABLE void setKind(const QString &id, const QString &kind);
     // Launch options, as in Steam: "VARIABLE=1 wrapper %command% -option"
     Q_INVOKABLE void setOptions(const QString &id, const QString &options);
@@ -206,6 +257,7 @@ signals:
     void scanningChanged();
     void steamChanged();
     void revisionChanged();
+    void tellShellChanged();
     void message(const QString &text);
     void failed(const QString &text);
 
@@ -226,6 +278,7 @@ private:
     void scanLaunchers();
     static Game merged(const Game &old, Game fresh);
     void update(const Game &game);
+    void each(const QString &id, const std::function<void(Game &)> &change);
     void put(const QList<Game> &games);
     void poll();
     void flush();
@@ -238,6 +291,8 @@ private:
     Stores m_stores{ &m_model };
     Saves m_saves{ &m_model, &m_stores };
     Launchers m_launchers;
+    Collections m_collections{ &m_db, &m_model, &m_online };
+    GameMode m_gameMode;
     qint64 m_launchersSeen = 0; // when their games were last looked for
     bool m_launchersBusy = false, m_launchersAgain = false;
     Steam::Install m_steam;

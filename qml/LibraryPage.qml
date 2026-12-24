@@ -8,7 +8,13 @@ Item {
     property string source: "" // "", "own", or any other source
     // The stores there are games from
     readonly property var sources: ["steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own"].filter(s => Library.hasSource(s, Library.revision))
-    readonly property string kind: kinds.current
+    // One collection instead of a view
+    property string collection: ""
+    readonly property var about: collection === "" ? null : Library.collections.list.find(c => c.id === collection) ?? null
+    readonly property string kind: about ? "" : kinds.current
+    signal leaveCollection()
+    signal fillCollection()
+    signal collectionMenu(Item item, real x, real y)
     signal openGame(string id)
     signal gameMenu(string id, Item item, real x, real y)
     signal addGame()
@@ -16,11 +22,12 @@ Item {
     // The current card is remembered by game, because the order can change under it: a game
     // moves to the front when it's played.
     property string currentId
-    function select(id) { currentId = id; restore() }
+    function select(id) { currentId = Library.leadOf(id); restore() }
     function restore() {
         const row = currentId === "" ? -1 : filter.rowOf(currentId)
         if (row >= 0 && row !== grid.currentIndex) grid.currentIndex = row
     }
+    function toTop() { search.text = ""; source = ""; grid.currentIndex = 0; grid.positionViewAtBeginning() }
     function focusGrid() { if (grid.count > 0) grid.forceActiveFocus(); else Nav.first(page) }
     function toggleFavorite() { if (grid.currentItem) Library.setFavorite(filter.idAt(grid.currentIndex), !grid.currentItem.favorite) }
     function countText(n) {
@@ -43,7 +50,9 @@ Item {
         sourceModel: Library.games
         view: page.view
         source: page.source
-        kind: kinds.current
+        kind: page.kind
+        limited: page.about !== null
+        within: page.about ? Library.collections.games(page.collection, Library.revision) : []
         search: search.text
         order: Settings.order
         showHidden: Settings.showHidden
@@ -57,12 +66,15 @@ Item {
         id: header
         anchors { top: parent.top; left: parent.left; right: parent.right; topMargin: Theme.edge; rightMargin: Theme.edge }
         height: 56
+        IconButton { id: leave; anchors.verticalCenter: parent.verticalCenter; visible: page.about !== null; icon: Icons.back; onClicked: page.leaveCollection() }
         Column {
-            anchors { left: parent.left; verticalCenter: parent.verticalCenter; right: controls.left; rightMargin: 16 }
+            anchors { left: leave.visible ? leave.right : parent.left; leftMargin: leave.visible ? 14 : 0; verticalCenter: parent.verticalCenter; right: controls.left; rightMargin: 16 }
             spacing: 2
             Text {
-                text: page.title
+                width: parent.width
+                text: page.about ? page.about.name : page.title
                 color: Theme.text
+                elide: Text.ElideRight
                 font { family: Theme.font; pixelSize: Theme.textHeadline; weight: Font.Medium }
             }
             Text {
@@ -80,6 +92,7 @@ Item {
             spacing: 10
             Segmented {
                 id: kinds
+                visible: !page.about
                 current: "game"
                 options: [{ label: qsTr("Games"), value: "game" }, { label: qsTr("Soundtracks"), value: "soundtrack" }, { label: qsTr("Tools"), value: "tool" }]
                 onPicked: v => { current = v; page.currentId = ""; grid.currentIndex = 0; grid.positionViewAtBeginning() }
@@ -99,7 +112,9 @@ Item {
                 checked: page.source !== ""
                 onClicked: sortMenu.openAt(sortButton, sortButton.width - sortMenu.width, sortButton.height + 8)
             }
-            Button { kind: "filled"; icon: Icons.plus; text: qsTr("Add game"); onClicked: page.addGame() }
+            IconButton { id: dots; visible: page.about !== null; icon: Icons.dots; tip: qsTr("More"); onClicked: page.collectionMenu(dots, 0, dots.height + 8) }
+            Button { visible: !page.about; kind: "filled"; icon: Icons.plus; text: qsTr("Add game"); onClicked: page.addGame() }
+            Button { visible: !!page.about && !page.about.auto; kind: "filled"; icon: Icons.plus; text: qsTr("Choose games"); onClicked: page.fillCollection() }
         }
     }
 
@@ -189,12 +204,13 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             width: 112; height: 112
             lobesA: 8; depthA: 0.09
-            Icon { anchors.centerIn: parent; path: empty.searching ? Icons.search : page.view === "favorites" ? Icons.star : Icons.controller; size: 48; color: Theme.primaryContainerText }
+            Icon { anchors.centerIn: parent; path: empty.searching ? Icons.search : page.about ? Icons.collections : page.view === "favorites" ? Icons.star : Icons.controller; size: 48; color: Theme.primaryContainerText }
         }
         Text {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             text: empty.searching ? qsTr("Nothing called “%1”").arg(search.text)
+                : page.about ? qsTr("Nothing in here yet")
                 : page.view === "favorites" ? qsTr("No favourites yet")
                 : page.kind === "soundtrack" ? qsTr("No soundtracks here") : page.kind === "tool" ? qsTr("No tools here") : qsTr("No games here yet")
             color: Theme.text
@@ -204,8 +220,9 @@ Item {
         Text {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            visible: !empty.searching && (page.kind === "game" || page.view === "favorites")
-            text: page.view === "favorites" ? qsTr("Press Ctrl+D or X on a game to keep it here.")
+            visible: !empty.searching && (page.about || page.kind === "game" || page.view === "favorites")
+            text: page.about ? (page.about.auto ? qsTr("Games that fit its rule show up here by themselves.") : qsTr("Choose games for it above, or add one from its menu anywhere in the library."))
+                : page.view === "favorites" ? qsTr("Press Ctrl+D or X on a game to keep it here.")
                 : Library.steamFolder === "" ? qsTr("Steam wasn't found. Install it and its games show up here automatically. You can also sign in to Epic Games or GOG in Settings, or add a game of your own.")
                 : qsTr("Games you install in Steam show up here automatically. You can also sign in to Epic Games or GOG in Settings, or add your own.")
             color: Theme.textMuted

@@ -18,19 +18,35 @@ Window {
         { icon: Icons.games, label: qsTr("Library"), page: 0 },
         { icon: Icons.disk, label: qsTr("Installed"), page: 1 },
         { icon: Icons.star, label: qsTr("Favourites"), page: 2 },
-        { icon: Icons.downloads, label: qsTr("Downloads"), page: 3 },
-        { icon: Icons.proton, label: qsTr("Proton"), page: 4 },
-        { icon: Icons.cog, label: qsTr("Settings"), page: 5, bottom: true }
+        { icon: Icons.collections, label: qsTr("Collections"), page: 3 },
+        { icon: Icons.downloads, label: qsTr("Downloads"), page: 4 },
+        { icon: Icons.proton, label: qsTr("Proton"), page: 5 },
+        { icon: Icons.cog, label: qsTr("Settings"), page: 6, bottom: true }
     ]
-    readonly property Item other: page === 3 ? downloads : page === 4 ? proton : settings
+    readonly property Item other: page === 3 ? collections : page === 4 ? downloads : page === 5 ? proton : settings
     property int page: 0
     property bool settled: false
-    readonly property bool inLibrary: page < 3
+    property string collection: "" // the one that's open on its page
+    readonly property bool inLibrary: page < 3 || collection !== ""
     function go(i) {
         if (gamePage.shown) gamePage.close()
+        collection = ""
         page = i
         if (inLibrary) library.focusGrid()
-        else { other.reset(); if (!Nav.first(other)) rail.focusCurrent() }
+        else { other.reset(); if (!(page === 3 && collections.focusCurrent()) && !Nav.first(other)) rail.focusCurrent() }
+    }
+    function openCollection(id) { collection = id; library.currentId = ""; library.toTop(); library.focusGrid() }
+    function leaveCollection() { collections.currentId = collection; collection = ""; if (!collections.focusCurrent() && !Nav.first(collections)) rail.focusCurrent() }
+    function collectionMenu(id, item, x, y) {
+        const list = Library.collections.list, i = list.findIndex(c => c.id === id)
+        if (i < 0) return
+        groupMenu.collectionId = id
+        groupMenu.items = (list[i].auto ? [] : [{ text: qsTr("Choose games…"), icon: Icons.plus, action: "fill" }]).concat([
+            { text: list[i].auto ? qsTr("Change the rule…") : qsTr("Rename…"), icon: Icons.pencil, action: "edit" },
+            { text: qsTr("Move earlier"), icon: Icons.left, action: "earlier", enabled: i > 0 },
+            { text: qsTr("Move later"), icon: Icons.right, action: "later", enabled: i < list.length - 1 }, { separator: true },
+            { text: qsTr("Delete"), icon: Icons.trash, action: "delete", danger: true }])
+        groupMenu.openAt(item, x, y)
     }
     // Up and down stay in the rail or on the page; left and right cross between them
     function moveFocus(key) {
@@ -44,6 +60,7 @@ Window {
 
     // Colours: Tokyo Night or from the wallpaper on this window's screen (same engine as Kansio and Kuva)
     Binding { target: Theme; property: "pal"; value: ColorScheme.colors }
+    Binding { target: Library; property: "merging"; value: Settings.mergeCopies }
     Binding { target: ColorScheme; property: "mode"; value: Settings.colorMode }
     Binding { target: ColorScheme; property: "screenName"; value: win.screen ? win.screen.name : "" }
     Component.onCompleted: {
@@ -102,11 +119,13 @@ Window {
         menu.items = [
             { text: g.state ? qsTr("Playing now") : job ? qsTr("Stop") : !g.installed ? (!store ? qsTr("Install in %1").arg(Theme.sourceName(g.source)) : g.partial ? qsTr("Continue installing") : qsTr("Install…")) : g.kind === "tool" ? qsTr("Start") : qsTr("Play"), icon: job ? Icons.stop : g.installed ? Icons.play : Icons.download, action: job ? "stopJob" : "play", enabled: !g.state && (g.startable || !g.installed) },
             { text: g.favorite ? qsTr("Remove from favourites") : qsTr("Add to favourites"), icon: g.favorite ? Icons.star : Icons.starOutline, action: "favorite" },
+            { text: qsTr("Collections…"), icon: Icons.collections, action: "collections" },
             { text: g.hidden ? qsTr("Stop hiding") : qsTr("Hide"), icon: g.hidden ? Icons.eye : Icons.eyeOff, action: "hide" },
             { text: qsTr("Open folder"), icon: Icons.folder, action: "folder", enabled: !!g.installed }
             , { text: qsTr("Artwork…"), icon: Icons.brush, action: "art" }
             , { text: qsTr("Move to…"), icon: Icons.move, action: "kinds" }
-        ].concat(store ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
+        ].concat(g.kind !== "game" ? [] : [g.copies.length > 1 ? { text: qsTr("Copies…"), icon: Icons.copies, action: "copies" } : { text: qsTr("Merge with…"), icon: Icons.merge, action: "merge" }],
+                 store ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
                         { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" }].concat(
                         Library.saves.state(id).supported && g.installed ? [{ text: qsTr("Cloud saves…"), icon: Icons.cloud, action: "saves" }] : [], [
                         { text: qsTr("Find the game…"), icon: Icons.search, action: "match" }]),
@@ -136,9 +155,10 @@ Window {
     Shortcut { sequence: "Ctrl+3"; onActivated: win.go(2) }
     Shortcut { sequence: "Ctrl+4"; onActivated: win.go(3) }
     Shortcut { sequence: "Ctrl+5"; onActivated: win.go(4) }
-    Shortcut { sequence: "Ctrl+,"; onActivated: win.go(5) }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go((win.page + 1) % 6) }
-    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go((win.page + 5) % 6) }
+    Shortcut { sequence: "Ctrl+6"; onActivated: win.go(5) }
+    Shortcut { sequence: "Ctrl+,"; onActivated: win.go(6) }
+    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go((win.page + 1) % 7) }
+    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go((win.page + 6) % 7) }
     Shortcut { sequence: "Ctrl+F"; onActivated: { if (!win.inLibrary || gamePage.shown) win.go(0); library.focusSearch() } }
     Shortcut { sequence: "Ctrl+D"; onActivated: if (gamePage.shown) gamePage.toggleFavorite(); else if (win.inLibrary) library.toggleFavorite() }
     Shortcut { sequence: "Ctrl+N"; onActivated: gameDialog.edit("") }
@@ -154,11 +174,12 @@ Window {
         Keys.onPressed: event => {
             event.accepted = true
             if (event.key === Qt.Key_F14) { if (win.inLibrary) library.focusSearch(); else win.go(0) }
-            else if (event.key === Qt.Key_F15) win.go((win.page + 5) % 6)
-            else if (event.key === Qt.Key_F16) win.go((win.page + 1) % 6)
+            else if (event.key === Qt.Key_F15) win.go((win.page + 6) % 7)
+            else if (event.key === Qt.Key_F16) win.go((win.page + 1) % 7)
             else if (event.key === Qt.Key_Escape) {
                 if (win.inLibrary && library.back()) return
-                if (!win.inLibrary) win.go(0)
+                if (win.collection !== "") win.leaveCollection()
+                else if (!win.inLibrary) win.go(0)
                 else library.focusGrid()
             } else if (event.text.length === 1 && event.text > " " && event.text !== "\x7f" && win.inLibrary
                        && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
@@ -183,14 +204,26 @@ Window {
                 visible: win.inLibrary
                 title: win.pageInfo[win.page].label
                 view: ["all", "installed", "favorites"][win.page] ?? "all"
+                collection: win.collection
+                onLeaveCollection: win.leaveCollection()
+                onFillCollection: pickGames.fill(win.collection)
+                onCollectionMenu: (item, x, y) => win.collectionMenu(win.collection, item, x, y)
                 onOpenGame: id => gamePage.show(id)
                 onGameMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
                 onAddGame: gameDialog.edit("")
             }
+            CollectionsPage {
+                id: collections
+                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                visible: win.page === 3 && win.collection === ""
+                onOpenCollection: id => win.openCollection(id)
+                onCollectionMenu: (id, item, x, y) => win.collectionMenu(id, item, x, y)
+                onNewCollection: collectionDialog.begin("")
+            }
             SettingsPage {
                 id: settings
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 5
+                visible: win.page === 6
                 onSetUpPad: padSetup.begin()
                 onFindInstalled: importDialog.ask()
                 onSignIn: store => signIn.begin(store)
@@ -201,14 +234,14 @@ Window {
             DownloadsPage {
                 id: downloads
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 3
+                visible: win.page === 4
                 onOpenGame: id => { win.page = 0; gamePage.show(id) }
                 onDiscard: id => win.askUninstall(id)
             }
             ProtonPage {
                 id: proton
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 4
+                visible: win.page === 5
                 onRemoveBuild: build => {
                     const uses = Library.usesOf(build.path)
                     confirm.icon = Icons.trash
@@ -303,6 +336,19 @@ Window {
                 submenu.openAt(anchor.item, anchor.x, anchor.y)
                 break
             case "art": artDialog.choose(id); break
+            case "collections":
+                submenu.items = [{ text: qsTr("New collection…"), icon: Icons.plus, action: "newCollection" }]
+                    .concat(Library.collections.list.some(c => !c.auto) ? [{ separator: true }] : [],
+                        Library.collections.list.filter(c => !c.auto).map(c => ({ text: c.name, icon: Library.collections.has(c.id, id) ? Icons.check : "", action: "collection:" + c.id })))
+                submenu.openAt(anchor.item, anchor.x, anchor.y)
+                break
+            case "copies":
+                submenu.items = [{ header: qsTr("Which one to play") }, { text: qsTr("Automatic, installed ones first"), icon: g.copies.some(c => c.preferred) ? "" : Icons.check, action: "prefer:" }]
+                    .concat(g.copies.map(c => ({ text: Theme.sourceName(c.source) + (c.installed ? qsTr(", installed") : ""), icon: c.preferred ? Icons.check : "", action: "prefer:" + c.id })),
+                        [{ separator: true }, { text: qsTr("Merge with another…"), icon: Icons.merge, action: "merge" }, { text: qsTr("Show each on its own"), icon: Icons.split, action: "separate" }])
+                submenu.openAt(anchor.item, anchor.x, anchor.y)
+                break
+            case "merge": pickGames.mergeFor(id); break
             case "match": matchDialog.ask(id); break
             case "edit": gameDialog.edit(id); break
             case "openLauncher": Library.play(g.source + ":launcher"); break
@@ -324,6 +370,16 @@ Window {
             if (action.startsWith("kind:")) {
                 Library.setKind(id, action.slice(5))
                 if (!gamePage.shown) library.focusGrid()
+            } else if (action.startsWith("collection:")) {
+                const c = action.slice(11), had = Library.collections.has(c, id), name = Library.collections.list.find(l => l.id === c).name
+                Library.collections.put(c, [id], !had)
+                snackbar.show((had ? qsTr("Taken out of %1") : qsTr("Added to %1")).arg(name))
+                if (!gamePage.shown) library.focusGrid()
+            } else if (action === "newCollection") collectionDialog.begin(id)
+            else if (action === "merge") pickGames.mergeFor(id)
+            else if (action === "separate" || action.startsWith("prefer:")) {
+                if (action === "separate") Library.separate(id); else Library.prefer(id, action.slice(7))
+                if (gamePage.shown) gamePage.gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() }
             } else if (action.startsWith("proton:")) Library.setProton(id, action.slice(7))
             else if (action === "run") files.pick(qsTr("Choose a program to run"), [], Library.get(id).path, p => Library.runInPrefix(id, p))
             else if (action === "components") components.ask(id)
@@ -331,6 +387,30 @@ Window {
             else if (action === "prefix") Library.openPrefix(id)
         }
     }
+    ContextMenu {
+        id: groupMenu
+        property string collectionId
+        onTriggered: action => {
+            const id = collectionId
+            if (action === "fill") pickGames.fill(id)
+            else if (action === "edit") collectionDialog.edit(id)
+            else if (action === "earlier" || action === "later") { collections.currentId = id; Library.collections.move(id, action === "later" ? 1 : -1); if (win.collection === "") collections.focusCurrent() }
+            else {
+                confirm.icon = Icons.trash
+                confirm.accent = Theme.red
+                confirm.ask(qsTr("Delete %1?").arg(Library.collections.list.find(c => c.id === id).name), qsTr("Only the collection goes. The games in it stay in your library."), qsTr("Delete"), () => {
+                    Library.collections.remove(id)
+                    win.go(3)
+                })
+            }
+        }
+    }
+    CollectionDialog {
+        id: collectionDialog
+        // One made on its page opens; one made from a game's menu only gets the game
+        onMade: id => { if (game === "") { win.openCollection(id); if (!auto) pickGames.fill(id) } else snackbar.show(qsTr("Added to %1").arg(Library.collections.list.find(c => c.id === id).name)) }
+    }
+    PickGamesDialog { id: pickGames; onMerged: id => { if (gamePage.shown) gamePage.gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() } } }
     ComponentsDialog { id: components }
     ArtDialog { id: artDialog; picker: files; onChooseGame: id => gridGames.ask(id) }
     GridGameDialog { id: gridGames; onChosen: artDialog.reload() }

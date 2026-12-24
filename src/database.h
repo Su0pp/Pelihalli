@@ -2,6 +2,7 @@
 
 #include "game.h"
 
+#include <QHash>
 #include <QList>
 #include <QSqlDatabase>
 #include <QString>
@@ -32,6 +33,16 @@ public:
     bool save(const Game &game);
     bool saveAll(const QList<Game> &games);
     bool remove(const QString &id); // the game and its sessions
+
+    // `rule` is empty when its games are picked by hand (`games`), else a JSON object
+    struct Collection { QString id, name; QByteArray rule; QStringList games; };
+    QList<Collection> collections() const; // in their order
+    bool saveCollection(const Collection &c, int place);
+    bool removeCollection(const QString &id);
+
+    // What Steam's players tagged a game with; an empty list when it was looked for in vain
+    QHash<QString, QStringList> tags() const;
+    bool saveTags(const QHash<QString, QStringList> &tags);
 
     QList<Info> infos() const;
     bool saveInfo(const Info &i);

@@ -23,6 +23,7 @@ using namespace Qt::StringLiterals;
 
 namespace {
 
+constexpr int tagCount = 8;                         // the ones most players agree on
 constexpr int storeGap = 1500;                      // ms; Steam's store allows about 200 requests in 5 minutes
 constexpr qint64 refreshAfter = 60 * 24 * 60 * 60;  // seconds
 constexpr qint64 biggestPicture = 40 * 1024 * 1024;
@@ -58,10 +59,14 @@ Online::Online(Database *db, const GameModel *games, QObject *parent) : QObject(
     m_igdbSecret = igdb.section(u'\n', 1, 1);
     m_storeTimer.setSingleShot(true);
     connect(&m_storeTimer, &QTimer::timeout, this, &Online::nextStore);
+    m_tagTimer.setSingleShot(true);
+    m_tagTimer.setInterval(20000);
+    connect(&m_tagTimer, &QTimer::timeout, this, [this] { askTags(std::exchange(m_tagApps, {})); });
 }
 
 void Online::load()
 {
+    m_tags = m_db->tags();
     for (const Database::Info &i : m_db->infos())
         m_info.insert(i.gameId, { i.json.isEmpty() ? u"none"_s : u"ready"_s, i.match, QJsonDocument::fromJson(i.json).object(), i.fetched, i.chosen });
 }
@@ -179,12 +184,11 @@ void Online::igdb(const QString &endpoint, const QByteArray &query, const Answer
 QString Online::plainName(const QString &name)
 {
     QString out;
-    for (const QChar c : name.normalized(QString::NormalizationForm_KD).toLower())
+    QString words = name;
+    words.remove(u'™').remove(u'℠'); // KD would make letters of them
+    for (const QChar c : words.normalized(QString::NormalizationForm_KD).toLower())
         if (c.isLetterOrNumber())
             out += c;
-    // KD turns ™ into "tm"
-    if (name.contains(u'™') && out.contains("tm"_L1))
-        out.remove(out.indexOf("tm"_L1), 2);
     return out;
 }
 
@@ -488,10 +492,110 @@ void Online::guess(const QString &id, const QString &name)
     });
 }
 
+QStringList Online::tags(const QString &id) const
+{
+    if (const QStringList known = m_tags.value(id); !known.isEmpty())
+        return known;
+    QString genres = m_info.value(id).json.value("genres"_L1).toString();
+    if (const Game *g = m_games->find(id); genres.isEmpty() && g && g->fromStore())
+        genres = storeInfo(*g).value("genres"_L1).toString();
+    return genres.split(u", "_s, Qt::SkipEmptyParts);
+}
+
+void Online::saveTags(const QHash<QString, QStringList> &tags)
+{
+    m_tags.insert(tags);
+    m_db->saveTags(tags);
+    emit tagsChanged();
+}
+
+// Steam's tags for every game that's sold there, a batch at a time. Games of other stores are
+// first looked for by name, one after the other behind anything more urgent.
+void Online::fetchTags()
+{
+    const auto wanted = [this](const Game &g) {
+        return g.kind == "game"_L1 && !g.absent && !m_tags.contains(g.id) && !m_tagsAsked.contains(g.id) && (g.source != "own"_L1 || !steamIdOf(g.id).isEmpty());
+    };
+    if (std::none_of(m_games->games().begin(), m_games->games().end(), wanted))
+        return;
+    if (m_tagNames.isEmpty()) {
+        if (m_tagsBusy)
+            return;
+        m_tagsBusy = true;
+        get(QUrl(address(u"store"_s, u"/tagdata/populartags/english"_s)), [this](int, const QByteArray &body) {
+            m_tagsBusy = false;
+            for (const QJsonValue &v : QJsonDocument::fromJson(body).array())
+                m_tagNames.insert(v.toObject().value("tagid"_L1).toInteger(), v.toObject().value("name"_L1).toString());
+            if (!m_tagNames.isEmpty()) // otherwise the next start tries again
+                fetchTags();
+        });
+        return;
+    }
+    QHash<QString, QStringList> apps; // app → the games it stands for
+    for (const Game &g : m_games->games()) {
+        if (!wanted(g))
+            continue;
+        m_tagsAsked.insert(g.id);
+        if (const QString app = steamIdOf(g.id); !app.isEmpty()) {
+            apps[app] << g.id;
+        } else {
+            QUrl url(address(u"store"_s, u"/api/storesearch/"_s));
+            url.setQuery(QUrlQuery{ { u"term"_s, QString::fromUtf8(QUrl::toPercentEncoding(g.name)) }, { u"l"_s, u"english"_s }, { u"cc"_s, u"US"_s } });
+            m_store.append({ url, [this, id = g.id, name = plainName(g.name)](int status, const QByteArray &body) {
+                if (status != 200)
+                    return;
+                for (const QJsonValue &v : QJsonDocument::fromJson(body).object().value("items"_L1).toArray()) {
+                    const QJsonObject o = v.toObject();
+                    if (o.value("type"_L1).toString(u"app"_s) == "app"_L1 && plainName(o.value("name"_L1).toString()) == name) {
+                        m_tagApps[QString::number(o.value("id"_L1).toInteger())] << id;
+                        if (!m_tagTimer.isActive()) // several of them in one go
+                            m_tagTimer.start();
+                        return;
+                    }
+                }
+                saveTags({ { id, {} } });
+            } });
+        }
+    }
+    nextStore();
+    askTags(apps);
+}
+
+void Online::askTags(const QHash<QString, QStringList> &apps)
+{
+    const QStringList all = apps.keys();
+    for (qsizetype i = 0; i < all.size(); i += 50) {
+        get(browse(all.mid(i, 50), false), [this, apps, some = all.mid(i, 50)](int, const QByteArray &body) {
+            QHash<QString, QStringList> found;
+            for (const QJsonValue &v : QJsonDocument::fromJson(body).object().value("response"_L1).toObject().value("store_items"_L1).toArray()) {
+                const QJsonObject o = v.toObject();
+                QStringList names;
+                for (const QJsonValue &t : o.value("tags"_L1).toArray())
+                    if (const QString name = m_tagNames.value(t.toObject().value("tagid"_L1).toInteger()); !name.isEmpty() && names.size() < tagCount)
+                        names << name;
+                if (names.isEmpty())
+                    for (const QJsonValue &t : o.value("tagids"_L1).toArray())
+                        if (const QString name = m_tagNames.value(t.toInteger()); !name.isEmpty() && names.size() < tagCount)
+                            names << name;
+                for (const QString &id : apps.value(QString::number(o.value("appid"_L1).toInteger())))
+                    found.insert(id, names);
+            }
+            if (found.isEmpty())
+                return;
+            for (const QString &app : some) // ones it no longer knows, so they aren't asked about again
+                for (const QString &id : apps.value(app))
+                    if (!found.contains(id))
+                        found.insert(id, {});
+            saveTags(found);
+        });
+    }
+}
+
 void Online::fillIn()
 {
     if (!enabled())
         return;
+    fetchTags();
     QStringList apps, unknown;
     for (const Game &g : m_games->games()) {
         if (g.source == "steam"_L1) {
@@ -545,6 +649,7 @@ void Online::fillIn()
 void Online::forget(const QString &id)
 {
     m_info.remove(id);
+    m_tags.remove(id);
     m_db->removeInfo(id);
     QDir(folderOf(id)).removeRecursively();
 }
@@ -624,7 +729,7 @@ QUrl Online::browse(const QStringList &appIds, bool assets)
     for (const QString &a : appIds)
         ids << QJsonObject{ { u"appid"_s, a.toLongLong() } };
     const QJsonObject input{ { u"ids"_s, ids }, { u"context"_s, QJsonObject{ { u"language"_s, u"english"_s }, { u"country_code"_s, u"US"_s } } },
-                             { u"data_request"_s, QJsonObject{ { u"include_assets"_s, assets } } } };
+                             { u"data_request"_s, QJsonObject{ { u"include_assets"_s, assets }, { u"include_tag_count"_s, assets ? 0 : tagCount } } } };
     QUrl url(address(u"steam"_s, u"/IStoreBrowseService/GetItems/v1/"_s));
     url.setQuery("input_json="_L1 + QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(input).toJson(QJsonDocument::Compact)))));
     return url;

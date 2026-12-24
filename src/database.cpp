@@ -98,9 +98,76 @@ bool Database::migrate()
             m_db.rollback();
             return false;
         }
+        if (!m_db.commit())
+            return false;
+    }
+    if (version < 6) {
+        m_db.transaction();
+        if (!run(u"ALTER TABLE games ADD COLUMN merge TEXT DEFAULT ''"_s) || !run(u"ALTER TABLE games ADD COLUMN preferred INTEGER DEFAULT 0"_s)
+            || !run(u"CREATE TABLE collections (id TEXT PRIMARY KEY, name TEXT, rule BLOB, place INTEGER)"_s)
+            || !run(u"CREATE TABLE collection_games (collection TEXT, game_id TEXT, PRIMARY KEY (collection, game_id))"_s)
+            || !run(u"CREATE TABLE tags (game_id TEXT PRIMARY KEY, names TEXT)"_s) || !run(u"PRAGMA user_version=6"_s)) {
+            m_db.rollback();
+            return false;
+        }
         return m_db.commit();
     }
     return true;
+}
+
+QList<Database::Collection> Database::collections() const
+{
+    QList<Collection> out;
+    QHash<QString, QStringList> games;
+    QSqlQuery q(m_db);
+    q.exec(u"SELECT collection, game_id FROM collection_games ORDER BY rowid"_s);
+    while (q.next())
+        games[q.value(0).toString()] << q.value(1).toString();
+    q.exec(u"SELECT id, name, rule FROM collections ORDER BY place, rowid"_s);
+    while (q.next())
+        out << Collection{ q.value(0).toString(), q.value(1).toString(), q.value(2).toByteArray(), games.value(q.value(0).toString()) };
+    return out;
+}
+
+bool Database::saveCollection(const Collection &c, int place)
+{
+    m_db.transaction();
+    bool ok = run(u"INSERT OR REPLACE INTO collections VALUES (?,?,?,?)"_s, { c.id, c.name, c.rule, place })
+           && run(u"DELETE FROM collection_games WHERE collection=?"_s, { c.id });
+    for (const QString &g : c.games)
+        ok = ok && run(u"INSERT OR IGNORE INTO collection_games VALUES (?,?)"_s, { c.id, g });
+    if (!ok) {
+        m_db.rollback();
+        return false;
+    }
+    return m_db.commit();
+}
+
+bool Database::removeCollection(const QString &id)
+{
+    return run(u"DELETE FROM collection_games WHERE collection=?"_s, { id }) && run(u"DELETE FROM collections WHERE id=?"_s, { id });
+}
+
+QHash<QString, QStringList> Database::tags() const
+{
+    QHash<QString, QStringList> out;
+    QSqlQuery q(m_db);
+    q.exec(u"SELECT game_id, names FROM tags"_s);
+    while (q.next())
+        out.insert(q.value(0).toString(), q.value(1).toString().split(u'\n', Qt::SkipEmptyParts));
+    return out;
+}
+
+bool Database::saveTags(const QHash<QString, QStringList> &tags)
+{
+    m_db.transaction();
+    for (auto it = tags.begin(); it != tags.end(); ++it) {
+        if (!run(u"INSERT OR REPLACE INTO tags VALUES (?,?)"_s, { it.key(), it->join(u'\n') })) {
+            m_db.rollback();
+            return false;
+        }
+    }
+    return m_db.commit();
 }
 
 QList<Database::Info> Database::infos() const
@@ -127,7 +194,7 @@ QList<Game> Database::games() const
     q.exec(u"SELECT id, source, source_id, name, installed, size, cover, hero, logo, path, options, workdir,"
            " playtime, last_played, added, favorite, hidden, kind, kind_own, proton,"
            " chosen_cover, chosen_hero, chosen_logo, found_cover, found_hero, found_logo,"
-           " platform, version, newest, absent, details, grid_id, grid_name, prefix FROM games"_s);
+           " platform, version, newest, absent, details, grid_id, grid_name, prefix, merge, preferred FROM games"_s);
     while (q.next()) {
         Game g;
         int i = 0;
@@ -161,6 +228,8 @@ QList<Game> Database::games() const
         g.gridId = q.value(i++).toString();
         g.gridName = q.value(i++).toString();
         g.prefix = q.value(i++).toString();
+        g.merge = q.value(i++).toString();
+        g.preferred = q.value(i++).toBool();
         out << g;
     }
     return out;
@@ -171,13 +240,13 @@ bool Database::save(const Game &g)
     return run(u"INSERT OR REPLACE INTO games (id, source, source_id, name, installed, size, cover, hero, logo, path, options, workdir,"
                " playtime, last_played, added, favorite, hidden, kind, kind_own, proton,"
                " chosen_cover, chosen_hero, chosen_logo, found_cover, found_hero, found_logo,"
-               " platform, version, newest, absent, details, grid_id, grid_name, prefix)"
-               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"_s,
+               " platform, version, newest, absent, details, grid_id, grid_name, prefix, merge, preferred)"
+               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"_s,
                { g.id, g.source, g.sourceId, g.name, int(g.installed), g.size, g.cover, g.hero, g.logo,
                  g.path, g.options, g.workdir, g.playtime, g.lastPlayed, g.added, int(g.favorite), int(g.hidden),
                  g.kind, int(g.kindOwn), g.proton,
                  g.chosenCover, g.chosenHero, g.chosenLogo, g.foundCover, g.foundHero, g.foundLogo,
-                 g.platform, g.version, g.newest, int(g.absent), g.details, g.gridId, g.gridName, g.prefix });
+                 g.platform, g.version, g.newest, int(g.absent), g.details, g.gridId, g.gridName, g.prefix, g.merge, int(g.preferred) });
 }
 
 bool Database::saveAll(const QList<Game> &games)
@@ -194,7 +263,8 @@ bool Database::saveAll(const QList<Game> &games)
 
 bool Database::remove(const QString &id)
 {
-    return run(u"DELETE FROM sessions WHERE game_id=?"_s, { id }) && run(u"DELETE FROM games WHERE id=?"_s, { id });
+    return run(u"DELETE FROM sessions WHERE game_id=?"_s, { id }) && run(u"DELETE FROM collection_games WHERE game_id=?"_s, { id })
+        && run(u"DELETE FROM tags WHERE game_id=?"_s, { id }) && run(u"DELETE FROM games WHERE id=?"_s, { id });
 }
 
 bool Database::startSession(const Session &s)

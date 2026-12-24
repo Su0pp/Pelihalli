@@ -13,6 +13,8 @@ Rectangle {
     readonly property bool own: game.source === "own"
     readonly property bool steam: game.source === "steam"
     readonly property bool fromStore: game.source === "epic" || game.source === "gog"
+    // The same game from other stores, with this one among them
+    readonly property var copies: game.copies ?? []
     readonly property var saves: Library.saves.state(gameId, Library.saves.revision)
     readonly property var job: Library.stores.jobs[gameId]
     // Soundtracks and Proton itself have nothing to start: their button opens the folder
@@ -187,9 +189,26 @@ Rectangle {
             StatChip { visible: page.game.kind === "game" || (page.game.playtime ?? 0) > 0; icon: Icons.clock; label: qsTr("Playtime"); value: Theme.duration(page.game.playtime ?? 0) }
             StatChip { visible: page.game.kind === "game" || (page.game.lastPlayed ?? 0) > 0; icon: Icons.calendar; label: qsTr("Last played"); value: Theme.when(page.game.lastPlayed ?? 0) }
             StatChip { visible: (page.game.size ?? 0) > 0 && !!page.game.installed; icon: Icons.disk; label: qsTr("Size"); value: Qt.locale().formattedDataSize(page.game.size ?? 0) }
-            StatChip { icon: Theme.sourceIcon(page.game.source); label: qsTr("From"); value: Theme.sourceName(page.game.source) }
+            StatChip { visible: page.copies.length < 2; icon: Theme.sourceIcon(page.game.source); label: qsTr("From"); value: Theme.sourceName(page.game.source) }
             StatChip { visible: !!page.game.windows; icon: Icons.proton; label: qsTr("Runs with"); value: Proton.nameOf(page.game.proton || Settings.defaultProton) }
             StatChip { visible: !!page.saves.supported && !!page.game.installed; icon: Theme.savesIcon(page.saves); label: qsTr("Cloud saves"); value: Theme.savesText(page.saves) }
+        }
+        Flow {
+            width: parent.width
+            spacing: 10
+            visible: page.copies.length > 1
+            Text { height: 40; verticalAlignment: Text.AlignVCenter; text: qsTr("Play from"); color: Theme.textMuted; font { family: Theme.font; pixelSize: Theme.textSmall } }
+            Repeater {
+                model: page.copies
+                Chip {
+                    required property var modelData
+                    icon: Theme.sourceIcon(modelData.source)
+                    text: Theme.sourceName(modelData.source)
+                    note: modelData.installed ? qsTr("installed") : ""
+                    checked: modelData.id === page.gameId
+                    onClicked: if (!checked) { const id = modelData.id; playButton.forceActiveFocus(Qt.TabFocusReason); Library.prefer(page.gameId, id); page.gameId = id; Library.online.open(id) }
+                }
+            }
         }
         Text {
             width: parent.width

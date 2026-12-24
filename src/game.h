@@ -32,6 +32,10 @@ struct Game
     QString prefix;
     // The SteamGridDB game to take pictures from, chosen by hand; empty finds it by itself
     QString gridId, gridName;
+    // Copies of one game from several stores are shown as one. "" goes by the name, "-" keeps it
+    // apart, and anything else joins it with those that have the same here.
+    QString merge;
+    bool preferred = false; // the copy to play, chosen by hand
     // History
     qint64 playtime = 0;   // seconds
     qint64 lastPlayed = 0; // seconds since 1970, 0 = never

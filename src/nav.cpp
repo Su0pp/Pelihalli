@@ -29,8 +29,10 @@ int Nav::nearest(const QRectF &from, const QList<QRectF> &to, int key)
         const double b0 = horizontal ? r.top() : r.left(), b1 = horizontal ? r.bottom() : r.right();
         const double gap = std::max({ 0.0, b0 - a1, a0 - b1 });
         const double off = std::abs((b0 + b1) / 2 - (a0 + a1) / 2);
+        // How far off the middle settles it within a row, but never skips one: under a wide field
+        // everything is off the middle.
         // Left and right stay on their row unless there's really nothing on it
-        const double score = std::max(0.0, ahead) + gap * (horizontal ? 6 : 2.5) + off * 0.15;
+        const double score = std::max(0.0, ahead) + gap * (horizontal ? 6 : 2.5) + std::min(off * 0.15, 10 + off * 0.01);
         if (score < bestScore) {
             bestScore = score;
             best = i;

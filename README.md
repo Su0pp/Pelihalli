@@ -14,6 +14,13 @@ you add yourself, in one library. It installs and starts them and keeps track of
 played. Every menu works with a
 controller, a keyboard or a mouse.
 
+![The library](docs/screenshots/library.webp)
+
+| | |
+| --- | --- |
+| ![Downloads](docs/screenshots/downloads.webp) | ![A game from GOG](docs/screenshots/game-gog.webp) |
+| ![A game from Epic Games](docs/screenshots/game-epic.webp) | ![A game from Steam](docs/screenshots/game-steam.webp) |
+
 ## Features
 
 **Library**
@@ -29,6 +36,13 @@ controller, a keyboard or a mouse.
 - Separate views for games, soundtracks and tools, going by what Steam and its store say each
   one is. Anything can be moved by hand
 - Notices when Steam installs or removes a game
+- A game you have from several stores is one entry with its playtime added up, and you choose which
+  copy to play
+
+**Collections**
+- Put games together by hand, or let a collection fill itself by genre, store, playtime and whether
+  the games are installed
+- Bring in the collections you made in Steam
 
 **Epic Games and GOG**
 - Sign in on the store's own page in your browser. Pelihalli never sees your password
@@ -61,6 +75,8 @@ controller, a keyboard or a mouse.
 - Run installers, Wine settings and winetricks components in a game's prefix
 - Playtime for all of them, also when a Steam game is started outside Pelihalli. Time the computer
   spends asleep isn't counted
+- Turns on [NewShell](https://github.com/Su0pp/NewShell)'s game mode while a game runs, also for games
+  in a window
 
 **Proton**
 - Download and remove versions of GE-Proton, dwproton and UMU-Proton, checked against their
@@ -135,7 +151,7 @@ This installs the program, its desktop entry and its icon under `/usr/local` (ch
 | Menu | Menu | Game menu |
 | LB, RB | Ctrl+Shift+Tab, Ctrl+Tab | Previous or next page |
 | LT, RT | Page Up, Page Down | Scroll faster |
-| | Ctrl+1 … Ctrl+5, Ctrl+, | Library, Installed, Favourites, Downloads, Proton, Settings |
+| | Ctrl+1 … Ctrl+6, Ctrl+, | Library, Installed, Favourites, Collections, Downloads, Proton, Settings |
 | | Ctrl+N | Add a game |
 | | Ctrl+R | Look for games again |
 | | F11 | Full screen |
@@ -143,6 +159,27 @@ This installs the program, its desktop entry and its icon under `/usr/local` (ch
 
 The buttons are named after an Xbox controller; the others use the same positions, except that
 Nintendo controllers keep A as confirm.
+
+### Collections
+
+Make one on the *Collections* page, or from a game's menu. The genres for collections that fill
+themselves are the tags Steam's players gave a game. Games of other stores are looked up by name one at a
+time, so with a big library it can take a while until all of them have theirs.
+
+*Bring in from Steam* shows up when you have collections there. It copies them; nothing is changed in
+Steam. Steam's dynamic collections only bring the games you put in them by hand.
+
+### The same game from several stores
+
+Games with the same name in different stores become one entry. Its page lists the copies under *Play from*;
+until you choose, an installed one is played. In a game's menu, *Copies…* shows each on its own again, and
+*Merge with…* takes together two with different names. *One entry for each game* in Settings turns it off.
+
+### NewShell's game mode
+
+When a game starts, Pelihalli tells NewShell (0.51 or newer) which program it is. NewShell keeps game mode
+on until that program has closed, also if Pelihalli is closed first. It can be turned off in Settings,
+under *Playing*.
 
 ### Epic Games and GOG
 

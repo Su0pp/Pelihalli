@@ -62,6 +62,9 @@ public:
     Q_INVOKABLE void open(const QString &id);
     // Covers for every game without one, and info for own games.
     void fillIn();
+    // What a game is, in a few words: "RPG", "Story Rich". From Steam's players when it's sold
+    // there, otherwise the genres from wherever its info came.
+    QStringList tags(const QString &id) const;
     void forget(const QString &id); // a removed game's info and pictures
 
     // Choosing by hand which game an own one is. `ref` is "steam:<id>", "igdb:<id>" or "none".
@@ -96,6 +99,7 @@ signals:
     void gridGamesChanged();
     void gridGameChosen(const QString &id, const QString &gridId, const QString &name);
     // What Steam's store says some apps are: "game", "music" or something else
+    void tagsChanged();
     void typesReady(const QHash<QString, QString> &types); // id → type
     // A picture was saved; `chosen` when picked by hand. An empty path clears it.
     void pictureReady(const QString &id, const QString &kind, const QString &path, bool chosen);
@@ -127,6 +131,9 @@ private:
     void changed() { ++m_revision; emit revisionChanged(); }
 
     // Steam's own pictures: app id → { cover, hero, logo } addresses
+    void fetchTags();
+    void askTags(const QHash<QString, QStringList> &apps);
+    void saveTags(const QHash<QString, QStringList> &tags);
     static QUrl browse(const QStringList &appIds, bool assets); // Steam's store, many apps at once
     void assets(const QStringList &appIds, const std::function<void(const QHash<QString, QHash<QString, QString>> &)> &done);
     void missingPictures(const QString &id, const QString &appId, const QStringList &kinds);
@@ -154,6 +161,13 @@ private:
     struct Call { QUrl url; Answer done; };
     QList<Call> m_store;
     QTimer m_storeTimer;
+
+    QHash<QString, QStringList> m_tags; // by game
+    QHash<qint64, QString> m_tagNames;  // Steam's own numbers for them
+    QSet<QString> m_tagsAsked;
+    QHash<QString, QStringList> m_tagApps; // app → games, found by name and not asked about yet
+    QTimer m_tagTimer;
+    bool m_tagsBusy = false;
     QElapsedTimer m_lastStore;
 
     struct Download { QString id, kind, url; bool chosen; };
