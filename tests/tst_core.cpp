@@ -1,3 +1,4 @@
+#include "../src/desktop.h"
 #include "../src/library.h"
 #include "../src/yaml.h"
 #include "../src/nav.h"
@@ -8,6 +9,7 @@
 
 #include <QtEndian>
 #include <QSqlQuery>
+#include <QStandardPaths>
 
 #include <QBuffer>
 #include <QJsonArray>
@@ -1098,6 +1100,257 @@ last: 'wrapped
             lib.emulators()->remove(roms + "/handheld"_L1);
             QTRY_VERIFY(!lib.get(id)[u"installed"_s].toBool());
         }
+    }
+
+    void recentGames()
+    {
+        Library lib;
+        const QVariantList all = lib.recent(100);
+        qint64 before = std::numeric_limits<qint64>::max();
+        QVERIFY(!all.isEmpty());
+        for (const QVariant &v : all) {
+            const QVariantMap g = lib.get(v.toMap()[u"id"_s].toString());
+            QVERIFY(g[u"installed"_s].toBool() && !g[u"hidden"_s].toBool() && g[u"kind"_s] == u"game"_s);
+            QVERIFY(g[u"lastPlayed"_s].toLongLong() > 0 && g[u"lastPlayed"_s].toLongLong() <= before);
+            before = g[u"lastPlayed"_s].toLongLong();
+        }
+        QCOMPARE(lib.recent(1), all.mid(0, 1));
+        const QString first = all.first().toMap()[u"id"_s].toString();
+        lib.setHidden(first, true);
+        QCOMPARE(lib.recent(100).size(), all.size() - 1);
+        lib.setHidden(first, false);
+        QCOMPARE(TrayHost::menuText(u"Ratchet & Clank"_s), u"Ratchet && Clank"_s);
+        QCOMPARE(TrayHost::menuText(QString(80, u'x')).size(), 44);
+    }
+
+    void savePlaces()
+    {
+        const QByteArray index = SavePlaces::index(
+            "---\n\"Lantern: Tide\":\n  files:\n    \"<base>/config.ini\":\n      tags:\n        - config\n    \"<winAppData>/Lantern/*.sav\":\n      tags:\n        - save\n      when:\n        - os: windows\n"
+            "    \"<xdgData>/lantern\":\n      tags:\n        - config\n        - save\n      when:\n        - os: linux\n    \"<home>/Library/lantern\":\n      tags:\n        - save\n      when:\n        - os: mac\n"
+            "    \"<winLocalAppData>/Packages/x\":\n      tags:\n        - save\n      when:\n        - os: windows\n          store: microsoft\n    \"<winDocuments>\":\n      tags:\n        - save\n"
+            "  gog:\n    id: 77\n  id:\n    steamExtra:\n      - 1235\n  installDir:\n    \"Lantern Tide\": {}\n  steam:\n    id: 1234\n"
+            "Lantern Tide Classic:\n  alias: \"Lantern: Tide\"\nMoth:\n  files:\n    \"<base>/saves/**/*.dat\":\n      tags:\n        - save\n  steam:\n    id: 12345\nNothing:\n  steam:\n    id: 9\n");
+        QCOMPARE(index.count('\n'), 3);
+        QCOMPARE(SavePlaces::find(index, u"1234"_s, {}, {}).name, u"Lantern: Tide"_s);
+        QCOMPARE(SavePlaces::find(index, u"1235"_s, {}, {}).name, u"Lantern: Tide"_s);
+        QCOMPARE(SavePlaces::find(index, {}, u"77"_s, {}).name, u"Lantern: Tide"_s);
+        QCOMPARE(SavePlaces::find(index, {}, {}, u"lantern tide\u2122"_s).name, u"Lantern: Tide"_s);
+        QCOMPARE(SavePlaces::find(index, {}, {}, u"Lantern Tide Classic"_s).name, u"Lantern: Tide"_s);
+        QVERIFY(SavePlaces::find(index, {}, {}, u"Tide"_s).patterns.isEmpty());
+        QVERIFY(SavePlaces::find(index, u"9"_s, {}, {}).patterns.isEmpty());
+
+        QTemporaryDir dir;
+        const QString prefix = dir.path() + "/pfx"_L1, user = prefix + "/drive_c/users/steamuser"_L1;
+        SavePlaces::Where w{ u"steam"_s, u"1234"_s, dir.path() + "/common/Lantern Tide"_L1, prefix, {}, false };
+        write(user + "/AppData/Roaming/lantern/One.SAV"_L1, "1");
+        write(user + "/AppData/Roaming/lantern/log.txt"_L1, "x");
+        write(user + "/AppData/Local/Packages/x/a"_L1, "x");
+        write(user + "/Documents/other game/a"_L1, "x");
+        write(w.game + "/saves/a/b/1.dat"_L1, "x");
+        const auto lantern = SavePlaces::find(index, u"1234"_s, {}, {});
+        QCOMPARE(SavePlaces::expand(lantern, w), QStringList{ user + "/AppData/Roaming/lantern/One.SAV"_L1 });
+        QCOMPARE(SavePlaces::expand(SavePlaces::find(index, {}, {}, u"Moth"_s), w), QStringList{ w.game + "/saves/a/b/1.dat"_L1 });
+        // Linux's own
+        const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+        write(data + "/lantern/s"_L1, "x");
+        w.native = true;
+        w.prefix.clear();
+        QCOMPARE(SavePlaces::expand(lantern, w), QStringList{ data + "/lantern"_L1 });
+        QDir(data + "/lantern"_L1).removeRecursively();
+
+        QVERIFY(!SavePlaces::narrow(QDir::homePath(), w));
+        QVERIFY(!SavePlaces::narrow(data, w));
+        QVERIFY(!SavePlaces::narrow(u"/"_s, w));
+        QVERIFY(!SavePlaces::narrow(w.game, w));
+        QVERIFY(SavePlaces::narrow(w.game + "/saves"_L1, w));
+    }
+
+    void backups()
+    {
+        QTemporaryDir dir;
+        const QString base = dir.path() + "/kept"_L1, saves = dir.path() + "/game/saves"_L1, file = dir.path() + "/other/slot.sav"_L1;
+        const auto text = [](const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("gone"); };
+        const auto have = [&] { return QDir(base).entryList({ u"20*"_s }, QDir::Dirs, QDir::Name); };
+        QVERIFY(!Backups::copy(base, { saves }).error.isEmpty());
+        QVERIFY(have().isEmpty());
+        write(saves + "/1.sav"_L1, "first");
+        write(saves + "/deep/2.sav"_L1, "second");
+        write(file, "slot");
+        const QStringList places{ saves, file };
+        QVERIFY(Backups::copy(base, places).made);
+        QVERIFY(!Backups::copy(base, places).made); // nothing changed
+        QCOMPARE(have().size(), 1);
+        const QString first = base + u'/' + have().first();
+
+        QTest::qWait(20);
+        write(saves + "/1.sav"_L1, "ruined");
+        write(saves + "/3.sav"_L1, "new");
+        QFile::remove(saves + "/deep/2.sav"_L1);
+        write(file, "worse");
+        QCOMPARE(Backups::putBack(first, places, {}), QString());
+        QCOMPARE(text(saves + "/1.sav"_L1), QByteArray("first"));
+        QCOMPARE(text(saves + "/deep/2.sav"_L1), QByteArray("second"));
+        QCOMPARE(text(saves + "/3.sav"_L1), QByteArray("gone"));
+        QCOMPARE(text(file), QByteArray("slot"));
+        // The ruined ones can be had back too
+        QCOMPARE(have().size(), 2);
+        QCOMPARE(Backups::putBack(base + u'/' + have().last(), places, {}), QString());
+        QCOMPARE(text(saves + "/1.sav"_L1), QByteArray("ruined"));
+        QCOMPARE(text(saves + "/3.sav"_L1), QByteArray("new"));
+        // In the game's own folder nothing is taken away
+        QCOMPARE(Backups::putBack(first, places, dir.path() + "/game"_L1), QString());
+        QCOMPARE(text(saves + "/3.sav"_L1), QByteArray("new"));
+        QCOMPARE(text(saves + "/1.sav"_L1), QByteArray("first"));
+        // A broken backup changes nothing
+        write(base + "/2001-01-01 00-00-00/about.json"_L1, "{");
+        QVERIFY(!Backups::putBack(base + "/2001-01-01 00-00-00"_L1, places, {}).isEmpty());
+        QCOMPARE(text(saves + "/1.sav"_L1), QByteArray("first"));
+        // Going back to the oldest, which makes way for the one made first
+        for (int i = 0; i < 12; ++i) {
+            write(saves + "/1.sav"_L1, QByteArray(i + 10, 'x'));
+            QVERIFY(Backups::copy(base, places).made);
+        }
+        QCOMPARE(have().size(), 8);
+        const QByteArray oldest = text(base + u'/' + have().first() + "/1/1.sav"_L1);
+        write(saves + "/1.sav"_L1, "now");
+        QCOMPARE(Backups::putBack(base + u'/' + have().first(), places, {}), QString());
+        QCOMPARE(text(saves + "/1.sav"_L1), oldest);
+        QVERIFY(!QFileInfo::exists(base + "/held"_L1));
+    }
+
+    void backupAfterPlay()
+    {
+        // From the library: an own game with its folder chosen by hand
+        QTemporaryDir dir;
+        write(dir.path() + "/Boats/run.sh"_L1, "#!/bin/sh\n");
+        write(dir.path() + "/Boats saves/a.sav"_L1, "1");
+        write(QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/pelihalli/save-places.tsv"_L1, "x\t\t\t\t[]\n");
+        Library lib;
+        const QString id = lib.saveOwn({}, { { u"path"_s, dir.path() + "/Boats/run.sh"_L1 }, { u"name"_s, u"Paper Boats"_s } });
+        Backups &b = *lib.backups();
+        QVERIFY(b.covers(id));
+        b.look(id);
+        QTRY_VERIFY(b.state(id)[u"looked"_s].toBool());
+        QVERIFY(!b.state(id)[u"error"_s].toString().isEmpty());
+        QSignalSpy failed(&b, &Backups::failed);
+        b.choosePlace(id, QDir::homePath());
+        QCOMPARE(failed.size(), 1);
+        b.choosePlace(id, dir.path() + "/Boats saves"_L1);
+        QTRY_COMPARE(b.state(id)[u"places"_s].toStringList(), QStringList{ dir.path() + "/Boats saves"_L1 });
+        b.backUp(id);
+        QTRY_COMPARE(b.copies(id).size(), 1);
+        QTRY_VERIFY(!b.state(id)[u"busy"_s].toBool());
+        write(dir.path() + "/Boats saves/a.sav"_L1, "22");
+        b.setOn(id, false);
+        b.afterPlay(id);
+        QVERIFY(!b.busy());
+        b.setOn(id, true);
+        b.afterPlay(id);
+        QVERIFY(b.busy());
+        QTRY_COMPARE_WITH_TIMEOUT(b.copies(id).size(), 2, 9000);
+        QTRY_VERIFY(!b.busy());
+        // Kept somewhere else from now on
+        b.moveTo(dir.path() + "/drive"_L1);
+        QTRY_COMPARE(b.folder(), dir.path() + "/drive/Pelihalli backups"_L1);
+        QCOMPARE(b.copies(id).size(), 2);
+        b.restore(id, b.copies(id).last().toMap()[u"name"_s].toString());
+        QTRY_VERIFY(!b.busy());
+        QFile f(dir.path() + "/Boats saves/a.sav"_L1);
+        QVERIFY(f.open(QIODevice::ReadOnly) && f.readAll() == "1");
+        b.moveTo({});
+        QTRY_VERIFY(!b.busy());
+        lib.removeOwn(id);
+        QSettings().clear();
+    }
+
+    void stats()
+    {
+        Database db;
+        QVERIFY(db.open(u":memory:"_s));
+        GameModel model;
+        const auto add = [&](const QString &id, const QString &source, qint64 playtime, bool hidden = false) {
+            Game g;
+            g.id = id;
+            g.source = source;
+            g.sourceId = g.name = id;
+            g.playtime = playtime;
+            g.hidden = hidden;
+            model.put(g);
+        };
+        add(u"a"_s, u"steam"_s, 90000);
+        add(u"b"_s, u"own"_s, 5000);
+        add(u"c"_s, u"own"_s, 700, true);
+        int n = 0;
+        const auto session = [&](const QString &id, const QDateTime &from, qint64 seconds, qint64 asleep = 0) {
+            const QString token = QString::number(++n);
+            QVERIFY(db.startSession({ token, id, from.toSecsSinceEpoch(), from.toSecsSinceEpoch(), 0 }));
+            QVERIFY(db.endSession(token, from.toSecsSinceEpoch() + seconds + asleep, seconds));
+        };
+        const QDate wednesday(2026, 3, 11);
+        const int first = QLocale().firstDayOfWeek();
+        const QDate start = wednesday.addDays(-((wednesday.dayOfWeek() - first + 7) % 7));
+        session(u"a"_s, start.startOfDay().addSecs(3600 * 10), 3600);
+        session(u"b"_s, start.addDays(1).startOfDay().addSecs(-1800), 3600); // over midnight
+        session(u"a"_s, start.addDays(-2).startOfDay().addSecs(3600 * 9), 1200, 40000);
+        session(u"c"_s, start.startOfDay().addSecs(3600), 999);
+        const Stats stats(&db, &model);
+        QVariantMap w = stats.at(u"week"_s, 0, wednesday);
+        QCOMPARE(w[u"seconds"_s].toInt(), 7200);
+        QCOMPARE(w[u"before"_s].toInt(), 1200);
+        QCOMPARE(w[u"games"_s].toInt(), 2);
+        QCOMPARE(w[u"days"_s].toInt(), 2);
+        QCOMPARE(w[u"streak"_s].toInt(), 2);
+        QCOMPARE(w[u"bars"_s].toList().size(), 7);
+        QCOMPARE(w[u"bars"_s].toList().at(0).toMap()[u"seconds"_s].toInt(), 5400);
+        QCOMPARE(w[u"bars"_s].toList().at(1).toMap()[u"seconds"_s].toInt(), 1800);
+        QVERIFY(!w[u"first"_s].toBool());
+        w = stats.at(u"week"_s, -1, wednesday);
+        QCOMPARE(w[u"seconds"_s].toInt(), 1200);
+        QVERIFY(w[u"first"_s].toBool());
+        QCOMPARE(stats.at(u"month"_s, 0, wednesday)[u"bars"_s].toList().size(), 31);
+        QCOMPARE(stats.at(u"year"_s, 0, wednesday)[u"bars"_s].toList().at(2).toMap()[u"seconds"_s].toInt(), 8400);
+        const QVariantMap all = stats.at(u"all"_s, 0, wednesday);
+        QCOMPARE(all[u"seconds"_s].toInt(), 95000);
+        QCOMPARE(all[u"top"_s].toList().first().toMap()[u"id"_s].toString(), u"a"_s);
+        QCOMPARE(all[u"longest"_s].toMap()[u"seconds"_s].toInt(), 3600);
+    }
+
+    void shortcuts()
+    {
+        Game g;
+        g.id = u"own:a b\"$x"_s;
+        g.name = u"100% \\ Boats\nExec=evil"_s;
+        const QByteArray e = Shortcuts::entry(g, u"/opt/my apps/pelihalli"_s, {}, false);
+        QVERIFY(e.contains("\nName=100% \\\\ Boats Exec=evil\n"));
+        QVERIFY(e.contains("\nExec=\"/opt/my apps/pelihalli\" --play \"own:a b\\\\\"\\\\$x\"\n"));
+        QCOMPARE(e.count("\nExec="), 1);
+
+        QTemporaryDir dir;
+        write(dir.path() + "/run.sh"_L1, "#!/bin/sh\n");
+        Library lib;
+        const QString id = lib.saveOwn({}, { { u"path"_s, dir.path() + "/run.sh"_L1 }, { u"name"_s, u"Paper Boats"_s } });
+        QCOMPARE(lib.findGame(u"paper boats"_s), id);
+        QCOMPARE(lib.findGame(id), id);
+        QCOMPARE(lib.findGame(u"paper"_s), QString());
+        Shortcuts &s = *lib.shortcuts();
+        const auto entries = [] { return QDir(Shortcuts::menuFolder()).entryList({ u"pelihalli-own-*.desktop"_s }, QDir::Files); };
+        QVERIFY(!entries().contains(u"pelihalli-"_s + QString(id).replace(u':', u'-') + ".desktop"_L1));
+        s.setAll(true);
+        QVERIFY(entries().contains(u"pelihalli-"_s + QString(id).replace(u':', u'-') + ".desktop"_L1));
+        QVERIFY(!s.state(id)[u"menu"_s].toBool()); // not one of its own
+        s.set(id, u"menu"_s, true);
+        QVERIFY(s.state(id)[u"menu"_s].toBool());
+        s.setAll(false);
+        QCOMPARE(entries().size(), 1);
+        s.set(id, u"desktop"_s, true);
+        QVERIFY(s.state(id)[u"desktop"_s].toBool());
+        // They go with the game
+        lib.removeOwn(id);
+        s.sync();
+        QCOMPARE(entries().size(), 0);
+        QVERIFY(QDir(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)).entryList({ u"pelihalli-*"_s }).isEmpty());
+        QSettings().clear();
     }
 
     void ownGame()

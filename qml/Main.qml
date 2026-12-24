@@ -10,7 +10,8 @@ Window {
     height: 860
     minimumWidth: 940
     minimumHeight: 600
-    visible: true
+    property string firstGame: "" // started only to play this one, without a window
+    visible: firstGame === ""
     title: "Pelihalli"
     color: Theme.bg
 
@@ -20,10 +21,11 @@ Window {
         { icon: Icons.star, label: qsTr("Favourites"), page: 2 },
         { icon: Icons.collections, label: qsTr("Collections"), page: 3 },
         { icon: Icons.downloads, label: qsTr("Downloads"), page: 4 },
-        { icon: Icons.proton, label: qsTr("Proton"), page: 5 },
-        { icon: Icons.cog, label: qsTr("Settings"), page: 6, bottom: true }
+        { icon: Icons.chart, label: qsTr("Stats"), page: 5 },
+        { icon: Icons.proton, label: qsTr("Proton"), page: 6 },
+        { icon: Icons.cog, label: qsTr("Settings"), page: 7, bottom: true }
     ]
-    readonly property Item other: page === 3 ? collections : page === 4 ? downloads : page === 5 ? proton : settings
+    readonly property Item other: page === 3 ? collections : page === 4 ? downloads : page === 5 ? stats : page === 6 ? proton : settings
     property int page: 0
     property bool settled: false
     property string collection: "" // the one that's open on its page
@@ -63,6 +65,51 @@ Window {
         if (!inLibrary && !rail.activeFocus && key === Qt.Key_Down) here.toEnd()
         return false
     }
+    // Back from the tray, or in front of other windows. One that's open somewhere else is closed for a
+    // moment, which brings it to the workspace that's being looked at.
+    property bool wasFullscreen: false
+    function present() {
+        onlyGame = false
+        if (visible && active) return
+        if (visible) hideWindow()
+        if (wasFullscreen) showFullScreen(); else show()
+        raise()
+        requestActivate()
+    }
+    function hideWindow() { wasFullscreen = visibility === Window.FullScreen; hide() }
+    onClosing: event => {
+        if (Settings.closeToTray && trayLoader.item) { event.accepted = false; hideWindow() }
+        else Qt.exit(0) // quit() would ask the window to close first, and end up here again
+    }
+    // `pelihalli --play`: without a window of its own, and gone again after the game when it was
+    // only started for that
+    property bool onlyGame: false
+    function playNamed(what) {
+        const id = Library.findGame(what)
+        if (id) { play(id); return }
+        present()
+        snackbar.show(qsTr("There's no game called %1").arg(what), true)
+    }
+    Timer {
+        property int quiet: 0 // saves are copied a few seconds after a game ends
+        running: win.onlyGame && !win.visible
+        interval: 4000
+        repeat: true
+        onRunningChanged: quiet = 0
+        onTriggered: { quiet = Library.idle() ? quiet + 1 : 0; if (quiet >= 3) Qt.exit(0) }
+    }
+    TrayHost { id: tray }
+    Loader {
+        id: trayLoader
+        active: Settings.trayIcon && tray.ready
+        sourceComponent: TrayIcon {
+            host: tray
+            recent: Library.recent(5, Library.revision)
+            onShow: win.present()
+            onGo: page => { win.present(); win.go(page) }
+            onPlay: id => win.play(id)
+        }
+    }
     function toggleFullscreen() { visibility = visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
 
     // Colours: Tokyo Night or from the wallpaper on this window's screen (same engine as Kansio and Kuva)
@@ -72,18 +119,27 @@ Window {
     Binding { target: ColorScheme; property: "screenName"; value: win.screen ? win.screen.name : "" }
     Component.onCompleted: {
         ColorScheme.refresh()
-        if (wantFullscreen || Settings.startFullscreen) visibility = Window.FullScreen
+        if (firstGame !== "") {
+            wasFullscreen = Settings.startFullscreen
+            onlyGame = true
+            Qt.callLater(() => playNamed(firstGame))
+        } else if (wantFullscreen || Settings.startFullscreen) {
+            visibility = Window.FullScreen
+        }
         library.focusGrid()
     }
 
     function play(id) {
         const g = Library.get(id)
         if (!g.installed && (g.source === "epic" || g.source === "gog")) {
+            present()
             if (g.partial) Library.stores.resume(id)
             else installDialog.ask(id)
             return
         }
-        if (Library.play(id) !== "notExecutable") return
+        const problem = Library.play(id)
+        if (problem) present() // it may have been started from the tray
+        if (problem !== "notExecutable") return
         confirm.icon = Icons.shield
         confirm.accent = Theme.yellow
         confirm.ask(qsTr("Allow this file to run?"),
@@ -133,7 +189,9 @@ Window {
             { text: qsTr("Open folder"), icon: Icons.folder, action: "folder", enabled: !!g.installed }
             , { text: qsTr("Artwork…"), icon: Icons.brush, action: "art" }
             , { text: qsTr("Move to…"), icon: Icons.move, action: "kinds" }
-        ]).concat(g.kind !== "game" ? [] : [g.copies.length > 1 ? { text: qsTr("Copies…"), icon: Icons.copies, action: "copies" } : { text: qsTr("Merge with…"), icon: Icons.merge, action: "merge" }],
+            , { text: qsTr("Shortcuts…"), icon: Icons.shortcut, action: "shortcuts" }
+        ]).concat(Library.backups.covers(id) ? [{ text: qsTr("Save backups…"), icon: Icons.saveBackup, action: "backups" }] : [])
+          .concat(g.kind !== "game" ? [] : [g.copies.length > 1 ? { text: qsTr("Copies…"), icon: Icons.copies, action: "copies" } : { text: qsTr("Merge with…"), icon: Icons.merge, action: "merge" }],
                  store ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
                         { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" }].concat(
                         Library.saves.state(id).supported && g.installed ? [{ text: qsTr("Cloud saves…"), icon: Icons.cloud, action: "saves" }] : [], [
@@ -169,14 +227,18 @@ Window {
     Shortcut { sequence: "Ctrl+4"; onActivated: win.go(3) }
     Shortcut { sequence: "Ctrl+5"; onActivated: win.go(4) }
     Shortcut { sequence: "Ctrl+6"; onActivated: win.go(5) }
-    Shortcut { sequence: "Ctrl+,"; onActivated: win.go(6) }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go((win.page + 1) % 7) }
-    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go((win.page + 6) % 7) }
+    Shortcut { sequence: "Ctrl+7"; onActivated: win.go(6) }
+    Shortcut { sequence: "Ctrl+,"; onActivated: win.go(7) }
+    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go((win.page + 1) % 8) }
+    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go((win.page + 7) % 8) }
     Shortcut { sequence: "Ctrl+F"; onActivated: { if (!win.inLibrary || gamePage.shown) win.go(0); library.focusSearch() } }
     Shortcut { sequence: "Ctrl+D"; onActivated: if (gamePage.shown) gamePage.toggleFavorite(); else if (win.inLibrary) library.toggleFavorite() }
     Shortcut { sequence: "Ctrl+N"; onActivated: gameDialog.edit("") }
     Shortcut { sequence: "Ctrl+R"; onActivated: Library.rescan() }
-    Shortcut { sequences: ["Ctrl+Q", "Ctrl+W"]; onActivated: Qt.quit() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.exit(0) }
+    Shortcut { sequence: "Ctrl+W"; autoRepeat: false; onActivated: closeSoon.start() }
+    // A window that's gone before the key is let go would take it for held down when it's back
+    Timer { id: closeSoon; interval: 250; onTriggered: win.close() }
 
     FocusScope {
         id: root
@@ -187,8 +249,8 @@ Window {
         Keys.onPressed: event => {
             event.accepted = true
             if (event.key === Qt.Key_F14) { if (win.inLibrary) library.focusSearch(); else win.go(0) }
-            else if (event.key === Qt.Key_F15) win.go((win.page + 6) % 7)
-            else if (event.key === Qt.Key_F16) win.go((win.page + 1) % 7)
+            else if (event.key === Qt.Key_F15) win.go((win.page + 7) % 8)
+            else if (event.key === Qt.Key_F16) win.go((win.page + 1) % 8)
             else if (event.key === Qt.Key_Escape) {
                 if (win.inLibrary && library.back()) return
                 if (win.collection !== "") win.leaveCollection()
@@ -237,7 +299,7 @@ Window {
             SettingsPage {
                 id: settings
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 6
+                visible: win.page === 7
                 onSetUpPad: padSetup.begin()
                 onFindInstalled: importDialog.ask()
                 picker: files
@@ -255,10 +317,16 @@ Window {
                 onOpenGame: id => { win.page = 0; gamePage.show(id) }
                 onDiscard: id => win.askUninstall(id)
             }
+            StatsPage {
+                id: stats
+                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                visible: win.page === 5
+                onOpenGame: id => { win.page = 0; gamePage.show(id) }
+            }
             ProtonPage {
                 id: proton
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 5
+                visible: win.page === 6
                 onRemoveBuild: build => {
                     const uses = Library.usesOf(build.path)
                     confirm.icon = Icons.trash
@@ -324,6 +392,14 @@ Window {
             case "repair": Library.stores.repair(id); break
             case "options": optionsDialog.edit(id); break
             case "saves": savesDialog.show(id); break
+            case "backups": backupsDialog.show(id); break
+            case "shortcuts": {
+                const now = Library.shortcuts.state(id)
+                submenu.items = [{ header: qsTr("Start it from") },
+                    { text: qsTr("The app menu"), icon: now.menu ? Icons.check : "", action: "shortcut:menu" }, { text: qsTr("The desktop"), icon: now.desktop ? Icons.check : "", action: "shortcut:desktop" }]
+                submenu.openAt(anchor.item, anchor.x, anchor.y)
+                break
+            }
             case "uninstall":
                 win.askUninstall(id)
                 break
@@ -412,6 +488,9 @@ Window {
             else if (action === "separate" || action.startsWith("prefer:")) {
                 if (action === "separate") Library.separate(id); else Library.prefer(id, action.slice(7))
                 if (gamePage.shown) gamePage.gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() }
+            } else if (action.startsWith("shortcut:")) {
+                const where = action.slice(9)
+                Library.shortcuts.set(menu.gameId, where, !Library.shortcuts.state(menu.gameId)[where])
             } else if (action.startsWith("openEmulator:")) {
                 const e = Library.emulators.open(action.slice(13))
                 if (e) snackbar.show(e)
@@ -466,6 +545,11 @@ Window {
     SurpriseDialog { id: surpriseDialog; onChosen: id => gamePage.show(id) }
     SavesDialog { id: savesDialog }
     SavesQuestion { id: savesQuestion }
+    BackupsDialog { id: backupsDialog; picker: files }
+    Connections {
+        target: Library.saves
+        function onQuestionChanged() { if (Library.saves.question.id && !win.visible) win.present() }
+    }
     MatchDialog { id: matchDialog }
     ScreenshotViewer { id: viewer }
     PadSetup { id: padSetup }
@@ -485,7 +569,7 @@ Window {
         // The first start has no games until the first scan is done
         function onScanningChanged() { if (Library.ready && !win.settled) { win.settled = true; if (win.inLibrary && !gamePage.shown && Input.device === "mouse") library.focusGrid() } }
         function onMessage(text) { snackbar.show(text) }
-        function onFailed(text) { snackbar.show(text, true) }
+        function onFailed(text) { if (!win.visible) win.present(); snackbar.show(text, true) }
     }
     Connections {
         target: Proton

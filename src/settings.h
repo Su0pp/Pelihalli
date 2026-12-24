@@ -25,6 +25,9 @@ class Settings : public QObject
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool mergeCopies READ mergeCopies WRITE setMergeCopies NOTIFY changed)
     Q_PROPERTY(bool startFullscreen READ startFullscreen WRITE setStartFullscreen NOTIFY changed)
+    Q_PROPERTY(bool trayIcon READ trayIcon WRITE setTrayIcon NOTIFY changed)
+    // Whether closing the window leaves Pelihalli running in the tray
+    Q_PROPERTY(bool closeToTray READ closeToTray WRITE setCloseToTray NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
 public:
@@ -48,6 +51,10 @@ public:
     void setMergeCopies(bool v) { set("mergeCopies", v); }
     bool startFullscreen() const { return get("startFullscreen", false).toBool(); }
     void setStartFullscreen(bool v) { set("startFullscreen", v); }
+    bool trayIcon() const { return get("trayIcon", true).toBool(); }
+    void setTrayIcon(bool v) { set("trayIcon", v); }
+    bool closeToTray() const { return get("closeToTray", true).toBool(); }
+    void setCloseToTray(bool v) { set("closeToTray", v); }
     QString version() const { return QStringLiteral(PROJECT_VERSION_STRING); }
     QString qtVersion() const { return QString::fromLatin1(qVersion()); }
 

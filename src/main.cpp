@@ -8,7 +8,9 @@
 #include <QWheelEvent>
 
 #include "artprovider.h"
+#include "desktop.h"
 #include "emulators.h"
+#include "library.h"
 
 using namespace Qt::StringLiterals;
 
@@ -28,11 +30,32 @@ int main(int argc, char *argv[])
     args.addVersionOption();
     args.addOption({ u"fullscreen"_s, u"Start in full screen."_s });
     args.addOption({ u"emulators"_s, u"Print which emulators and games for them are found, and quit."_s });
+    args.addOption({ u"play"_s, u"Play a game, by its id or its name, without opening the window."_s, u"game"_s });
+    args.addOption({ u"list"_s, u"Print the ids and names of the installed games, and quit."_s });
     args.process(app);
     if (args.isSet(u"emulators"_s)) {
         fputs(Emulators().report().toUtf8().constData(), stdout);
         return 0;
     }
+
+    if (args.isSet(u"list"_s)) {
+        Database db;
+        if (!db.open(Stores::dataFolder(u"library.db"_s))) {
+            fputs(qPrintable(db.error() + u'\n'), stderr);
+            return 1;
+        }
+        for (const Game &g : db.games())
+            if (g.installed && !g.hidden && g.kind == "game"_L1 && !g.isLauncher() && !Steam::isTool(g.sourceId, g.name))
+                fputs((g.id + u'\t' + g.name + u'\n').toUtf8().constData(), stdout);
+        return 0;
+    }
+
+    // Closing the window may leave it in the tray; Main.qml decides
+    app.setQuitOnLastWindowClosed(false);
+    Instance instance;
+    const QString game = args.value(u"play"_s);
+    if (!instance.begin(game))
+        return 0;
 
     QQuickStyle::setStyle(u"Basic"_s);
     QQmlApplicationEngine engine;
@@ -40,12 +63,16 @@ int main(int argc, char *argv[])
     // The interface is built into the program under qrc:/Pelihalli; without this it's only
     // found when run from the build folder.
     engine.addImportPath(u"qrc:/"_s);
-    engine.setInitialProperties({ { u"wantFullscreen"_s, args.isSet(u"fullscreen"_s) } });
+    engine.setInitialProperties({ { u"wantFullscreen"_s, args.isSet(u"fullscreen"_s) }, { u"firstGame"_s, game } });
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.load(QUrl(u"qrc:/Pelihalli/qml/Main.qml"_s));
     if (engine.rootObjects().isEmpty())
         return 1;
+    QObject::connect(&instance, SIGNAL(showAsked()), engine.rootObjects().first(), SLOT(present()));
+    QObject::connect(&instance, &Instance::playAsked, &app, [window = engine.rootObjects().first()](const QString &game) {
+        QMetaObject::invokeMethod(window, "playNamed", Q_ARG(QVariant, game));
+    });
 
     // For testing: PELIHALLI_KEYS="Down Return wheel:-2 wait:500 shot:/tmp/a.png" presses keys
     // as a controller would, turns the wheel, saves pictures of the window, and quits at the end.
@@ -57,7 +84,7 @@ int main(int argc, char *argv[])
         auto *timer = new QTimer(&app);
         QObject::connect(timer, &QTimer::timeout, &app, [=, i = 0]() mutable {
             if (i >= script.size()) {
-                QCoreApplication::quit();
+                QCoreApplication::exit();
                 return;
             }
             const QString step = script.at(i++);

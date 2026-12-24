@@ -3,7 +3,10 @@
 #include "collections.h"
 #include "compat.h"
 #include "database.h"
+#include "backups.h"
 #include "emulators.h"
+#include "shortcuts.h"
+#include "stats.h"
 #include "extras.h"
 #include "game.h"
 #include "gamemode.h"
@@ -144,6 +147,9 @@ class Library : public QObject
     Q_PROPERTY(Launchers *launchers READ launchers CONSTANT)
     Q_PROPERTY(Collections *collections READ collections CONSTANT)
     Q_PROPERTY(Emulators *emulators READ emulators CONSTANT)
+    Q_PROPERTY(Backups *backups READ backups CONSTANT)
+    Q_PROPERTY(Shortcuts *shortcuts READ shortcuts CONSTANT)
+    Q_PROPERTY(Stats *stats READ stats CONSTANT)
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
@@ -174,6 +180,13 @@ public:
     Saves *saves() { return &m_saves; }
     Launchers *launchers() { return &m_launchers; }
     Emulators *emulators() { return &m_emulators; }
+    Backups *backups() { return &m_backups; }
+    Shortcuts *shortcuts() { return &m_shortcuts; }
+    Stats *stats() { return &m_stats; }
+    // Nothing is running, starting, downloading or having its saves copied
+    Q_INVOKABLE bool idle() const;
+    // A game by its id or its name; "" when there's none
+    Q_INVOKABLE QString findGame(const QString &what) const;
     Collections *collections() { return &m_collections; }
     Compat *compat() { return &m_compat; }
     QVariantMap extras() const { return m_extras; }
@@ -211,6 +224,8 @@ public:
     // Whether there are games from a source to show
     Q_INVOKABLE bool hasSource(const QString &source, int revision = 0) const;
 
+    // The games played last that can be played now, for the tray: [{ id, name }]
+    Q_INVOKABLE QVariantList recent(int count, int revision = 0) const;
     // The consoles there are games for: [{ id, name }]
     Q_INVOKABLE QVariantList consoles(int revision = 0) const;
 
@@ -317,6 +332,7 @@ private:
     void flush();
     void watchSteam();
     QString logPath(const QString &id) const;
+    QString folderOf(const Game &game) const;
 
     Database m_db;
     GameModel m_model;
@@ -325,6 +341,9 @@ private:
     Saves m_saves{ &m_model, &m_stores };
     Launchers m_launchers;
     Emulators m_emulators;
+    Backups m_backups{ &m_model, &m_online, &m_saves, &m_emulators };
+    Shortcuts m_shortcuts{ &m_model };
+    Stats m_stats{ &m_db, &m_model };
     Collections m_collections{ &m_db, &m_model, &m_online };
     Compat m_compat{ &m_db, &m_model, &m_online };
     GameMode m_gameMode;

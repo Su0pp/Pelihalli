@@ -35,6 +35,7 @@ public:
     Saves(const GameModel *games, Stores *stores, QObject *parent = nullptr);
 
     int revision() const { return m_revision; }
+    bool busy() const { return !m_runs.isEmpty(); }
     QVariantMap question() const;
 
     // { supported, on, busy, state: "" | "synced" | "failed" | "ask" | "none", when, error }

@@ -120,6 +120,16 @@ bool Database::migrate()
             m_db.rollback();
             return false;
         }
+        if (!m_db.commit())
+            return false;
+    }
+    if (version < 8) {
+        m_db.transaction();
+        if (!run(u"ALTER TABLE sessions ADD COLUMN seconds INTEGER DEFAULT 0"_s) || !run(u"UPDATE sessions SET seconds=MAX(0, seen-started)"_s)
+            || !run(u"PRAGMA user_version=8"_s)) {
+            m_db.rollback();
+            return false;
+        }
         return m_db.commit();
     }
     return true;
@@ -296,26 +306,36 @@ bool Database::remove(const QString &id)
 
 bool Database::startSession(const Session &s)
 {
-    return run(u"INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?,1)"_s, { s.token, s.gameId, s.started, s.seen, s.base });
+    return run(u"INSERT OR REPLACE INTO sessions (token, game_id, started, seen, base, open, seconds) VALUES (?,?,?,?,?,1,0)"_s, { s.token, s.gameId, s.started, s.seen, s.base });
 }
 
-bool Database::touchSession(const QString &token, qint64 seen)
+bool Database::touchSession(const QString &token, qint64 seen, qint64 seconds)
 {
-    return run(u"UPDATE sessions SET seen=? WHERE token=?"_s, { seen, token });
+    return run(u"UPDATE sessions SET seen=?, seconds=? WHERE token=?"_s, { seen, std::max<qint64>(0, seconds), token });
 }
 
-bool Database::endSession(const QString &token, qint64 seen)
+bool Database::endSession(const QString &token, qint64 seen, qint64 seconds)
 {
-    return run(u"UPDATE sessions SET seen=?, open=0 WHERE token=?"_s, { seen, token });
+    return run(u"UPDATE sessions SET seen=?, seconds=?, open=0 WHERE token=?"_s, { seen, std::max<qint64>(0, seconds), token });
+}
+
+QList<Database::Played> Database::played() const
+{
+    QList<Played> out;
+    QSqlQuery q(m_db);
+    q.exec(u"SELECT game_id, started, seen, seconds FROM sessions WHERE seconds > 0 ORDER BY started"_s);
+    while (q.next())
+        out << Played{ q.value(0).toString(), q.value(1).toLongLong(), q.value(2).toLongLong(), q.value(3).toLongLong() };
+    return out;
 }
 
 QList<Database::Session> Database::openSessions() const
 {
     QList<Session> out;
     QSqlQuery q(m_db);
-    q.exec(u"SELECT token, game_id, started, seen, base FROM sessions WHERE open=1"_s);
+    q.exec(u"SELECT token, game_id, started, seen, base, seconds FROM sessions WHERE open=1"_s);
     while (q.next())
         out << Session{ q.value(0).toString(), q.value(1).toString(), q.value(2).toLongLong(),
-                        q.value(3).toLongLong(), q.value(4).toLongLong() };
+                        q.value(3).toLongLong(), q.value(4).toLongLong(), q.value(5).toLongLong() };
     return out;
 }

@@ -470,7 +470,7 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
             session.base = g->playtime; // as of when it was last seen
             m_sessions.insert(s.gameId, session);
         } else {
-            m_db.endSession(s.token, s.seen);
+            m_db.endSession(s.token, s.seen, s.before);
         }
     }
 
@@ -517,6 +517,12 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(&m_stores, &Stores::failed, this, &Library::failed);
     connect(&m_saves, &Saves::message, this, &Library::message);
     connect(&m_saves, &Saves::failed, this, &Library::failed);
+    m_backups.gameFolder = [this](const Game &g) { return folderOf(g); };
+    connect(&m_backups, &Backups::message, this, &Library::message);
+    connect(&m_backups, &Backups::failed, this, &Library::failed);
+    connect(&m_shortcuts, &Shortcuts::message, this, &Library::message);
+    connect(&m_shortcuts, &Shortcuts::failed, this, &Library::failed);
+    connect(this, &Library::revisionChanged, &m_shortcuts, &Shortcuts::follow);
     connect(&m_launchers, &Launchers::message, this, &Library::message);
     connect(&m_launchers, &Launchers::failed, this, &Library::failed);
     connect(&m_launchers, &Launchers::owned, this, &Library::scanLaunchers);
@@ -956,6 +962,7 @@ void Library::rescan()
                 return;
             Library *me = self;
             me->m_steam = r.install;
+            me->m_backups.steam = r.install.root;
             me->m_user = r.user;
             // Without Steam (say, a drive that isn't mounted) everything stays as it was.
             if (r.install.isValid()) {
@@ -1485,6 +1492,32 @@ void Library::mergeEmulated(const QList<Game> &games)
     m_online.fillIn();
 }
 
+QVariantList Library::recent(int count, int) const
+{
+    QList<const Game *> played;
+    for (const Game &g : m_model.games())
+        if (g.lastPlayed > 0 && !g.hidden && g.kind == "game"_L1 && !g.isLauncher() && !Steam::isTool(g.sourceId, g.name))
+            played << &g;
+    std::sort(played.begin(), played.end(), [](const Game *a, const Game *b) { return a->lastPlayed > b->lastPlayed; });
+    QVariantList out;
+    QSet<QString> seen;
+    for (const Game *g : std::as_const(played)) {
+        const QString lead = m_model.lead(g->id);
+        const Game *shown = m_model.find(lead);
+        if (!shown || shown->hidden || seen.contains(lead))
+            continue;
+        if (!shown->installed) // another copy may be
+            shown = g;
+        if (!shown->installed)
+            continue;
+        seen.insert(lead);
+        out << QVariantMap{ { u"id"_s, shown->id }, { u"name"_s, shown->name } };
+        if (out.size() == count)
+            break;
+    }
+    return out;
+}
+
 QVariantList Library::consoles(int) const
 {
     QSet<QString> here;
@@ -1647,12 +1680,13 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         }
         const bool stopped = m_model.state(id) == "stopping"_L1;
         const bool shortLived = (steam ? s.fromHere : !launched) && !s.resumed && !stopped && s.seconds < 5;
-        m_db.endSession(s.token, s.seen);
+        m_db.endSession(s.token, s.seen, std::min(s.before + s.seconds, s.seen - s.started));
         if (g) {
             updates << *g;
             m_model.setState(id, QString());
             if (g->fromStore())
                 m_saves.afterPlay(id);
+            m_backups.afterPlay(id);
             const bool gamescope = !g->isLauncher() && Extras::together(m_extras, Extras::parse(g->extras)).value(u"gamescope"_s).toBool();
             if (shortLived && steam)
                 emit failed(tr("%1 closed right after starting").arg(g->name));
@@ -1717,7 +1751,7 @@ void Library::flush()
     for (const Session &s : std::as_const(m_sessions)) {
         if (s.resumed)
             continue;
-        m_db.touchSession(s.token, s.seen);
+        m_db.touchSession(s.token, s.seen, std::min(s.before + s.seconds, s.seen - s.started));
         if (const Game *g = m_model.find(s.gameId))
             games << *g;
     }
@@ -2075,25 +2109,46 @@ void Library::removeOwn(const QString &id)
     emit revisionChanged();
 }
 
+QString Library::folderOf(const Game &g) const
+{
+    if (g.source == "own"_L1 || g.emulated() || g.isLauncher())
+        return QFileInfo(g.path).absolutePath();
+    if (g.fromStore() || g.fromLauncher())
+        return g.path;
+    QString dir;
+    for (const QString &f : Steam::libraryFolders(m_steam.root))
+        if (const QString installDir = Steam::installDir(f, g.sourceId); !installDir.isEmpty())
+            dir = installDir;
+    return dir;
+}
+
 void Library::openFolder(const QString &id)
 {
     const Game *g = m_model.find(id);
     if (!g)
         return;
-    QString dir;
-    if (g->source == "own"_L1 || g->emulated() || g->isLauncher()) {
-        dir = QFileInfo(g->path).absolutePath();
-    } else if (g->fromStore() || g->fromLauncher()) {
-        dir = g->path;
-    } else {
-        for (const QString &f : Steam::libraryFolders(m_steam.root)) {
-            const QString installDir = Steam::installDir(f, g->sourceId);
-            if (!installDir.isEmpty())
-                dir = installDir;
-        }
-    }
+    const QString dir = folderOf(*g);
     if (dir.isEmpty() || !QDir(dir).exists())
         emit failed(tr("The folder wasn't found."));
     else
         QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+}
+
+bool Library::idle() const
+{
+    return m_sessions.isEmpty() && m_starting.isEmpty() && m_preparing.isEmpty() && !m_saves.busy() && !m_backups.busy() && m_stores.jobs().isEmpty();
+}
+
+QString Library::findGame(const QString &what) const
+{
+    if (const Game *g = m_model.find(what))
+        return g->id;
+    const QString name = Online::plainName(what);
+    QString found;
+    if (name.isEmpty())
+        return found;
+    for (const Game &g : m_model.games())
+        if (g.kind == "game"_L1 && Online::plainName(g.name) == name && (found.isEmpty() || g.installed))
+            found = m_model.lead(g.id);
+    return found;
 }

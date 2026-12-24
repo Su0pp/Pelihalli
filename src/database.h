@@ -19,6 +19,7 @@ public:
         qint64 started = 0;
         qint64 seen = 0;  // last time the game was seen running
         qint64 base = 0;  // the game's playtime when the session started
+        qint64 before = 0; // seconds of it that are known already, from before Pelihalli was closed
     };
 
     // What was found online about a game; `json` is empty when nothing was.
@@ -53,9 +54,12 @@ public:
     bool removeInfo(const QString &gameId);
 
     bool startSession(const Session &s);
-    bool touchSession(const QString &token, qint64 seen);
-    bool endSession(const QString &token, qint64 seen);
+    // `seconds` is how long it was really played: a sleeping computer doesn't count
+    bool touchSession(const QString &token, qint64 seen, qint64 seconds);
+    bool endSession(const QString &token, qint64 seen, qint64 seconds);
     QList<Session> openSessions() const;
+    struct Played { QString gameId; qint64 started = 0, seen = 0, seconds = 0; };
+    QList<Played> played() const; // every session
 
 private:
     bool migrate();

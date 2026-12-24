@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.11.2 LANGUAGES CXX)
+project(pelihalli VERSION 0.13.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,6 +28,11 @@ set(core_sources
     src/importer.h src/importer.cpp
     src/yaml.h src/yaml.cpp
     src/emulators.h src/emulators.cpp
+    src/desktop.h src/desktop.cpp
+    src/saveplaces.h src/saveplaces.cpp
+    src/backups.h src/backups.cpp
+    src/shortcuts.h src/shortcuts.cpp
+    src/stats.h src/stats.cpp
     src/launchers.h src/launchers.cpp
     src/nav.h src/nav.cpp
 )

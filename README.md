@@ -40,6 +40,11 @@ controller, a keyboard or a mouse.
 - A game you have from several stores is one entry with its playtime added up, and you choose which
   copy to play
 
+**Outside its window**
+- Games start from the system's app menu, the desktop, the tray or a command
+- Copies of saves after playing, with the last few of each game to go back to
+- Stats of what you played by week, month and year
+
 **Collections and backlog**
 - A backlog: mark games as want to play, playing, finished or dropped
 - *Surprise me* picks a game for you
@@ -159,14 +164,56 @@ This installs the program, its desktop entry and its icon under `/usr/local` (ch
 | Menu | Menu | Game menu |
 | LB, RB | Ctrl+Shift+Tab, Ctrl+Tab | Previous or next page |
 | LT, RT | Page Up, Page Down | Scroll faster |
-| | Ctrl+1 … Ctrl+6, Ctrl+, | Library, Installed, Favourites, Collections, Downloads, Proton, Settings |
+| | Ctrl+1 … Ctrl+7, Ctrl+, | Library, Installed, Favourites, Collections, Downloads, Stats, Proton, Settings |
 | | Ctrl+N | Add a game |
 | | Ctrl+R | Look for games again |
 | | F11 | Full screen |
+| | Ctrl+W | Close the window |
 | | Ctrl+Q | Quit |
 
 The buttons are named after an Xbox controller; the others use the same positions, except that
 Nintendo controllers keep A as confirm.
+
+### System tray
+
+The icon's menu lists the five games played last that are installed, and opens the library or the settings.
+Closing the window leaves Pelihalli running there, with its downloads; *Exit Pelihalli* or Ctrl+Q quits. Both
+the icon and staying open can be turned off in Settings, under *Appearance*. Without a tray on the desktop,
+closing the window quits. Starting Pelihalli while it's running brings its window back.
+
+### Starting games from outside
+
+*Installed games in the app menu* in Settings, under *Library*, gives every installed game an entry that
+your launcher finds. *Shortcuts…* in a game's menu does it for one game, or puts it on the desktop. Steam
+games that already have an entry made by Steam don't get a second one.
+
+```sh
+pelihalli --play "Hollow Knight"   # by name or id
+pelihalli --list                   # ids and names of the installed games
+```
+
+Started like this, a game doesn't open Pelihalli's window. When Pelihalli wasn't running yet, it follows the
+game for its playtime and saves and quits afterwards.
+
+### Save backups
+
+After you play, a game's saves are copied when they've changed. The last 8 backups of each game are kept in
+`~/.local/share/pelihalli/backups/`, or a folder chosen in Settings. *Save backups…* in a game's menu shows
+where its saves are and the backups to go back to; the saves of that moment are backed up first.
+
+- **Where saves are** comes from the list of the [Ludusavi](https://github.com/mtkennerly/ludusavi-manifest)
+  project, made from PCGamingWiki. For a game that isn't in it, choose the folder yourself.
+- **Settings of a game** aren't backed up unless they're in the same place, and neither is what a game keeps in
+  Windows' registry.
+- **Emulators:** saves of mGBA, melonDS and RetroArch are found by the game's file name. Dolphin, Eden, PCSX2,
+  PPSSPP and RPCS3 keep those of all games together, so their games share their backups.
+- **Epic and GOG games with cloud saves** have copies of their own, under *Cloud saves…*, and aren't backed up
+  a second time.
+
+### Stats
+
+Weeks, months and years are made from the sessions Pelihalli has seen, so they start when you first used it.
+*All time* uses the games' own playtimes, which for Steam's go back further. Hidden games aren't counted.
 
 ### Collections
 
@@ -346,9 +393,13 @@ All of them are free and are added in Settings.
 | `~/.local/share/pelihalli/art/` | Downloaded and chosen artwork |
 | `~/.local/share/pelihalli/prefixes/` | Proton prefixes of Windows games, except those added from another launcher |
 | `~/.local/share/pelihalli/saves/` | Copies of saves, made before syncing |
+| `~/.local/share/pelihalli/backups/` | Backups of saves |
+| `~/.local/share/pelihalli/icons/` | Icons for the app menu |
+| `~/.local/share/applications/pelihalli-*.desktop` | Games in the app menu |
 | `~/.local/share/pelihalli/tools/` | Legendary and gogdl |
 | `~/.local/share/pelihalli/gog/` | What GOG games need for their first start, such as Visual C++ |
 | `~/.cache/pelihalli/covers/` | Names of the covers RetroArch has for each console |
+| `~/.cache/pelihalli/save-places.tsv` | Where games keep their saves |
 | `~/.cache/pelihalli/installers/` | Installers of the EA app, Ubisoft Connect and Battle.net |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each game not from Steam, and of its first set-up |
 
@@ -387,6 +438,9 @@ With *Look games up online* on, Pelihalli asks Steam's store about your Steam ga
 sends the names of your other games to Steam's store. With keys added, it asks SteamGridDB and IGDB
 the same way. Games for consoles aren't looked up on Steam; their covers come from thumbnails.libretro.com
 when there's no SteamGridDB key. Steam's store is also asked which of your Steam entries are soundtracks. The Proton page asks GitHub (and dawn.wine if GitHub fails) for versions.
+
+The list of save folders is downloaded whole from GitHub every two weeks, so it doesn't tell which games you
+have.
 
 Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and
 saves, with your account. For an installed game, its number at the store is sent to umu-launcher's public list

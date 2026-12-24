@@ -183,6 +183,17 @@ Flickable {
                 description: qsTr("F11 switches at any time.")
                 Switch { checked: Settings.startFullscreen; onToggled: Settings.startFullscreen = !Settings.startFullscreen }
             }
+            SettingRow {
+                title: qsTr("Icon in the system tray")
+                description: qsTr("With the games you played last. Needs a bar or panel that has a tray.")
+                Switch { checked: Settings.trayIcon; onToggled: Settings.trayIcon = !Settings.trayIcon }
+            }
+            SettingRow {
+                visible: Settings.trayIcon
+                title: qsTr("Keep running when the window is closed")
+                description: qsTr("Downloads go on, and the icon brings the window back. Ctrl+Q quits.")
+                Switch { checked: Settings.closeToTray; onToggled: Settings.closeToTray = !Settings.closeToTray }
+            }
         }
 
         Card {
@@ -207,6 +218,41 @@ Flickable {
                 title: qsTr("Games from other launchers")
                 description: qsTr("Adds what's already installed with Epic's new launcher, Heroic, Legendary, Rare, Lutris or Bottles, without downloading it again.")
                 Button { icon: Icons.search; text: qsTr("Look for games"); onClicked: page.findInstalled() }
+            }
+            SettingRow {
+                title: qsTr("Installed games in the app menu")
+                description: qsTr("So your launcher finds them. They start without opening Pelihalli's window. A single game can be added from its own menu.")
+                Switch { checked: Library.shortcuts.all; onToggled: Library.shortcuts.all = !Library.shortcuts.all }
+            }
+        }
+
+        Card {
+            Layout.fillWidth: true
+            title: qsTr("Save backups")
+            subtitle: qsTr("For games whose saves aren't kept by Epic's or GOG's cloud")
+            icon: Icons.saveBackup
+            accent: Theme.yellow
+            lobes: 8; hoverLobes: 11
+
+            SettingRow {
+                title: qsTr("Back up saves after playing")
+                description: qsTr("When they have changed. The last 8 backups of each game are kept. Where games keep their saves is looked up in the Ludusavi project's list.")
+                Switch { checked: Library.backups.automatic; onToggled: Library.backups.automatic = !Library.backups.automatic }
+            }
+            SettingRow {
+                title: qsTr("Folder")
+                description: Library.backups.folder
+                Row {
+                    spacing: 8
+                    Button { kind: "text"; icon: Icons.open; text: qsTr("Open"); onClicked: Library.backups.openFolder() }
+                    Button { text: qsTr("Change…"); onClicked: page.picker.pickFolder(qsTr("Where to keep the backups"), Library.backups.folder, p => Library.backups.moveTo(p)) }
+                }
+            }
+            SettingRow {
+                readonly property var round: Library.backups.round
+                title: qsTr("All installed games")
+                description: round.count ? qsTr("%1 of %2").arg(round.at).arg(round.count) : qsTr("Backs up every game whose saves are found.")
+                Button { icon: Icons.saveBackup; text: Library.backups.round.count ? qsTr("Backing up…") : qsTr("Back up now"); enabled: !Library.backups.round.count; onClicked: Library.backups.backUpAll() }
             }
         }
 
