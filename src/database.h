@@ -44,6 +44,10 @@ public:
     QHash<QString, QStringList> tags() const;
     bool saveTags(const QHash<QString, QStringList> &tags);
 
+    // ProtonDB's ratings by Steam app: the JSON (empty when it has none) and when it was fetched
+    QHash<QString, std::pair<QByteArray, qint64>> ratings() const;
+    bool saveRating(const QString &app, const QByteArray &json, qint64 fetched);
+
     QList<Info> infos() const;
     bool saveInfo(const Info &i);
     bool removeInfo(const QString &gameId);

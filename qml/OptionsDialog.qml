@@ -1,26 +1,89 @@
 import QtQuick
 
-// Launch options of an Epic Games or GOG game, written as in Steam.
+// How a game is started: the switches, and launch options written as in Steam. For Steam's own
+// games they're put together as text to paste there, as only Steam can start those.
 Dialog {
     id: root
     property string gameId
+    readonly property var game: Library.get(gameId, Library.revision)
+    readonly property bool steam: game.source === "steam"
+    readonly property string forSteam: steam ? Library.steamOptions(gameId, Library.revision) : ""
+    signal copied()
+    width: 720
     title: qsTr("Launch options")
-    initial: options
-    function edit(id) { gameId = id; options.text = Library.get(id).options ?? ""; open() }
-    function save() { Library.setOptions(gameId, options.text); close() }
+    function edit(id) { gameId = id; options.text = Library.get(id).options ?? ""; scroller.contentY = 0; open() }
+    function save() { if (!steam) Library.setOptions(gameId, options.text); close() }
+    // Switches count at once, so only the text can still be lost
+    onClosed: if (!steam && gameId !== "" && options.text !== (game.options ?? "")) Library.setOptions(gameId, options.text)
 
-    Text {
+    Flickable {
+        id: scroller
         width: parent.width
-        text: qsTr("For %1. “%command%” stands for the game itself: what comes before it wraps the game or sets variables, and what comes after goes to the game.").arg(Library.get(root.gameId).name ?? "")
-        color: Theme.textMuted
-        wrapMode: Text.Wrap
-        font { family: Theme.font; pixelSize: Theme.textBody }
+        height: Math.min(content.implicitHeight, root.maxHeight - 170)
+        contentHeight: content.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        WheelScroll { flickable: scroller }
+        Column {
+            id: content
+            x: 4
+            width: parent.width - 8
+            topPadding: 4
+            bottomPadding: 4
+            spacing: Theme.edge
+            ExtrasRows { width: parent.width; gameId: root.gameId || "-" }
+            Rectangle { width: parent.width; height: 1; color: Theme.outline }
+            Column {
+                width: parent.width
+                spacing: 10
+                visible: !root.steam
+                Text { text: qsTr("Your own"); color: Theme.text; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
+                Text {
+                    width: parent.width
+                    text: qsTr("“%command%” stands for the game itself: what comes before it wraps the game or sets variables, and what comes after goes to the game.")
+                    color: Theme.textMuted
+                    wrapMode: Text.Wrap
+                    font { family: Theme.font; pixelSize: Theme.textSmall }
+                }
+                TextEntry { id: options; width: parent.width; placeholder: "PROTON_ENABLE_WAYLAND=1 %command% -fullscreen"; onAccepted: root.save() }
+            }
+            Column {
+                width: parent.width
+                spacing: 10
+                visible: root.steam
+                Text { text: qsTr("For Steam"); color: Theme.text; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
+                Text {
+                    width: parent.width
+                    text: qsTr("Steam starts this game, so it needs these in its own launch options. Copy them, open the game's properties there and paste them under General.")
+                    color: Theme.textMuted
+                    wrapMode: Text.Wrap
+                    font { family: Theme.font; pixelSize: Theme.textSmall }
+                }
+                Rectangle {
+                    width: parent.width
+                    height: line.implicitHeight + 28
+                    radius: Theme.radiusMedium
+                    color: Theme.bg
+                    border { width: 1; color: Theme.outline }
+                    Text {
+                        id: line
+                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 16 }
+                        text: root.forSteam || qsTr("Nothing is switched on")
+                        color: root.forSteam ? Theme.text : Theme.textMuted
+                        wrapMode: Text.WrapAnywhere
+                        font { family: Theme.font; pixelSize: Theme.textBody }
+                    }
+                }
+                Row {
+                    spacing: 8
+                    Button { icon: Icons.copy; text: qsTr("Copy"); enabled: root.forSteam !== ""; onClicked: { Library.copyText(root.forSteam); root.copied() } }
+                    Button { icon: Icons.steam; text: qsTr("Open its properties"); onClicked: Qt.openUrlExternally("steam://gameproperties/" + root.game.sourceId) }
+                }
+            }
+        }
     }
-    TextEntry { id: options; width: parent.width; placeholder: "MANGOHUD=1 gamemoderun %command% -fullscreen"; onAccepted: root.save() }
     Row {
         anchors.right: parent.right
-        spacing: 8
-        Button { kind: "text"; text: qsTr("Cancel"); onClicked: root.close() }
-        Button { kind: "filled"; text: qsTr("Save"); onClicked: root.save() }
+        Button { kind: "filled"; text: qsTr("Done"); onClicked: root.save() }
     }
 }

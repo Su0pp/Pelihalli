@@ -208,14 +208,15 @@ Flickable {
 
         Card {
             Layout.fillWidth: true
-            visible: Library.shellFound
             title: qsTr("Playing")
-            subtitle: qsTr("While a game runs")
+            subtitle: qsTr("For all games but Steam's and the launchers'. A game's launch options can differ.")
             icon: Icons.play
             accent: Theme.purple
             lobes: 9; hoverLobes: 7
 
+            ExtrasRows { Layout.fillWidth: true }
             SettingRow {
+                visible: Library.shellFound
                 title: qsTr("NewShell's game mode")
                 description: qsTr("Turns on when a game starts, also for games in a window, and off when it closes. Needs NewShell 0.51 or newer.")
                 Switch { checked: Library.tellShell; onToggled: Library.tellShell = !Library.tellShell }

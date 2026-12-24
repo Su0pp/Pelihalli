@@ -36,6 +36,8 @@ struct Game
     // apart, and anything else joins it with those that have the same here.
     QString merge;
     bool preferred = false; // the copy to play, chosen by hand
+    QByteArray extras;      // switches that differ from the defaults; see Extras
+    QString status;         // "next", "playing", "finished", "dropped" or ""
     // History
     qint64 playtime = 0;   // seconds
     qint64 lastPlayed = 0; // seconds since 1970, 0 = never

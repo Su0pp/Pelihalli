@@ -10,7 +10,7 @@ Item {
     readonly property var sources: ["steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own"].filter(s => Library.hasSource(s, Library.revision))
     // One collection instead of a view
     property string collection: ""
-    readonly property var about: collection === "" ? null : Library.collections.list.find(c => c.id === collection) ?? null
+    readonly property var about: collection === "" ? null : collection.startsWith("status:") ? { name: Theme.statusName(collection.slice(7)), auto: true, fixed: true } : Library.collections.list.find(c => c.id === collection) ?? null
     readonly property string kind: about ? "" : kinds.current
     signal leaveCollection()
     signal fillCollection()
@@ -112,7 +112,7 @@ Item {
                 checked: page.source !== ""
                 onClicked: sortMenu.openAt(sortButton, sortButton.width - sortMenu.width, sortButton.height + 8)
             }
-            IconButton { id: dots; visible: page.about !== null; icon: Icons.dots; tip: qsTr("More"); onClicked: page.collectionMenu(dots, 0, dots.height + 8) }
+            IconButton { id: dots; visible: !!page.about && !page.about.fixed; icon: Icons.dots; tip: qsTr("More"); onClicked: page.collectionMenu(dots, 0, dots.height + 8) }
             Button { visible: !page.about; kind: "filled"; icon: Icons.plus; text: qsTr("Add game"); onClicked: page.addGame() }
             Button { visible: !!page.about && !page.about.auto; kind: "filled"; icon: Icons.plus; text: qsTr("Choose games"); onClicked: page.fillCollection() }
         }
@@ -221,7 +221,7 @@ Item {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             visible: !empty.searching && (page.about || page.kind === "game" || page.view === "favorites")
-            text: page.about ? (page.about.auto ? qsTr("Games that fit its rule show up here by themselves.") : qsTr("Choose games for it above, or add one from its menu anywhere in the library."))
+            text: page.about ? (page.about.fixed ? qsTr("Set where you are with a game on its page or in its menu.") : page.about.auto ? qsTr("Games that fit its rule show up here by themselves.") : qsTr("Choose games for it above, or add one from its menu anywhere in the library."))
                 : page.view === "favorites" ? qsTr("Press Ctrl+D or X on a game to keep it here.")
                 : Library.steamFolder === "" ? qsTr("Steam wasn't found. Install it and its games show up here automatically. You can also sign in to Epic Games or GOG in Settings, or add a game of your own.")
                 : qsTr("Games you install in Steam show up here automatically. You can also sign in to Epic Games or GOG in Settings, or add your own.")

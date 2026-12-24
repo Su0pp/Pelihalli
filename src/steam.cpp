@@ -30,6 +30,43 @@ QString firstExisting(const QString &base, const QStringList &names)
 
 } // namespace
 
+Steam::LogTail::LogTail(const QString &file) : m_file(file), m_at(QFileInfo(file).size()) {}
+
+QList<QByteArray> Steam::LogTail::lines()
+{
+    QFile f(m_file);
+    if (m_file.isEmpty() || !f.open(QIODevice::ReadOnly))
+        return {};
+    if (f.size() < m_at) // Steam was started and began a new one
+        m_at = 0;
+    f.seek(m_at);
+    QByteArray text = f.readAll();
+    text.truncate(text.lastIndexOf('\n') + 1); // the rest is still being written
+    m_at += text.size();
+    return text.split('\n');
+}
+
+// gameprocess_log.txt:  "[time] AppID 620 adding PID 123 as a tracked process …"
+//                       "[time] Remove 620 from running list"
+// console_log.txt:      "[time] GameAction [AppID 620, ActionID 1] : LaunchApp changed task to Completed with …"
+Steam::Progress Steam::progress(const QList<QByteArray> &lines, const QString &app)
+{
+    Progress out;
+    const QByteArray id = app.toLatin1();
+    for (const QByteArray &line : lines) {
+        if (line.contains("AppID " + id + " adding PID"))
+            out.active = true, out.ended = false;
+        else if (line.contains("Remove " + id + " from running list"))
+            out.ended = true;
+        else if (line.contains("GameAction [AppID " + id + ",")) {
+            out.active = true;
+            out.done = line.contains("changed task to Completed");
+            out.failed = line.contains("LaunchApp failed");
+        }
+    }
+    return out;
+}
+
 Steam::Install Steam::find(const QString &home)
 {
     struct Candidate { const char *path; bool flatpak; };

@@ -2,6 +2,7 @@
 #include "calibration.h"
 #include "secrets.h"
 
+#include <QClipboard>
 #include <QCollator>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -9,6 +10,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QScreen>
+#include <QWindow>
 #include <QJsonArray>
 #include <QNetworkReply>
 #include <QPointer>
@@ -30,7 +34,9 @@ using namespace Qt::StringLiterals;
 namespace {
 
 constexpr int idlePoll = 5000, playingPoll = 2000;
-constexpr qint64 startGrace = 90;   // seconds Steam gets to bring a game up
+constexpr int startingPoll = 500; // while Steam starts a game: one that crashes may be gone within a second
+constexpr qint64 doneGrace = 8;   // seconds a game may take to show up once Steam is done with it
+constexpr qint64 startGrace = 90;   // seconds Steam gets to bring a game up, counted from its last sign of work
 constexpr qint64 launcherGrace = 600; // the others may first want to sign in, or update themselves or the game
 constexpr qint64 launcherLook = 30; // seconds between looks at what an open launcher has installed
 constexpr qint64 ownStartGrace = 6; // seconds an own game may take to show up in /proc
@@ -85,6 +91,7 @@ QVariant GameModel::data(const QModelIndex &index, int role) const
         }
         return role == PlaytimeRole ? QVariant(played) : role == LastPlayedRole ? QVariant(last) : role == AddedRole ? QVariant(added) : QVariant(favorite);
     }
+    case StatusRole: return status(g.id);
     case CopiesRole: {
         const QStringList *ids = group(g.id);
         return ids ? int(ids->size()) : 1;
@@ -163,6 +170,16 @@ QString GameModel::lead(const QString &id) const
     return best->id;
 }
 
+QString GameModel::status(const QString &id) const
+{
+    const Game *g = find(id);
+    if (const QStringList *ids = g && g->status.isEmpty() ? group(id) : nullptr)
+        for (const QString &one : *ids)
+            if (const QString status = find(one)->status; !status.isEmpty())
+                return status;
+    return g ? g->status : QString();
+}
+
 QString GameModel::art(const Game &game, QStringView kind) const
 {
     if (const QStringList *ids = group(game.id); ids && Game(game).slot(kind, true).isEmpty())
@@ -221,7 +238,7 @@ QHash<int, QByteArray> GameModel::roleNames() const
              { SizeRole, "diskSize" }, { CoverRole, "cover" }, { HeroRole, "hero" }, { LogoRole, "logo" },
              { PlaytimeRole, "playtime" }, { LastPlayedRole, "lastPlayed" }, { AddedRole, "added" },
              { FavoriteRole, "favorite" }, { HiddenRole, "concealed" }, { StateRole, "gameState" }, { KindRole, "kind" },
-             { UpdateRole, "hasUpdate" }, { CopiesRole, "copies" } };
+             { UpdateRole, "hasUpdate" }, { CopiesRole, "copies" }, { StatusRole, "status" } };
 }
 
 void GameModel::put(const Game &game)
@@ -350,11 +367,15 @@ bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const
         return false;
     if (!m_showHidden && i.data(GameModel::HiddenRole).toBool())
         return false;
-    if (m_view == "installed"_L1 && !any([](const Game &g) { return g.installed; }))
-        return false;
     if (m_view == "favorites"_L1 && !i.data(GameModel::FavoriteRole).toBool())
         return false;
-    if (!m_source.isEmpty() && !any([this](const Game &g) { return g.source == m_source; }))
+    // One and the same copy has to be from there and installed
+    const bool installed = m_view == "installed"_L1;
+    // A favourite is the game, so it's listed with the store it's played from
+    if (m_view == "favorites"_L1 && !m_source.isEmpty() && i.data(GameModel::SourceRole).toString() != m_source)
+        return false;
+    if ((installed || !m_source.isEmpty())
+        && !any([&](const Game &g) { return (!installed || g.installed) && (m_source.isEmpty() || g.source == m_source); }))
         return false;
     if (m_limited && !any([this](const Game &g) { return m_within.contains(g.id); }))
         return false;
@@ -389,6 +410,14 @@ bool GameFilter::lessThan(const QModelIndex &a, const QModelIndex &b) const
 }
 
 // ---- Library
+
+// In real pixels, whatever the desktop's scale
+static QSize screenSize()
+{
+    const QWindowList windows = QGuiApplication::topLevelWindows(); // on Pelihalli's own screen, if there are several
+    const QScreen *s = windows.isEmpty() ? QGuiApplication::primaryScreen() : windows.first()->screen();
+    return s ? (QSizeF(s->size()) * s->devicePixelRatio()).toSize() : QSize();
+}
 
 // These launchers get along best with GE-Proton, which has fixes for each of them
 static QString protonFor()
@@ -446,6 +475,8 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
 
     m_online.load();
     m_collections.load();
+    m_compat.load();
+    m_extras = Extras::parse(QSettings().value(u"extras"_s).toByteArray());
     m_steamKey = Secrets::read(steamKeyName);
     connect(&m_online, &Online::message, this, &Library::message);
     connect(&m_online, &Online::failed, this, &Library::failed);
@@ -558,7 +589,8 @@ QVariantMap Library::get(const QString &id, int) const
     return { { u"id"_s, g->id }, { u"source"_s, g->source }, { u"sourceId"_s, g->sourceId }, { u"name"_s, g->name },
              { u"installed"_s, g->installed }, { u"size"_s, g->size }, { u"cover"_s, m_model.art(*g, u"cover") }, { u"hero"_s, m_model.art(*g, u"hero") },
              { u"logo"_s, m_model.art(*g, u"logo") }, { u"ownCover"_s, g->cover }, { u"path"_s, g->path }, { u"options"_s, g->options },
-             { u"playtime"_s, played }, { u"lastPlayed"_s, last }, { u"favorite"_s, favorite }, { u"copies"_s, copies }, { u"apart"_s, g->merge == "-"_L1 },
+             { u"playtime"_s, played }, { u"lastPlayed"_s, last }, { u"favorite"_s, favorite }, { u"copies"_s, copies }, { u"apart"_s, g->merge == "-"_L1 }, { u"status"_s, m_model.status(id) },
+             { u"extras"_s, Extras::parse(g->extras) },
              { u"hidden"_s, g->hidden }, { u"kind"_s, g->kind }, { u"proton"_s, runner ? runner->proton : g->proton }, { u"launcher"_s, g->isLauncher() },
              { u"windows"_s, isWindowsGame(*g) }, { u"platform"_s, g->platform }, { u"update"_s, g->hasUpdate() },
              { u"platforms"_s, detailsOf(*g).value("platforms"_L1).toArray().toVariantList() },
@@ -623,6 +655,8 @@ Game Library::merged(const Game &old, Game fresh)
     fresh.proton = old.proton;
     fresh.merge = old.merge;
     fresh.preferred = old.preferred;
+    fresh.extras = old.extras;
+    fresh.status = old.status;
     for (const QStringView kind : { u"cover", u"hero", u"logo" })
         for (const bool chosen : { true, false })
             fresh.slot(kind, chosen) = Game(old).slot(kind, chosen);
@@ -1147,6 +1181,8 @@ QString Library::play(const QString &id)
         QProcess p;
         p.setProgram(cmd.first());
         p.setArguments(cmd.mid(1));
+        // From here on, so an earlier start isn't mistaken for this one
+        const Waiting waiting{ Steam::LogTail(m_steam.root + "/logs/gameprocess_log.txt"_L1), Steam::LogTail(m_steam.root + "/logs/console_log.txt"_L1) };
         // Steam prints a lot, and may keep running after this
         p.setStandardOutputFile(QProcess::nullDevice());
         p.setStandardErrorFile(QProcess::nullDevice());
@@ -1154,10 +1190,11 @@ QString Library::play(const QString &id)
             return fail(tr("Steam couldn't be started."));
         if (g.installed) {
             m_starting.insert(id, nowSecs());
+            m_waiting.insert(id, waiting);
             m_model.setState(id, u"starting"_s);
             ++m_revision;
             emit revisionChanged();
-            m_pollTimer.start(playingPoll);
+            m_pollTimer.start(startingPoll);
         } else {
             emit message(tr("Steam is opening the install window for %1").arg(g.name));
         }
@@ -1356,9 +1393,16 @@ void Library::stopPreparing(const QString &id)
     emit revisionChanged();
 }
 
-bool Library::start(const Game &g, const QString &token, const QStringList &cmd, const QString &workdir, const QProcessEnvironment &env)
+bool Library::start(const Game &g, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &environment)
 {
     const QString id = g.id;
+    // The launchers are left alone: the switches are for games
+    const Extras::Wrap extras = g.isLauncher() ? Extras::Wrap()
+        : Extras::wrap(Extras::together(m_extras, Extras::parse(g.extras)), Extras::tools(), screenSize(), isWindowsGame(g));
+    const QStringList cmd = extras.before + command;
+    QProcessEnvironment env = environment;
+    for (const auto &[key, value] : extras.env)
+        env.insert(key, value);
     QProcess p;
     p.setProgram(u"/bin/sh"_s);
     p.setArguments({ u"-c"_s, Processes::shellCommand(g.options, cmd) });
@@ -1409,7 +1453,7 @@ void Library::stop(const QString &id)
     }
     const Game *g = m_model.find(id);
     const bool launched = g && g->fromLauncher() && !g->isLauncher();
-    if (launched && m_starting.remove(id)) { // no longer waited for; the launcher may still bring it up
+    if ((launched || id.startsWith("steam:"_L1)) && m_starting.remove(id)) { // no longer waited for; it may still come up
         m_model.setState(id, {});
         ++m_revision;
         emit revisionChanged();
@@ -1449,6 +1493,37 @@ void Library::poll()
     });
 }
 
+// Whether Steam games that are being started still are. Steam writes down when one closes again, also
+// when that was too quick to be seen running, and when it gives up.
+void Library::watchSteam(const QSet<QString> &up, qint64 now)
+{
+    for (auto it = m_waiting.begin(); it != m_waiting.end();) {
+        const QString id = it.key();
+        if (up.contains(id) || !m_starting.contains(id)) {
+            it = m_waiting.erase(it);
+            continue;
+        }
+        const Steam::Progress p = Steam::progress(it->games.lines() + it->console.lines(), id.mid(6));
+        if (p.active) {
+            m_starting[id] = now;
+            it->done = p.done ? now : 0;
+        }
+        const bool missed = it->done && now - it->done >= doneGrace;
+        if (!p.ended && !p.failed && !missed) {
+            ++it;
+            continue;
+        }
+        const Game *g = m_model.find(id);
+        const QString name = g ? g->name : QString();
+        m_starting.remove(id);
+        m_model.setState(id, QString());
+        it = m_waiting.erase(it);
+        ++m_revision;
+        emit revisionChanged();
+        emit failed(p.failed ? tr("Steam couldn't start %1").arg(name) : tr("%1 closed right after starting").arg(name));
+    }
+}
+
 void Library::track(const Processes::Running &running, qint64 now, qint64 elapsed)
 {
     bool changed = false;
@@ -1471,11 +1546,13 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         s.gameId = id;
         s.started = s.seen = now;
         s.base = g->playtime;
+        s.fromHere = m_starting.contains(id);
         s.seconds = -elapsed; // it started some time after the last look, so this round doesn't count
         m_sessions.insert(id, s);
         m_db.startSession(s);
     }
 
+    watchSteam(up, now);
     for (auto it = m_sessions.begin(); it != m_sessions.end();) {
         Session &s = *it;
         const QString id = it.key();
@@ -1505,14 +1582,19 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
             continue;
         }
         const bool stopped = m_model.state(id) == "stopping"_L1;
-        const bool shortLived = !steam && !launched && !s.resumed && !stopped && s.seconds < 5;
+        const bool shortLived = (steam ? s.fromHere : !launched) && !s.resumed && !stopped && s.seconds < 5;
         m_db.endSession(s.token, s.seen);
         if (g) {
             updates << *g;
             m_model.setState(id, QString());
             if (g->fromStore())
                 m_saves.afterPlay(id);
-            if (shortLived)
+            const bool gamescope = !g->isLauncher() && Extras::together(m_extras, Extras::parse(g->extras)).value(u"gamescope"_s).toBool();
+            if (shortLived && steam)
+                emit failed(tr("%1 closed right after starting").arg(g->name));
+            else if (shortLived && gamescope && Extras::tools().value(u"gamescope"_s).toBool())
+                emit failed(tr("%1 closed right after starting. It may be Gamescope: try another window for it, or none, in the launch options").arg(g->name));
+            else if (shortLived)
                 emit failed(tr("%1 closed right after starting. Its output is in %2").arg(g->name, logPath(id)));
         }
         changed = true;
@@ -1524,6 +1606,10 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
     }
     if (!updates.isEmpty())
         m_db.saveAll(updates);
+    // What was waiting to be played no longer is
+    for (const QString &id : m_sessions.keys())
+        if (m_model.status(id) == "next"_L1 && m_sessions.value(id).seenOnce)
+            setStatus(id, u"playing"_s);
     if (m_gameMode.enabled()) {
         QHash<QString, QList<qint64>> playing;
         for (auto it = m_sessions.cbegin(); it != m_sessions.cend(); ++it) {
@@ -1540,6 +1626,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
     for (auto it = m_starting.begin(); it != m_starting.end();) {
         if (now - *it > (it.key().startsWith("steam:"_L1) ? startGrace : launcherGrace)) { // cancelled in Steam, or it never started
             m_model.setState(it.key(), QString());
+            m_waiting.remove(it.key());
             it = m_starting.erase(it);
             changed = true;
         } else {
@@ -1552,7 +1639,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
     const bool launcherOpen = std::any_of(m_sessions.keyBegin(), m_sessions.keyEnd(), [](const QString &id) { return id.endsWith(":launcher"_L1); });
     if (!m_launchersSeen || (launcherOpen && now - m_launchersSeen >= launcherLook))
         scanLaunchers();
-    m_pollTimer.setInterval(m_sessions.isEmpty() && m_starting.isEmpty() ? idlePoll : playingPoll);
+    m_pollTimer.setInterval(!m_waiting.isEmpty() ? startingPoll : m_sessions.isEmpty() && m_starting.isEmpty() ? idlePoll : playingPoll);
     if (changed) {
         ++m_revision;
         emit revisionChanged();
@@ -1604,6 +1691,45 @@ void Library::each(const QString &id, const std::function<void(Game &)> &change)
         change(out.last());
     }
     put(out);
+}
+
+void Library::setStatus(const QString &id, const QString &status)
+{
+    each(id, [&status](Game &g) { g.status = status; });
+}
+
+void Library::setExtra(const QString &id, const QString &key, const QVariant &value)
+{
+    auto change = [&](QVariantMap extras) {
+        if (value.isValid() && !value.isNull())
+            extras.insert(key, value);
+        else
+            extras.remove(key);
+        return extras;
+    };
+    if (id.isEmpty()) {
+        m_extras = change(m_extras);
+        QSettings().setValue(u"extras"_s, Extras::write(m_extras));
+        emit extrasChanged();
+        return;
+    }
+    if (const Game *g = m_model.find(id)) {
+        Game next = *g;
+        next.extras = Extras::write(change(Extras::parse(g->extras)));
+        update(next);
+    }
+}
+
+QString Library::steamOptions(const QString &id, int) const
+{
+    const Game *g = m_model.find(id);
+    return g ? Extras::forSteam(Extras::together(m_extras, Extras::parse(g->extras)), Extras::tools(), screenSize()) : QString();
+}
+
+void Library::copyText(const QString &text) const
+{
+    if (QClipboard *c = QGuiApplication::clipboard())
+        c->setText(text);
 }
 
 void Library::prefer(const QString &id, const QString &copy)

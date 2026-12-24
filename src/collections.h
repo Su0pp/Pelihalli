@@ -15,7 +15,10 @@ struct Game;
 //   { tags: ["RPG", …]        any of them
 //     source: "gog"           has a copy from there
 //     played: "never" | "little" | "yes"     never, under two hours, at all
-//     installed: true | false }
+//     installed: true | false
+//     status: "next" | "playing" | "finished" | "dropped"   where the user is with it }
+//
+// Besides them there are four fixed ones for the backlog, with the ids "status:next" and so on.
 class Collections : public QObject
 {
     Q_OBJECT
@@ -32,6 +35,8 @@ public:
     // { count, covers: the pictures of the first few, name of each }, as the page shows it
     Q_INVOKABLE QVariantMap summary(const QString &id, int revision = 0) const;
     Q_INVOKABLE int countFor(const QVariantMap &rule) const;
+    // One that fits, by chance, but not `last`. Finished and dropped ones only when the rule asks.
+    Q_INVOKABLE QString surprise(const QVariantMap &rule, const QString &last = {}) const;
     Q_INVOKABLE bool has(const QString &id, const QString &game) const;
 
     // An empty rule makes one to fill by hand. Returns its id, or "" without a name.
@@ -61,6 +66,7 @@ private:
     QStringList leads(const Database::Collection &c) const;
     void save(qsizetype i);
     qsizetype at(const QString &id) const;
+    Database::Collection find(const QString &id) const;
 
     Database *m_db;
     const GameModel *m_games;

@@ -1,0 +1,115 @@
+#include "extras.h"
+
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStandardPaths>
+
+using namespace Qt::StringLiterals;
+
+QVariantMap Extras::tools()
+{
+    auto has = [](const char *name) { return !QStandardPaths::findExecutable(QLatin1String(name)).isEmpty(); };
+    return { { u"mangohud"_s, has("mangohud") }, { u"mangoapp"_s, has("mangoapp") }, { u"gamemode"_s, has("gamemoderun") }, { u"gamescope"_s, has("gamescope") },
+             { u"nvidia"_s, QFileInfo::exists(u"/proc/driver/nvidia/version"_s) } };
+}
+
+QVariantMap Extras::together(const QVariantMap &defaults, const QVariantMap &own)
+{
+    QVariantMap out = defaults;
+    out.insert(own);
+    return out;
+}
+
+QVariantMap Extras::parse(const QByteArray &json) { return QJsonDocument::fromJson(json).object().toVariantMap(); }
+
+QByteArray Extras::write(const QVariantMap &extras)
+{
+    return extras.isEmpty() ? QByteArray() : QJsonDocument(QJsonObject::fromVariantMap(extras)).toJson(QJsonDocument::Compact);
+}
+
+Extras::Wrap Extras::wrap(const QVariantMap &x, const QVariantMap &tools, const QSize &screen, bool windows)
+{
+    Wrap out;
+    const auto on = [&](const char *key) { return x.value(QLatin1String(key)).toBool(); };
+    const auto has = [&](const char *key) { return tools.value(QLatin1String(key)).toBool(); };
+    const int fps = std::clamp(x.value(u"fps"_s).toInt(), 0, 1000);
+    const bool gamescope = on("gamescope") && has("gamescope");
+    if (gamescope) {
+        // Without a size it would open a small window and stretch that
+        out.before << u"gamescope"_s;
+        // Gamescope's Vulkan layer hands the game's pictures over directly. With NVIDIA's driver games
+        // can't open their picture through it; without it they go through its X server. This
+        // wins over the variable Gamescope turns the layer on with.
+        if (has("nvidia"))
+            out.env << std::pair(u"DISABLE_GAMESCOPE_WSI"_s, u"1"_s);
+        // By itself it opens a Wayland window, and with NVIDIA's driver that one often takes it
+        // down at once. Gamescope takes the variable away again before it starts the game.
+        QString window = x.value(u"window"_s).toString();
+        if (window.isEmpty() && has("nvidia"))
+            window = u"x11"_s;
+        if (window == "x11"_L1)
+            out.env << std::pair(u"SDL_VIDEODRIVER"_s, u"x11"_s);
+        if (window == "x11"_L1 || window == "sdl"_L1)
+            out.before << u"--backend"_s << u"sdl"_s;
+        else if (window == "wayland"_L1)
+            out.before << u"--backend"_s << u"wayland"_s;
+        out.before << u"-f"_s;
+        if (screen.isValid())
+            out.before << u"-W"_s << QString::number(screen.width()) << u"-H"_s << QString::number(screen.height());
+        const QStringList size = x.value(u"size"_s).toString().split(u'x');
+        const int w = size.value(0).toInt(), h = size.value(1).toInt();
+        if (w > 0 && h > 0)
+            out.before << u"-w"_s << QString::number(w) << u"-h"_s << QString::number(h);
+        else if (screen.isValid())
+            out.before << u"-w"_s << QString::number(screen.width()) << u"-h"_s << QString::number(screen.height());
+        const QString upscale = x.value(u"upscale"_s).toString();
+        if (upscale == "fsr"_L1 || upscale == "nis"_L1)
+            out.before << u"-F"_s << upscale;
+        else if (upscale == "integer"_L1)
+            out.before << u"-S"_s << upscale;
+        if (fps)
+            out.before << u"--framerate-limit"_s << QString::number(fps);
+        // Inside Gamescope MangoHud has a program of its own
+        if (on("hud") && has("mangoapp"))
+            out.before << u"--mangoapp"_s;
+        out.before << u"--"_s;
+    } else if ((on("hud") || fps) && has("mangohud")) {
+        // MangoHud also does the limiting, with its numbers hidden when they aren't wanted. The
+        // user's own MangoHud settings go on counting.
+        QStringList config;
+        if (!on("hud"))
+            config << u"no_display"_s;
+        if (fps)
+            config << u"fps_limit=%1"_s.arg(fps);
+        if (!config.isEmpty())
+            out.env << std::pair(u"MANGOHUD_CONFIG"_s, "read_cfg,"_L1 + config.join(u','));
+        // Windows games always draw with Vulkan, where the variable is enough. Others may need its
+        // library loaded, which its script does.
+        if (windows)
+            out.env << std::pair(u"MANGOHUD"_s, u"1"_s);
+        else
+            out.before << u"mangohud"_s;
+    } else if (fps && windows) {
+        // The limiters built into Proton: DXVK's by its settings and, before it had those there,
+        // a variable, and VKD3D's for DirectX 12
+        const QString n = QString::number(fps);
+        out.env << std::pair(u"DXVK_CONFIG"_s, "dxgi.maxFrameRate = "_L1 + n + ";d3d9.maxFrameRate = "_L1 + n)
+                << std::pair(u"DXVK_FRAME_RATE"_s, n) << std::pair(u"VKD3D_FRAME_RATE"_s, n);
+    }
+    if (on("gamemode") && has("gamemode"))
+        out.before << u"gamemoderun"_s;
+    return out;
+}
+
+QString Extras::forSteam(const QVariantMap &extras, const QVariantMap &tools, const QSize &screen)
+{
+    // Steam doesn't say whether a game runs with Proton, and MangoHud's script does for both
+    const Wrap w = wrap(extras, tools, screen, !tools.value(u"mangohud"_s).toBool());
+    if (w.env.isEmpty() && w.before.isEmpty())
+        return {};
+    QStringList out;
+    for (const auto &[key, value] : w.env)
+        out << key + u'=' + (value.contains(u' ') || value.contains(u';') ? u'"' + value + u'"' : value);
+    return (out + w.before << u"%command%"_s).join(u' ');
+}

@@ -15,6 +15,7 @@ Rectangle {
     readonly property bool fromStore: game.source === "epic" || game.source === "gog"
     // The same game from other stores, with this one among them
     readonly property var copies: game.copies ?? []
+    readonly property var compat: gameId === "" ? ({}) : Library.compat.info(gameId, Library.compat.revision + Library.online.revision)
     readonly property var saves: Library.saves.state(gameId, Library.saves.revision)
     readonly property var job: Library.stores.jobs[gameId]
     // Soundtracks and Proton itself have nothing to start: their button opens the folder
@@ -23,13 +24,16 @@ Rectangle {
     signal closed(string id)
     signal play(string id)
     signal menu(string id, Item item, real x, real y)
+    signal statusMenu(string id, Item item, real x, real y)
     signal match(string id)
     signal openSaves(string id)
     signal screenshots(var list, int index)
 
-    function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
+    function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); Library.compat.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
     function toggleFavorite() { Library.setFavorite(gameId, !game.favorite) }
     function close() { const id = gameId; gameId = ""; closed(id) }
+    // Which game it is on Steam may only be known now
+    onInfoChanged: if (shown) Library.compat.open(gameId)
     onGameChanged: if (shown && game.id === undefined) close() // removed meanwhile
 
     color: Theme.bg
@@ -132,7 +136,7 @@ Rectangle {
                     if (page.job) Library.stores.cancel(page.gameId)
                     else if (page.opens) Library.openFolder(page.gameId)
                     else if (page.state_ === "") page.play(page.gameId)
-                    else if (!page.steam) Library.stop(page.gameId)
+                    else if (!page.steam || page.state_ === "starting") Library.stop(page.gameId)
                 }
             }
             Button {
@@ -151,6 +155,17 @@ Rectangle {
                 icon: page.game.favorite ? Icons.star : Icons.starOutline
                 tip: page.game.favorite ? qsTr("Remove from favourites") : qsTr("Add to favourites")
                 onClicked: Library.setFavorite(page.gameId, !page.game.favorite)
+            }
+            IconButton {
+                id: backlog
+                property bool atTop: true
+                visible: page.game.kind === "game"
+                size: 56
+                iconSize: 24
+                checked: !!page.game.status
+                icon: Theme.statusIcon(page.game.status)
+                tip: Theme.statusName(page.game.status) || qsTr("Backlog")
+                onClicked: page.statusMenu(page.gameId, backlog, 0, backlog.height + 8)
             }
             IconButton {
                 id: more
@@ -192,6 +207,22 @@ Rectangle {
             StatChip { visible: page.copies.length < 2; icon: Theme.sourceIcon(page.game.source); label: qsTr("From"); value: Theme.sourceName(page.game.source) }
             StatChip { visible: !!page.game.windows; icon: Icons.proton; label: qsTr("Runs with"); value: Proton.nameOf(page.game.proton || Settings.defaultProton) }
             StatChip { visible: !!page.saves.supported && !!page.game.installed; icon: Theme.savesIcon(page.saves); label: qsTr("Cloud saves"); value: Theme.savesText(page.saves) }
+            StatChip {
+                visible: !!page.compat.tier && page.game.platform !== "linux"
+                icon: Icons.trophy; iconColor: Theme.tierColor(page.compat.tier)
+                label: "ProtonDB"; value: Theme.tierName(page.compat.tier)
+                link: page.compat.page ?? ""
+                tip: (page.compat.reports === 1 ? qsTr("1 report") : qsTr("%1 reports").arg(page.compat.reports ?? 0))
+                   + (page.compat.trending && page.compat.trending !== page.compat.tier ? qsTr(", lately %1").arg(Theme.tierName(page.compat.trending)) : "")
+            }
+            StatChip {
+                visible: !!page.compat.antiCheat
+                icon: ["broken", "denied", "planned"].includes(page.compat.antiCheat) ? Icons.shieldAlert : Icons.shieldCheck
+                iconColor: Theme.antiCheatColor(page.compat.antiCheat)
+                label: page.compat.names ?? ""; value: Theme.antiCheatName(page.compat.antiCheat)
+                link: page.compat.antiCheatPage ?? ""
+                tip: "Are We Anti-Cheat Yet?"
+            }
         }
         Flow {
             width: parent.width
@@ -206,7 +237,7 @@ Rectangle {
                     text: Theme.sourceName(modelData.source)
                     note: modelData.installed ? qsTr("installed") : ""
                     checked: modelData.id === page.gameId
-                    onClicked: if (!checked) { const id = modelData.id; playButton.forceActiveFocus(Qt.TabFocusReason); Library.prefer(page.gameId, id); page.gameId = id; Library.online.open(id) }
+                    onClicked: if (!checked) { const id = modelData.id; playButton.forceActiveFocus(Qt.TabFocusReason); Library.prefer(page.gameId, id); page.gameId = id; Library.online.open(id); Library.compat.open(id) }
                 }
             }
         }

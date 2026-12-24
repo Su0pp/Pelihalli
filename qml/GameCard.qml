@@ -17,6 +17,7 @@ Item {
     required property string kind
     required property double diskSize
     required property bool hasUpdate
+    required property string status
     readonly property var job: Library.stores.jobs[gameId]
 
     property real coverWidth: 180
@@ -101,7 +102,7 @@ Item {
             anchors { right: parent.right; top: parent.top; margins: 10 }
             spacing: 6
             Repeater {
-                model: [[root.favorite, Icons.star, Theme.yellow], [root.hasUpdate, Icons.update, Theme.green], [!root.installed, Icons.download, Theme.text]]
+                model: [[root.status !== "", Theme.statusIcon(root.status), Theme.statusColor(root.status)], [root.favorite, Icons.star, Theme.yellow], [root.hasUpdate, Icons.update, Theme.green], [!root.installed, Icons.download, Theme.text]]
                 Rectangle {
                     required property var modelData
                     visible: modelData[0]

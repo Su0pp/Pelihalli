@@ -85,6 +85,13 @@ public:
     Q_INVOKABLE void setGridKey(const QString &key);
     Q_INVOKABLE void setIgdbKeys(const QString &clientId, const QString &secret);
 
+    // For Compat, which asks other places the same way
+    using Answer = std::function<void(int status, const QByteArray &body)>; // status 0: not reached
+    static bool enabled();
+    static QString address(const QString &service, const QString &path);
+    void get(const QUrl &url, const Answer &done, const QByteArray &bearer = {});
+    QString steamIdOf(const QString &id) const; // the app a game is on Steam, or ""
+
     // Public for the tests
     static QString plainName(const QString &name); // for comparing: "Portal™ 2" → "portal2"
     static QJsonObject parseSteam(const QByteArray &json, const QString &appId);
@@ -107,12 +114,8 @@ signals:
     void failed(const QString &text);
 
 private:
-    using Answer = std::function<void(int status, const QByteArray &body)>; // status 0: not reached
     struct Entry { QString state, match; QJsonObject json; qint64 fetched = 0; bool chosen = false; };
 
-    static bool enabled();
-    static QString address(const QString &service, const QString &path);
-    void get(const QUrl &url, const Answer &done, const QByteArray &bearer = {});
     void store(const QUrl &url, const Answer &done); // spaced out, newest first
     void nextStore();
     void igdb(const QString &endpoint, const QByteArray &query, const Answer &done);
@@ -146,7 +149,6 @@ private:
     void nextDownload();
     bool keep(const QString &id, const QString &kind, const QByteArray &data, const QString &from, bool chosen);
     static QString folderOf(const QString &id);
-    QString steamIdOf(const QString &id) const;
 
     Database *m_db;
     const GameModel *m_games;

@@ -161,6 +161,55 @@ private slots:
             }
         }
     }
+    // A Steam game that's gone before anyone could see it run
+    void steamCrash()
+    {
+        const QString logs = m_home.path() + "/.local/share/Steam/logs"_L1, bin = m_home.path() + "/crash-bin"_L1;
+        QVERIFY(QDir().mkpath(logs) && QDir().mkpath(bin));
+        auto write = [](const QString &path, const QByteArray &text) {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(text);
+            f.close();
+            f.setPermissions(f.permissions() | QFile::ExeOwner);
+        };
+        const QString games = logs + "/gameprocess_log.txt"_L1, console = logs + "/console_log.txt"_L1;
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", bin.toUtf8() + ':' + path);
+        Library lib;
+        QSignalSpy failed(&lib, &Library::failed);
+        QTRY_VERIFY(!lib.get(u"steam:620"_s).isEmpty());
+        // What's in there from an earlier start doesn't count; another game's lines don't either
+        write(games, "[t] AppID 620 adding PID 1 as a tracked process\n[t] Remove 620 from running list\n");
+        write(bin + "/steam"_L1, "#!/bin/sh\nsleep 1\necho '[t] Remove 6200 from running list' >> " + games.toUtf8()
+              + "\nsleep 1\necho '[t] AppID 620 adding PID 9 as a tracked process' >> " + games.toUtf8() + "\necho '[t] Remove 620 from running list' >> " + games.toUtf8() + "\n");
+        QElapsedTimer t;
+        t.start();
+        QCOMPARE(lib.play(u"steam:620"_s), QString());
+        QCOMPARE(lib.get(u"steam:620"_s).value(u"state"_s).toString(), u"starting"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 8000);
+        QVERIFY2(t.elapsed() >= 1900 && t.elapsed() < 5000, qPrintable(QString::number(t.elapsed())));
+        QVERIFY(failed.first().first().toString().contains(u"closed right after"_s));
+        QCOMPARE(lib.get(u"steam:620"_s).value(u"state"_s).toString(), QString());
+        // Steam gives up itself
+        write(bin + "/steam"_L1, "#!/bin/sh\necho '[t] GameAction [AppID 620, ActionID 2] : LaunchApp failed with AppError_53' >> " + console.toUtf8() + "\n");
+        lib.play(u"steam:620"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 2, 5000);
+        QVERIFY(failed.last().first().toString().contains(u"couldn't start"_s));
+        // Not waiting any longer
+        write(bin + "/steam"_L1, "#!/bin/sh\n");
+        lib.play(u"steam:620"_s);
+        lib.stop(u"steam:620"_s);
+        QCOMPARE(lib.get(u"steam:620"_s).value(u"state"_s).toString(), QString());
+
+        // While Steam is at work it goes on being waited for
+        const auto busy = Steam::progress({ "[t] GameAction [AppID 620, ActionID 1] : LaunchApp changed task to ProcessingShaderCache with \"\"" }, u"620"_s);
+        QVERIFY(busy.active && !busy.done && !busy.ended && !busy.failed);
+        QVERIFY(Steam::progress({ "[t] GameAction [AppID 620, ActionID 1] : LaunchApp changed task to Completed with \"\"" }, u"620"_s).done);
+        QDir(logs).removeRecursively();
+        qputenv("PATH", path);
+    }
+
     void ownedJson()
     {
         bool ok = false;
@@ -933,6 +982,20 @@ last: 'wrapped
         QCOMPARE(model.lead(u"gog:9"_s), u"steam:1"_s);
         f.setView(u"installed"_s);
         QCOMPARE(ids(), u"steam:1"_s);
+        // Installed from GOG, not from Steam
+        f.setSource(u"steam"_s);
+        QCOMPARE(ids(), QString());
+        f.setSource(u"gog"_s);
+        QCOMPARE(ids(), u"steam:1"_s);
+        // A favourite is listed once, with the store it's played from
+        change("steam:1", [](Game &g) { g.favorite = true; });
+        change("gog:9", [](Game &g) { g.favorite = true; });
+        f.setView(u"favorites"_s);
+        QCOMPARE(ids(), QString()); // GOG
+        f.setSource(u"steam"_s);
+        QCOMPARE(ids(), u"steam:1"_s);
+        f.setSource({});
+        QCOMPARE(ids(), u"steam:1"_s);
         f.setView(u"all"_s);
         f.setSource(u"gog"_s);
         QCOMPARE(ids(), u"steam:1"_s);
@@ -1005,6 +1068,9 @@ last: 'wrapped
             QCOMPARE(c.games(byRule), (QStringList{ u"steam:220"_s, u"steam:620"_s }));
             QCOMPARE(c.countFor({}), 3);
             QCOMPARE(c.countFor({ { u"source"_s, u"gog"_s } }), 1);
+            QCOMPARE(c.countFor({ { u"source"_s, u"gog"_s }, { u"installed"_s, true } }), 0); // Steam's copy is
+            QCOMPARE(c.countFor({ { u"source"_s, u"steam"_s }, { u"installed"_s, true } }), 1);
+            QCOMPARE(c.countFor({ { u"source"_s, u"gog"_s }, { u"installed"_s, false } }), 1);
             QCOMPARE(c.countFor({ { u"played"_s, u"never"_s } }), 1);
             QCOMPARE(c.countFor({ { u"played"_s, u"little"_s } }), 1);
             QCOMPARE(c.countFor({ { u"played"_s, u"yes"_s }, { u"installed"_s, false } }), 1);
@@ -1044,6 +1110,78 @@ last: 'wrapped
         QCOMPARE(c.list().first().toMap().value(u"id"_s).toString(), byRule);
         QCOMPARE(c.list().last().toMap().value(u"name"_s).toString(), u"Best"_s);
         QCOMPARE(c.games(byHand), QStringList{ u"epic:a"_s });
+    }
+
+    void extras()
+    {
+        const QSize screen(2560, 1440);
+        const QVariantMap all{ { u"mangohud"_s, true }, { u"mangoapp"_s, true }, { u"gamemode"_s, true }, { u"gamescope"_s, true } };
+        auto text = [&](const QVariantMap &x, const QVariantMap &tools, bool windows) {
+            const Extras::Wrap w = Extras::wrap(x, tools, screen, windows);
+            QStringList out;
+            for (const auto &[k, v] : w.env)
+                out << k + u'=' + v;
+            return (out + w.before).join(u' ');
+        };
+        QCOMPARE(text({}, all, true), QString());
+        QCOMPARE(text({ { u"hud"_s, true } }, all, true), u"MANGOHUD=1"_s);
+        QCOMPARE(text({ { u"hud"_s, true }, { u"gamemode"_s, true } }, all, false), u"mangohud gamemoderun"_s);
+        QCOMPARE(text({ { u"fps"_s, 60 } }, all, true), u"MANGOHUD_CONFIG=read_cfg,no_display,fps_limit=60 MANGOHUD=1"_s);
+        QCOMPARE(text({ { u"hud"_s, true }, { u"fps"_s, 60 } }, all, false), u"MANGOHUD_CONFIG=read_cfg,fps_limit=60 mangohud"_s);
+        // Gamescope does it all itself, and its size is always given
+        QCOMPARE(text({ { u"gamescope"_s, true }, { u"hud"_s, true }, { u"fps"_s, 72 }, { u"size"_s, u"1920x1080"_s }, { u"upscale"_s, u"fsr"_s }, { u"gamemode"_s, true } }, all, true),
+                 u"gamescope -f -W 2560 -H 1440 -w 1920 -h 1080 -F fsr --framerate-limit 72 --mangoapp -- gamemoderun"_s);
+        QCOMPARE(text({ { u"gamescope"_s, true }, { u"size"_s, u"axb"_s } }, all, true), u"gamescope -f -W 2560 -H 1440 -w 2560 -h 1440 --"_s);
+        // NVIDIA gets an X11 window for it, unless another was chosen
+        QVariantMap nvidia = all;
+        nvidia.insert(u"nvidia"_s, true);
+        QCOMPARE(text({ { u"gamescope"_s, true } }, nvidia, true), u"DISABLE_GAMESCOPE_WSI=1 SDL_VIDEODRIVER=x11 gamescope --backend sdl -f -W 2560 -H 1440 -w 2560 -h 1440 --"_s);
+        QVERIFY(text({ { u"gamescope"_s, true }, { u"window"_s, u"wayland"_s } }, nvidia, true).startsWith(u"DISABLE_GAMESCOPE_WSI=1 gamescope --backend wayland -f"_s));
+        QVERIFY(text({ { u"gamescope"_s, true }, { u"window"_s, u"sdl"_s } }, nvidia, true).startsWith(u"DISABLE_GAMESCOPE_WSI=1 gamescope --backend sdl -f"_s));
+        QCOMPARE(Extras::forSteam({ { u"gamescope"_s, true } }, nvidia, {}), u"DISABLE_GAMESCOPE_WSI=1 SDL_VIDEODRIVER=x11 gamescope --backend sdl -f -- %command%"_s);
+        // Without the programs only what works without them is left
+        QCOMPARE(text({ { u"gamescope"_s, true }, { u"hud"_s, true }, { u"gamemode"_s, true } }, {}, true), QString());
+        QVERIFY(text({ { u"fps"_s, 60 } }, {}, true).contains(u"VKD3D_FRAME_RATE=60"_s));
+        QCOMPARE(text({ { u"fps"_s, 60 } }, {}, false), QString());
+        QCOMPARE(Extras::forSteam({ { u"fps"_s, 60 }, { u"gamemode"_s, true } }, all, screen), u"MANGOHUD_CONFIG=read_cfg,no_display,fps_limit=60 mangohud gamemoderun %command%"_s);
+        QCOMPARE(Extras::forSteam({}, all, screen), QString());
+        // "Off" for one game wins over "on" for all
+        QCOMPARE(text(Extras::together({ { u"hud"_s, true } }, Extras::parse(Extras::write({ { u"hud"_s, false } }))), all, true), QString());
+    }
+
+    void antiCheatList()
+    {
+        const auto list = Compat::parseList(R"([{"name":"Star Duel\u2122","status":"Denied","anticheats":["BattlEye","Other"],"slug":"star-duel","storeIds":{"steam":"77"}},
+            {"name":"No Shield","status":"Running","anticheats":[],"storeIds":{}},{"name":"Odd","status":"Whatever","anticheats":["X"]},7])");
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list[u"steam:77"_s].value("status"_L1).toString(), u"denied"_s);
+        QCOMPARE(list[u"starduel"_s].value("names"_L1).toString(), u"BattlEye, Other"_s);
+        QVERIFY(Compat::parseList("broken").isEmpty());
+    }
+
+    void backlog()
+    {
+        GameModel model;
+        auto add = [&](const char *id, const char *name, const char *status, qint64 played = 0) {
+            Game g;
+            g.id = QLatin1String(id); g.source = g.id.section(u':', 0, 0); g.name = QLatin1String(name); g.status = QLatin1String(status); g.playtime = played;
+            model.put(g);
+        };
+        add("steam:1", "A", "finished"); add("steam:2", "B", "next"); add("steam:3", "C", ""); add("gog:3", "C", "next", 9);
+        QCOMPARE(model.status(u"steam:3"_s), u"next"_s); // whichever copy it was set on
+        Database db;
+        QVERIFY(db.open(u":memory:"_s));
+        Online online(&db, &model);
+        Collections c(&db, &model, &online);
+        QCOMPARE(c.games(u"status:next"_s), (QStringList{ u"steam:2"_s, u"gog:3"_s }));
+        QCOMPARE(c.summary(u"status:finished"_s).value(u"count"_s).toInt(), 1);
+        QVERIFY(c.games(u"status:dropped"_s).isEmpty());
+        for (int i = 0; i < 30; ++i) {
+            QVERIFY(c.surprise({}) != u"steam:1"_s); // finished
+            QCOMPARE(c.surprise({}, u"steam:2"_s), u"gog:3"_s);
+            QCOMPARE(c.surprise({ { u"status"_s, u"finished"_s } }, u"steam:1"_s), u"steam:1"_s); // the only one
+        }
+        QCOMPARE(c.surprise({ { u"source"_s, u"epic"_s } }), QString());
     }
 
     // Everything is worked out again whenever a game changes, so it has to be quick

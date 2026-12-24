@@ -23,6 +23,28 @@ struct User
     QString name;
 };
 
+// The end of a log that goes on being written: what came since the last look, in whole lines
+class LogTail
+{
+public:
+    explicit LogTail(const QString &file = {});
+    QList<QByteArray> lines();
+
+private:
+    QString m_file;
+    qint64 m_at = 0;
+};
+
+// How a start is coming along, as Steam's logs tell it
+struct Progress
+{
+    bool active = false; // Steam is doing something for it: syncing saves, shaders…
+    bool done = false;   // it's Steam's turn no more: the game should be there
+    bool ended = false;  // the game was there and has closed
+    bool failed = false; // Steam couldn't start it
+};
+Progress progress(const QList<QByteArray> &lines, const QString &app);
+
 // The first Steam installation found under `home`: native, then Flatpak.
 Install find(const QString &home);
 // The account that signed in last.

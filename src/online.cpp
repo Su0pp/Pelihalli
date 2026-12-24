@@ -80,6 +80,7 @@ QString Online::address(const QString &service, const QString &path)
         { u"store"_s, u"https://store.steampowered.com"_s }, { u"steam"_s, u"https://api.steampowered.com"_s },
         { u"cdn"_s, u"https://shared.steamstatic.com/store_item_assets/"_s }, { u"grid"_s, u"https://www.steamgriddb.com/api/v2"_s },
         { u"igdb"_s, u"https://api.igdb.com/v4"_s }, { u"twitch"_s, u"https://id.twitch.tv"_s },
+        { u"protondb"_s, u"https://www.protondb.com"_s }, { u"anticheat"_s, u"https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/HEAD"_s },
     };
     const QString test = qEnvironmentVariable("PELIHALLI_ONLINE_API");
     return (test.isEmpty() ? hosts.value(service) : test + u'/' + service + (service == "cdn"_L1 ? u"/"_s : QString())) + path;

@@ -110,9 +110,34 @@ bool Database::migrate()
             m_db.rollback();
             return false;
         }
+        if (!m_db.commit())
+            return false;
+    }
+    if (version < 7) {
+        m_db.transaction();
+        if (!run(u"ALTER TABLE games ADD COLUMN extras BLOB"_s) || !run(u"ALTER TABLE games ADD COLUMN status TEXT DEFAULT ''"_s)
+            || !run(u"CREATE TABLE ratings (app TEXT PRIMARY KEY, json BLOB, fetched INTEGER)"_s) || !run(u"PRAGMA user_version=7"_s)) {
+            m_db.rollback();
+            return false;
+        }
         return m_db.commit();
     }
     return true;
+}
+
+QHash<QString, std::pair<QByteArray, qint64>> Database::ratings() const
+{
+    QHash<QString, std::pair<QByteArray, qint64>> out;
+    QSqlQuery q(m_db);
+    q.exec(u"SELECT app, json, fetched FROM ratings"_s);
+    while (q.next())
+        out.insert(q.value(0).toString(), { q.value(1).toByteArray(), q.value(2).toLongLong() });
+    return out;
+}
+
+bool Database::saveRating(const QString &app, const QByteArray &json, qint64 fetched)
+{
+    return run(u"INSERT OR REPLACE INTO ratings VALUES (?,?,?)"_s, { app, json, fetched });
 }
 
 QList<Database::Collection> Database::collections() const
@@ -194,7 +219,7 @@ QList<Game> Database::games() const
     q.exec(u"SELECT id, source, source_id, name, installed, size, cover, hero, logo, path, options, workdir,"
            " playtime, last_played, added, favorite, hidden, kind, kind_own, proton,"
            " chosen_cover, chosen_hero, chosen_logo, found_cover, found_hero, found_logo,"
-           " platform, version, newest, absent, details, grid_id, grid_name, prefix, merge, preferred FROM games"_s);
+           " platform, version, newest, absent, details, grid_id, grid_name, prefix, merge, preferred, extras, status FROM games"_s);
     while (q.next()) {
         Game g;
         int i = 0;
@@ -230,6 +255,8 @@ QList<Game> Database::games() const
         g.prefix = q.value(i++).toString();
         g.merge = q.value(i++).toString();
         g.preferred = q.value(i++).toBool();
+        g.extras = q.value(i++).toByteArray();
+        g.status = q.value(i++).toString();
         out << g;
     }
     return out;
@@ -240,13 +267,13 @@ bool Database::save(const Game &g)
     return run(u"INSERT OR REPLACE INTO games (id, source, source_id, name, installed, size, cover, hero, logo, path, options, workdir,"
                " playtime, last_played, added, favorite, hidden, kind, kind_own, proton,"
                " chosen_cover, chosen_hero, chosen_logo, found_cover, found_hero, found_logo,"
-               " platform, version, newest, absent, details, grid_id, grid_name, prefix, merge, preferred)"
-               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"_s,
+               " platform, version, newest, absent, details, grid_id, grid_name, prefix, merge, preferred, extras, status)"
+               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"_s,
                { g.id, g.source, g.sourceId, g.name, int(g.installed), g.size, g.cover, g.hero, g.logo,
                  g.path, g.options, g.workdir, g.playtime, g.lastPlayed, g.added, int(g.favorite), int(g.hidden),
                  g.kind, int(g.kindOwn), g.proton,
                  g.chosenCover, g.chosenHero, g.chosenLogo, g.foundCover, g.foundHero, g.foundLogo,
-                 g.platform, g.version, g.newest, int(g.absent), g.details, g.gridId, g.gridName, g.prefix, g.merge, int(g.preferred) });
+                 g.platform, g.version, g.newest, int(g.absent), g.details, g.gridId, g.gridName, g.prefix, g.merge, int(g.preferred), g.extras, g.status });
 }
 
 bool Database::saveAll(const QList<Game> &games)

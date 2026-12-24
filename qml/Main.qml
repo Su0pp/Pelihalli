@@ -35,6 +35,13 @@ Window {
         if (inLibrary) library.focusGrid()
         else { other.reset(); if (!(page === 3 && collections.focusCurrent()) && !Nav.first(other)) rail.focusCurrent() }
     }
+    function openStatus(id, item, x, y) {
+        const now = Library.get(id).status
+        menu.gameId = id
+        submenu.items = Theme.statuses.map(s => ({ text: Theme.statusName(s) + (s === now ? "  ✓" : ""), icon: Theme.statusIcon(s), action: "status:" + s }))
+            .concat(now ? [{ separator: true }, { text: qsTr("Take out of the backlog"), icon: Icons.close, action: "status:" }] : [])
+        submenu.openAt(item, x, y)
+    }
     function openCollection(id) { collection = id; library.currentId = ""; library.toTop(); library.focusGrid() }
     function leaveCollection() { collections.currentId = collection; collection = ""; if (!collections.focusCurrent() && !Nav.first(collections)) rail.focusCurrent() }
     function collectionMenu(id, item, x, y) {
@@ -119,12 +126,13 @@ Window {
         menu.items = [
             { text: g.state ? qsTr("Playing now") : job ? qsTr("Stop") : !g.installed ? (!store ? qsTr("Install in %1").arg(Theme.sourceName(g.source)) : g.partial ? qsTr("Continue installing") : qsTr("Install…")) : g.kind === "tool" ? qsTr("Start") : qsTr("Play"), icon: job ? Icons.stop : g.installed ? Icons.play : Icons.download, action: job ? "stopJob" : "play", enabled: !g.state && (g.startable || !g.installed) },
             { text: g.favorite ? qsTr("Remove from favourites") : qsTr("Add to favourites"), icon: g.favorite ? Icons.star : Icons.starOutline, action: "favorite" },
-            { text: qsTr("Collections…"), icon: Icons.collections, action: "collections" },
+            { text: qsTr("Collections…"), icon: Icons.collections, action: "collections" }
+        ].concat(g.kind === "game" ? [{ text: qsTr("Backlog…"), icon: Theme.statusIcon(g.status), action: "backlog" }] : [], [
             { text: g.hidden ? qsTr("Stop hiding") : qsTr("Hide"), icon: g.hidden ? Icons.eye : Icons.eyeOff, action: "hide" },
             { text: qsTr("Open folder"), icon: Icons.folder, action: "folder", enabled: !!g.installed }
             , { text: qsTr("Artwork…"), icon: Icons.brush, action: "art" }
             , { text: qsTr("Move to…"), icon: Icons.move, action: "kinds" }
-        ].concat(g.kind !== "game" ? [] : [g.copies.length > 1 ? { text: qsTr("Copies…"), icon: Icons.copies, action: "copies" } : { text: qsTr("Merge with…"), icon: Icons.merge, action: "merge" }],
+        ]).concat(g.kind !== "game" ? [] : [g.copies.length > 1 ? { text: qsTr("Copies…"), icon: Icons.copies, action: "copies" } : { text: qsTr("Merge with…"), icon: Icons.merge, action: "merge" }],
                  store ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
                         { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" }].concat(
                         Library.saves.state(id).supported && g.installed ? [{ text: qsTr("Cloud saves…"), icon: Icons.cloud, action: "saves" }] : [], [
@@ -142,10 +150,11 @@ Window {
                         { text: qsTr("Find the game…"), icon: Icons.search, action: "match" }])
                      : own ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
                         { text: qsTr("Find the game…"), icon: Icons.search, action: "match" },
+                        { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" },
                         { text: qsTr("Edit"), icon: Icons.pencil, action: "edit" }, { separator: true },
                         { text: qsTr("Remove from library"), icon: Icons.trash, action: "remove", danger: true, enabled: !g.state }])
-                     : [{ text: qsTr("Show in Steam"), icon: Icons.steam, action: "steam" },
-                        { text: qsTr("Steam properties"), icon: Icons.tune, action: "properties", enabled: !!g.installed }])
+                     : (g.kind === "game" ? [{ text: qsTr("Launch options…"), icon: Icons.console_, action: "options" }] : []).concat([{ text: qsTr("Show in Steam"), icon: Icons.steam, action: "steam" },
+                        { text: qsTr("Steam properties"), icon: Icons.tune, action: "properties", enabled: !!g.installed }]))
         menu.openAt(item, x, y)
     }
 
@@ -219,6 +228,7 @@ Window {
                 onOpenCollection: id => win.openCollection(id)
                 onCollectionMenu: (id, item, x, y) => win.collectionMenu(id, item, x, y)
                 onNewCollection: collectionDialog.begin("")
+                onSurprise: surpriseDialog.begin()
             }
             SettingsPage {
                 id: settings
@@ -265,6 +275,7 @@ Window {
             onMatch: id => matchDialog.ask(id)
             onScreenshots: (list, i) => viewer.show(list, i)
             onMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
+            onStatusMenu: (id, item, x, y) => win.openStatus(id, item, x, y)
         }
 
         // What the controller's buttons do here
@@ -336,6 +347,7 @@ Window {
                 submenu.openAt(anchor.item, anchor.x, anchor.y)
                 break
             case "art": artDialog.choose(id); break
+            case "backlog": win.openStatus(id, anchor.item, anchor.x, anchor.y); break
             case "collections":
                 submenu.items = [{ text: qsTr("New collection…"), icon: Icons.plus, action: "newCollection" }]
                     .concat(Library.collections.list.some(c => !c.auto) ? [{ separator: true }] : [],
@@ -367,7 +379,10 @@ Window {
         width: 320
         onTriggered: action => {
             const id = menu.gameId
-            if (action.startsWith("kind:")) {
+            if (action.startsWith("status:")) {
+                Library.setStatus(id, action.slice(7))
+                if (!gamePage.shown) library.focusGrid()
+            } else if (action.startsWith("kind:")) {
                 Library.setKind(id, action.slice(5))
                 if (!gamePage.shown) library.focusGrid()
             } else if (action.startsWith("collection:")) {
@@ -418,7 +433,8 @@ Window {
     InstallDialog { id: installDialog; picker: files }
     ImportDialog { id: importDialog; picker: files }
     OwnedDialog { id: ownedDialog }
-    OptionsDialog { id: optionsDialog }
+    OptionsDialog { id: optionsDialog; onCopied: snackbar.show(qsTr("Copied. Paste it in the game's properties in Steam.")) }
+    SurpriseDialog { id: surpriseDialog; onChosen: id => gamePage.show(id) }
     SavesDialog { id: savesDialog }
     SavesQuestion { id: savesQuestion }
     MatchDialog { id: matchDialog }

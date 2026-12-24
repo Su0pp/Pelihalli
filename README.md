@@ -39,7 +39,9 @@ controller, a keyboard or a mouse.
 - A game you have from several stores is one entry with its playtime added up, and you choose which
   copy to play
 
-**Collections**
+**Collections and backlog**
+- A backlog: mark games as want to play, playing, finished or dropped
+- *Surprise me* picks a game for you
 - Put games together by hand, or let a collection fill itself by genre, store, playtime and whether
   the games are installed
 - Bring in the collections you made in Steam
@@ -64,12 +66,15 @@ controller, a keyboard or a mouse.
 - Missing covers, backgrounds and logos are downloaded
 - Pick other artwork from SteamGridDB, or use a picture of your own. When SteamGridDB has several
   games of nearly the same name, choose which one to see pictures of
+- [ProtonDB](https://www.protondb.com)'s rating, and whether a game's anti-cheat works on Linux, from
+  [Are We Anti-Cheat Yet?](https://areweanticheatyet.com)
 - For games that aren't from Steam, the info comes from whichever knows most about the game: Steam's
   store, IGDB, or the store it was bought from
 - Each game is looked up once and remembered. All of it can be turned off
 
 **Playing**
 - Steam games start through Steam, so its own settings, overlay and cloud saves apply
+- Switches for MangoHud, GameMode, Gamescope and a frame limit, for all games or one by one
 - Steam-style launch options for the others, such as `MANGOHUD=1 gamemoderun %command% -w`
 - Windows games run with Proton through umu-launcher, each with a prefix of its own
 - Run installers, Wine settings and winetricks components in a game's prefix
@@ -111,6 +116,7 @@ Optional, at run time:
 | `steam` | Steam games |
 | `python` 3.10 or newer | Epic Games and GOG |
 | `umu-launcher` | Windows games that aren't from Steam |
+| `mangohud`, `gamemode`, `gamescope` | Their switches |
 | `qt6-svg` | The window icon |
 | `qt6-imageformats` | WebP covers |
 
@@ -174,6 +180,30 @@ Steam. Steam's dynamic collections only bring the games you put in them by hand.
 Games with the same name in different stores become one entry. Its page lists the copies under *Play from*;
 until you choose, an installed one is played. In a game's menu, *Copies…* shows each on its own again, and
 *Merge with…* takes together two with different names. *One entry for each game* in Settings turns it off.
+
+### MangoHud, GameMode, Gamescope and the frame limit
+
+The switches under *Playing* in Settings count for every game Pelihalli starts itself. *Launch options…* in
+a game's menu can differ from them, and takes options written as in Steam too.
+
+- **Steam's games** are started by Steam, so Pelihalli can't add anything to them. Their *Launch options…*
+  puts the switches together as text to copy into the game's properties in Steam.
+- **Games in the EA app, Ubisoft Connect and Battle.net** run inside those programs, so the switches don't
+  reach them.
+- **The frame limit** is done by Gamescope when that's on, and otherwise by MangoHud, also when its numbers
+  aren't shown. Without either of them, Proton's own limiters are used, which only work in Windows games.
+- Your own MangoHud settings go on counting.
+- **Gamescope's window** is a Wayland one by default. With NVIDIA's driver that can make Gamescope crash
+  before a game shows up, so *Automatic* uses an X11 window there. If games still close right away, try the
+  other choices in *Launch options…*.
+- **Gamescope's Vulkan layer** is also turned off with NVIDIA's driver, as games may fail to open their
+  picture through it. `DISABLE_GAMESCOPE_WSI= %command%` as a game's own option turns it on again.
+
+### Backlog
+
+Set where you are with a game with the bookmark on its page, or from its menu. The four lists are on top of
+the *Collections* page. A game you want to play moves to *Playing* by itself when it's started. *Surprise
+me* leaves out finished and dropped games.
 
 ### NewShell's game mode
 

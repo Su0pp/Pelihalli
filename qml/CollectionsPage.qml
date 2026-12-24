@@ -16,12 +16,15 @@ Flickable {
     signal openCollection(string id)
     signal collectionMenu(string id, Item item, real x, real y)
     signal newCollection()
+    signal surprise()
 
     function reset() { contentY = 0; currentId = ""; look() }
     function look() { inSteam = collections.inSteam(Library.steamFolder, Library.steamAccount).filter(c => !list.some(l => l.id === "steam-" + c.key)).length }
     function toEnd() { contentY = Math.max(0, contentHeight - height) }
     // Back on the card that was opened
     function focusCurrent() {
+        for (let i = 0; i < shelf.count; ++i)
+            if ("status:" + shelf.itemAt(i).modelData === currentId) { shelf.itemAt(i).forceActiveFocus(Qt.TabFocusReason); return true }
         for (let i = 0; i < rep.count; ++i)
             if (rep.itemAt(i).modelData.id === currentId || currentId === "") { rep.itemAt(i).forceActiveFocus(Qt.TabFocusReason); return true }
         return false
@@ -80,13 +83,58 @@ Flickable {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
             spacing: 10
             Button { visible: page.inSteam > 0; icon: Icons.steam; text: page.inSteam === 1 ? qsTr("Bring in 1 from Steam") : qsTr("Bring in %1 from Steam").arg(page.inSteam); onClicked: page.collections.takeFromSteam(Library.steamFolder, Library.steamAccount) }
+            Button { icon: Icons.dice; text: qsTr("Surprise me"); onClicked: page.surprise() }
             Button { kind: "filled"; icon: Icons.plus; text: qsTr("New collection"); onClicked: page.newCollection() }
+        }
+    }
+
+    // The backlog: always there, and slimmer
+    Row {
+        id: backlog
+        anchors { top: header.bottom; topMargin: Theme.edge }
+        x: 6
+        width: cards.width
+        spacing: 12
+        Repeater {
+            id: shelf
+            model: Theme.statuses
+            Rectangle {
+                id: tile
+                required property string modelData
+                readonly property int count: page.visible ? page.collections.summary("status:" + modelData, Library.revision).count : 0
+                property bool navigable: true
+                activeFocusOnTab: true
+                width: (backlog.width - 3 * backlog.spacing) / 4
+                height: 72
+                radius: Theme.radiusLarge
+                color: Theme.surface
+                border { width: 1; color: tma.containsMouse ? Theme.outline : Theme.outlineDim }
+                function choose() { page.currentId = "status:" + modelData; page.openCollection(page.currentId) }
+                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) choose() }
+                Keys.onEnterPressed: choose()
+                FocusRing { target: tile }
+                ExpressiveShape {
+                    id: badge
+                    anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
+                    width: 44; height: 44
+                    color: Theme.tint(Theme.statusColor(tile.modelData), 0.2)
+                    lobesA: 8; depthA: 0.08
+                    Icon { anchors.centerIn: parent; path: Theme.statusIcon(tile.modelData); size: 22; color: Theme.statusColor(tile.modelData) }
+                }
+                Column {
+                    anchors { left: badge.right; leftMargin: 14; right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                    spacing: 1
+                    Text { width: parent.width; text: Theme.statusName(tile.modelData); color: Theme.text; elide: Text.ElideRight; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
+                    Text { width: parent.width; text: tile.count === 1 ? qsTr("1 game") : qsTr("%1 games").arg(tile.count); color: Theme.textMuted; elide: Text.ElideRight; font { family: Theme.font; pixelSize: Theme.textSmall } }
+                }
+                MouseArea { id: tma; anchors.fill: parent; hoverEnabled: Input.device === "mouse"; cursorShape: Qt.PointingHandCursor; onClicked: { tile.forceActiveFocus(); tile.choose() } }
+            }
         }
     }
 
     Flow {
         id: cards
-        anchors { top: header.bottom; topMargin: Theme.edge }
+        anchors { top: backlog.bottom; topMargin: Theme.edge }
         x: 6 // room for the focus ring
         width: page.width - Theme.edge - 6
         spacing: 20
@@ -157,7 +205,7 @@ Flickable {
 
     Column {
         anchors.horizontalCenter: cards.horizontalCenter
-        y: Math.max(header.y + header.height + 40, (page.height - height) / 2)
+        y: Math.max(backlog.y + backlog.height + 40, (page.height - height) / 2)
         width: Math.min(460, page.width - 80)
         spacing: 16
         visible: page.list.length === 0

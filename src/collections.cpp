@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRandomGenerator>
 #include <QUuid>
 
 #include <algorithm>
@@ -50,6 +51,7 @@ bool Collections::matches(const Game &lead, const QStringList &copies, const QVa
         return false;
     qint64 played = 0, last = 0;
     bool installed = false, sourced = false, tagged = false;
+    const bool asksInstalled = rule.contains(u"installed"_s), wantInstalled = rule.value(u"installed"_s).toBool();
     const QString source = rule.value(u"source"_s).toString();
     const QStringList tags = rule.value(u"tags"_s).toStringList();
     for (const QString &id : copies) {
@@ -57,17 +59,19 @@ bool Collections::matches(const Game &lead, const QStringList &copies, const QVa
         played += g.playtime;
         last = std::max(last, g.lastPlayed);
         installed = installed || g.installed;
-        sourced = sourced || g.source == source;
+        // With both, it's that store's copy that has to be installed or not
+        sourced = sourced || (g.source == source && (!asksInstalled || g.installed == wantInstalled));
         if (!tags.isEmpty() && !tagged) {
             const QStringList has = m_online->tags(id);
             tagged = std::any_of(tags.begin(), tags.end(), [&](const QString &t) { return has.contains(t, Qt::CaseInsensitive); });
         }
     }
     const QString want = rule.value(u"played"_s).toString();
-    return (source.isEmpty() || sourced) && (tags.isEmpty() || tagged)
+    const QString status = rule.value(u"status"_s).toString();
+    return (status.isEmpty() || m_games->status(lead.id) == status) && (source.isEmpty() || sourced) && (tags.isEmpty() || tagged)
         && (want != "never"_L1 || (played == 0 && last == 0)) && (want != "little"_L1 || (played < 2 * 3600 && (played > 0 || last > 0)))
         && (want != "yes"_L1 || played > 0 || last > 0)
-        && (!rule.contains(u"installed"_s) || rule.value(u"installed"_s).toBool() == installed);
+        && (!asksInstalled || !source.isEmpty() || wantInstalled == installed);
 }
 
 // The entries to show for it, one for each game however many copies there are
@@ -98,8 +102,28 @@ QStringList Collections::leads(const Database::Collection &c) const
 
 QStringList Collections::games(const QString &id, int) const
 {
+    const Database::Collection c = find(id);
+    return c.id.isEmpty() ? QStringList() : leads(c);
+}
+
+Database::Collection Collections::find(const QString &id) const
+{
+    if (id.startsWith("status:"_L1))
+        return { id, {}, written({ { u"status"_s, id.mid(7) } }), {} };
     const auto i = at(id);
-    return i < m_list.size() ? leads(m_list.at(i)) : QStringList();
+    return i < m_list.size() ? m_list.at(i) : Database::Collection();
+}
+
+QString Collections::surprise(const QVariantMap &rule, const QString &last) const
+{
+    QStringList ids = leads({ {}, {}, rule.isEmpty() ? QByteArray("{}") : written(rule), {} });
+    ids.removeIf([&](const QString &id) {
+        const QString status = m_games->status(id);
+        return m_games->find(id)->hidden || (!rule.contains(u"status"_s) && (status == "finished"_L1 || status == "dropped"_L1));
+    });
+    if (ids.size() > 1)
+        ids.removeAll(last);
+    return ids.isEmpty() ? QString() : ids.at(QRandomGenerator::global()->bounded(ids.size()));
 }
 
 QVariantMap Collections::summary(const QString &id, int) const

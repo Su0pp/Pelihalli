@@ -78,6 +78,18 @@ QtObject {
 
     function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
 
+    // The backlog: where you are with a game
+    readonly property var statuses: ["next", "playing", "finished", "dropped"]
+    function statusName(s) { return ({ next: qsTr("Want to play"), playing: qsTr("Playing"), finished: qsTr("Finished"), dropped: qsTr("Dropped") })[s] ?? "" }
+    function statusIcon(s) { return ({ next: Icons.later, playing: Icons.playing, finished: Icons.finished, dropped: Icons.dropped })[s] ?? Icons.later }
+    function statusColor(s) { return ({ next: yellow, playing: blue, finished: green, dropped: textMuted })[s] ?? textMuted }
+
+    // ProtonDB's medals, and what's known about an anti-cheat
+    function tierName(t) { return ({ native: qsTr("Native"), platinum: qsTr("Platinum"), gold: qsTr("Gold"), silver: qsTr("Silver"), bronze: qsTr("Bronze"), borked: qsTr("Borked"), pending: qsTr("Too few reports") })[t] ?? "" }
+    function tierColor(t) { return ({ native: green, platinum: cyan, gold: yellow, silver: textDim, bronze: orange, borked: red })[t] ?? textMuted }
+    function antiCheatName(s) { return ({ supported: qsTr("Works"), running: qsTr("Works, unofficially"), planned: qsTr("Support planned"), broken: qsTr("Doesn't work"), denied: qsTr("Blocked by its makers") })[s] ?? "" }
+    function antiCheatColor(s) { return ({ supported: green, running: green, planned: yellow, broken: red, denied: red })[s] ?? textMuted }
+
     // Where a game comes from
     function sourceName(s) { return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", ea: "EA app", ubisoft: "Ubisoft Connect", battlenet: "Battle.net" })[s] ?? qsTr("My own") }
     function sourceIcon(s) { return ({ steam: Icons.steam, epic: Icons.epic, gog: Icons.gog, ea: Icons.ea, ubisoft: Icons.ubisoft, battlenet: Icons.battlenet })[s] ?? Icons.controller }

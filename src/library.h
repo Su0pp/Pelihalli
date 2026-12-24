@@ -1,7 +1,9 @@
 #pragma once
 
 #include "collections.h"
+#include "compat.h"
 #include "database.h"
+#include "extras.h"
 #include "game.h"
 #include "gamemode.h"
 #include "online.h"
@@ -35,7 +37,7 @@ public:
     enum Role {
         IdRole = Qt::UserRole + 1, SourceRole, NameRole, InstalledRole, SizeRole, CoverRole, HeroRole, LogoRole,
         PlaytimeRole, LastPlayedRole, AddedRole, FavoriteRole, HiddenRole, StateRole, KindRole,
-        GoneRole, UpdateRole, CopiesRole
+        GoneRole, UpdateRole, CopiesRole, StatusRole
     };
 
     using QAbstractListModel::QAbstractListModel;
@@ -59,6 +61,8 @@ public:
     // Whether same-named games of different stores are taken together by themselves
     bool merging() const { return m_merging; }
     void setMerging(bool on);
+    // What was set for any of the copies
+    QString status(const QString &id) const;
     // The picture to show: one chosen by hand for any of the copies counts for all
     QString art(const Game &game, QStringView kind) const;
 
@@ -140,6 +144,11 @@ class Library : public QObject
     Q_PROPERTY(Collections *collections READ collections CONSTANT)
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
+    Q_PROPERTY(Compat *compat READ compat CONSTANT)
+    // The switches of games that don't choose their own, and which programs for them are there;
+    // see Extras
+    Q_PROPERTY(QVariantMap extras READ extras NOTIFY extrasChanged)
+    Q_PROPERTY(QVariantMap extraTools READ extraTools CONSTANT)
     // Whether NewShell is told about running games
     Q_PROPERTY(bool tellShell READ tellShell WRITE setTellShell NOTIFY tellShellChanged)
     Q_PROPERTY(bool shellFound READ shellFound CONSTANT)
@@ -163,6 +172,17 @@ public:
     Saves *saves() { return &m_saves; }
     Launchers *launchers() { return &m_launchers; }
     Collections *collections() { return &m_collections; }
+    Compat *compat() { return &m_compat; }
+    QVariantMap extras() const { return m_extras; }
+    QVariantMap extraTools() const { return Extras::tools(); }
+    // Sets one switch, for a game or (without an id) as the default. An undefined value goes
+    // back to the default.
+    Q_INVOKABLE void setExtra(const QString &id, const QString &key, const QVariant &value);
+    // What to paste into a Steam game's launch options
+    Q_INVOKABLE QString steamOptions(const QString &id, int revision = 0) const;
+    Q_INVOKABLE void copyText(const QString &text) const;
+    // Where the user is with a game: "next", "playing", "finished", "dropped" or ""
+    Q_INVOKABLE void setStatus(const QString &id, const QString &status);
     bool merging() const { return m_model.merging(); }
     void setMerging(bool on);
     bool tellShell() const { return m_gameMode.enabled(); }
@@ -258,11 +278,16 @@ signals:
     void steamChanged();
     void revisionChanged();
     void tellShellChanged();
+    void extrasChanged();
     void message(const QString &text);
     void failed(const QString &text);
 
 private:
-    struct Session : Database::Session { qint64 seconds = 0; bool seenOnce = false; bool resumed = false; };
+    struct Session : Database::Session { qint64 seconds = 0; bool seenOnce = false; bool resumed = false; bool fromHere = false; };
+    // A Steam game that was asked for, until it shows up
+    struct Waiting { Steam::LogTail games, console; qint64 done = 0; };
+    void watchSteam(const QSet<QString> &up, qint64 now);
+    QHash<QString, Waiting> m_waiting;
     // umu-run with a game's prefix and Proton set in `env`; empty (after failed()) when it can't
     QString prepareWindows(const Game &game, QProcessEnvironment &env);
     static bool isWindowsGame(const Game &game);
@@ -292,7 +317,9 @@ private:
     Saves m_saves{ &m_model, &m_stores };
     Launchers m_launchers;
     Collections m_collections{ &m_db, &m_model, &m_online };
+    Compat m_compat{ &m_db, &m_model, &m_online };
     GameMode m_gameMode;
+    QVariantMap m_extras;
     qint64 m_launchersSeen = 0; // when their games were last looked for
     bool m_launchersBusy = false, m_launchersAgain = false;
     Steam::Install m_steam;
