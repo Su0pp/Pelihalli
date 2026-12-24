@@ -3,6 +3,7 @@
 #include "collections.h"
 #include "compat.h"
 #include "database.h"
+#include "emulators.h"
 #include "extras.h"
 #include "game.h"
 #include "gamemode.h"
@@ -88,7 +89,7 @@ class GameFilter : public QSortFilterProxyModel
     QML_ELEMENT
     // "all", "installed" or "favorites"
     Q_PROPERTY(QString view MEMBER m_view WRITE setView NOTIFY changed)
-    // "", "own", or any other source
+    // "", "own", or any other source, with "rom:<console>" for one console's games
     Q_PROPERTY(QString source MEMBER m_source WRITE setSource NOTIFY changed)
     // "game", "soundtrack" or "tool"; "" for all
     Q_PROPERTY(QString kind MEMBER m_kind WRITE setKind NOTIFY changed)
@@ -142,6 +143,7 @@ class Library : public QObject
     Q_PROPERTY(Saves *saves READ saves CONSTANT)
     Q_PROPERTY(Launchers *launchers READ launchers CONSTANT)
     Q_PROPERTY(Collections *collections READ collections CONSTANT)
+    Q_PROPERTY(Emulators *emulators READ emulators CONSTANT)
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
@@ -171,6 +173,7 @@ public:
     Stores *stores() { return &m_stores; }
     Saves *saves() { return &m_saves; }
     Launchers *launchers() { return &m_launchers; }
+    Emulators *emulators() { return &m_emulators; }
     Collections *collections() { return &m_collections; }
     Compat *compat() { return &m_compat; }
     QVariantMap extras() const { return m_extras; }
@@ -207,6 +210,9 @@ public:
 
     // Whether there are games from a source to show
     Q_INVOKABLE bool hasSource(const QString &source, int revision = 0) const;
+
+    // The consoles there are games for: [{ id, name }]
+    Q_INVOKABLE QVariantList consoles(int revision = 0) const;
 
     // Epic and GOG games with a newer version, and ones whose download was stopped
     Q_INVOKABLE QStringList withUpdates(int revision = 0) const;
@@ -246,7 +252,8 @@ public:
     // or the path of a program.
     Q_INVOKABLE void runInPrefix(const QString &id, const QString &what);
     Q_INVOKABLE void openPrefix(const QString &id);
-    // Adds an own game, or changes it when `id` is given. Fields: path, name, options, cover.
+    // Adds an own game, or changes it when `id` is given. Fields: path, name, options,
+    // cover, proton, console.
     // Returns its id, or "" when the fields aren't usable.
     Q_INVOKABLE QString saveOwn(const QString &id, const QVariantMap &fields);
     // Games installed with Heroic, Legendary, Lutris or Bottles that aren't here yet:
@@ -271,6 +278,7 @@ public:
     void mergeScan(const QList<Game> &installed);
     void mergeOwned(const QList<Game> &owned);
     void mergeLauncher(const QString &launcher, const QList<Game> &games);
+    void mergeEmulated(const QList<Game> &games);
     void mergeStore(const QString &store, const QSet<QString> &ids, const QList<Game> &games);
 
 signals:
@@ -296,7 +304,7 @@ private:
     void setUp(const QString &id, const QString &token, const Stores::Launch &launch, qsizetype step);
     void launch(const QString &id, const QString &token, const Stores::Launch &launch);
     void stopPreparing(const QString &id);
-    bool start(const Game &game, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &env);
+    bool start(const Game &game, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &env, bool flatpak = false);
     // A launcher in `prefix`, or with an empty one in Pelihalli's own folder for it
     bool adoptLauncher(const QString &launcher, const QString &program, const QString &prefix);
     bool startLauncher(const QString &launcher, const QStringList &arguments);
@@ -316,6 +324,7 @@ private:
     Stores m_stores{ &m_model };
     Saves m_saves{ &m_model, &m_stores };
     Launchers m_launchers;
+    Emulators m_emulators;
     Collections m_collections{ &m_db, &m_model, &m_online };
     Compat m_compat{ &m_db, &m_model, &m_online };
     GameMode m_gameMode;

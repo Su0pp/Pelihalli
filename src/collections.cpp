@@ -60,7 +60,7 @@ bool Collections::matches(const Game &lead, const QStringList &copies, const QVa
         last = std::max(last, g.lastPlayed);
         installed = installed || g.installed;
         // With both, it's that store's copy that has to be installed or not
-        sourced = sourced || (g.source == source && (!asksInstalled || g.installed == wantInstalled));
+        sourced = sourced || (g.isFrom(source) && (!asksInstalled || g.installed == wantInstalled));
         if (!tags.isEmpty() && !tagged) {
             const QStringList has = m_online->tags(id);
             tagged = std::any_of(tags.begin(), tags.end(), [&](const QString &t) { return has.contains(t, Qt::CaseInsensitive); });

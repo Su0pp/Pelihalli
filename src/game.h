@@ -4,11 +4,12 @@
 #include <QString>
 
 // One entry in the library. `id` is "steam:<appid>", "epic:<app name>", "gog:<product id>",
-// "ea|ubisoft|battlenet:<its id there>" (with "launcher" for the launcher itself) or "own:<uuid>".
+// "ea|ubisoft|battlenet:<its id there>" (with "launcher" for the launcher itself), "own:<uuid>" or
+// "rom:<hash>" for a game in one of the folders for emulators.
 struct Game
 {
     QString id;
-    QString source;      // "steam", "epic", "gog", "ea", "ubisoft", "battlenet" or "own"
+    QString source;      // "steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own" or "rom"
     QString sourceId;    // the id its store uses
     QString name;
     QString kind = QStringLiteral("game"); // "game", "soundtrack" or "tool"
@@ -20,11 +21,12 @@ struct Game
     // The same three, chosen by hand or found online. Chosen wins, found is the last resort.
     QString chosenCover, chosenHero, chosenLogo;
     QString foundCover, foundHero, foundLogo;
-    // Own games: the file to start. Epic and GOG games: the folder, also of an unfinished download.
+    // Own games and emulated ones: the file to start. Epic and GOG games: the folder, also of an unfinished download.
     QString path, options, workdir;
-    QString proton;      // folder of a Proton build, "GE-Proton" for the newest, or "" for the default
+    QString proton;      // folder of a Proton build, "GE-Proton" for the newest, or "" for the default.
+                         // Emulated games: which emulator, as in Emulators::choices()
     // Epic and GOG games
-    QString platform;    // "windows" or "linux", once chosen
+    QString platform;    // "windows" or "linux", once chosen. Emulated games: the console
     QString version, newest; // installed, and offered by the store; as the store writes them
     bool absent = false; // no longer in the account, or signed out
     QByteArray details;  // JSON: what the store told about it, and choices made when installing
@@ -49,6 +51,15 @@ struct Game
     // Games that run through the EA app, Ubisoft Connect or Battle.net, and those programs themselves
     bool fromLauncher() const { return source == QLatin1String("ea") || source == QLatin1String("ubisoft") || source == QLatin1String("battlenet"); }
     bool isLauncher() const { return fromLauncher() && sourceId == QLatin1String("launcher"); }
+    // Run by an emulator: from a folder of them, or an own game with a console set
+    bool emulated() const { return source == QLatin1String("rom") || (source == QLatin1String("own") && !platform.isEmpty()); }
+    // Whether it counts as from `where`: a source, "rom" for all emulated games, or "rom:<console>"
+    bool isFrom(QStringView where) const
+    {
+        if (where.startsWith(QLatin1String("rom")))
+            return emulated() && (where.size() == 3 || where.mid(4) == platform);
+        return source == where;
+    }
     bool hasUpdate() const { return installed && !newest.isEmpty() && !version.isEmpty() && newest != version; }
 
     // The picture to show. `kind` is "cover", "hero" or "logo".

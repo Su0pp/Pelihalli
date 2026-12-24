@@ -18,8 +18,10 @@ Dialog {
         options.text = g.options ?? ""
         cover.text = g.ownCover ?? ""
         proton.value = g.proton ?? ""
+        console_.current = g.emulated ? g.platform : ""
         open()
     }
+    function suggestName() { if (!named) name.text = console_.current ? Library.emulators.cleanName(file.text) : Library.nameFromPath(file.text) }
     title: gameId ? qsTr("Edit game") : qsTr("Add a game")
     initial: gameId ? name : browse
 
@@ -38,8 +40,11 @@ Dialog {
             TextEntry {
                 id: file
                 width: parent.width - browse.width - 8
-                placeholder: qsTr("Program, script, AppImage or .exe")
-                onTextChanged: if (!root.named) name.text = Library.nameFromPath(text)
+                placeholder: qsTr("Program, script, AppImage, .exe or a console's game")
+                onTextChanged: {
+                    if (root.gameId === "") console_.current = Library.emulators.consoleOf(text)
+                    root.suggestName()
+                }
             }
             Button {
                 id: browse
@@ -55,6 +60,17 @@ Dialog {
             color: Library.umuFound ? Theme.textMuted : Theme.yellow
             wrapMode: Text.Wrap
             font { family: Theme.font; pixelSize: Theme.textSmall }
+        }
+    }
+    Column {
+        width: parent.width
+        spacing: 6
+        visible: !Library.isWindowsProgram(file.text)
+        Label { text: qsTr("Runs on") }
+        Picker {
+            id: console_
+            options: [{ label: qsTr("This computer"), value: "" }].concat(Library.emulators.consoleList().map(c => ({ label: qsTr("%1, in an emulator").arg(c.name), value: c.id })))
+            onPicked: v => { current = v; root.suggestName() }
         }
     }
     Column {
@@ -101,7 +117,7 @@ Dialog {
             enabled: file.text.trim() !== ""
             text: root.gameId ? qsTr("Save") : qsTr("Add")
             onClicked: {
-                const id = Library.saveOwn(root.gameId, { path: file.text, name: name.text, options: options.text, cover: cover.text, proton: proton.value })
+                const id = Library.saveOwn(root.gameId, { path: file.text, name: name.text, options: options.text, cover: cover.text, proton: proton.value, console: Library.isWindowsProgram(file.text) ? "" : console_.current ?? "" })
                 if (id === "") return // the reason is in a message
                 root.close()
                 root.saved(id, root.gameId === "")

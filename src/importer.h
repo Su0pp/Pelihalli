@@ -25,6 +25,9 @@ struct Found
 
 QList<Found> find();
 
+// Where a path that a sandboxed program knows really leads
+QString realPath(const QString &path);
+
 // Public for the tests
 // The Windows folder in what another launcher calls one; empty when it isn't usable with Proton.
 QString usablePrefix(const QString &path);

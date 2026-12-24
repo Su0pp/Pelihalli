@@ -4,6 +4,7 @@
 
 #include <QElapsedTimer>
 #include <QHash>
+#include <QImage>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QQmlEngine>
@@ -22,6 +23,7 @@ class QNetworkReply;
 //  Steam's store   info and official pictures, for Steam games and for own games that are
 //                  also sold there; needs no key
 //  SteamGridDB     pictures made by its users, to choose from; needs the user's key
+//  RetroArch's     covers of console games; needs no key
 //  IGDB            info for games Steam doesn't have; needs the user's Twitch app keys
 //
 // Info is kept in the library file and pictures in ~/.local/share/pelihalli/art, so each
@@ -96,6 +98,11 @@ public:
     static QString plainName(const QString &name); // for comparing: "Portal™ 2" → "portal2"
     static QJsonObject parseSteam(const QByteArray &json, const QString &appId);
     static QJsonObject parseIgdb(const QJsonObject &game);
+    static QImage portrait(const QImage &box); // a box of any shape as a cover
+    // Names of covers by the title in them, and the one that's for the game in `file`
+    using Boxes = QHash<QString, QStringList>;
+    static Boxes boxes(const QStringList &names);
+    static QString boxName(const Boxes &boxes, const QString &file);
     static int richness(const QJsonObject &info);
 
 signals:
@@ -144,8 +151,13 @@ private:
     // What the game's own store has: Epic and GOG games come with addresses of pictures
     static QString storePicture(const Game &game, const QString &kind);
     static QJsonObject storeInfo(const Game &game);
+    // For console games: SteamGridDB when there's a key, then RetroArch's covers, then IGDB's
+    void consoleCover(const QString &id);
+    void boxCover(const QString &id);
+    void boxNames(const QString &console, const std::function<void(const Boxes &)> &done);
+    static QString searchName(const Game &game);
     void firstFromGrid(const QString &id, const QString &kind);
-    void download(const QString &id, const QString &kind, const QString &url, bool chosen);
+    void download(const QString &id, const QString &kind, const QString &url, bool chosen, bool box = false);
     void nextDownload();
     bool keep(const QString &id, const QString &kind, const QByteArray &data, const QString &from, bool chosen);
     static QString folderOf(const QString &id);
@@ -172,7 +184,10 @@ private:
     bool m_tagsBusy = false;
     QElapsedTimer m_lastStore;
 
-    struct Download { QString id, kind, url; bool chosen; };
+    QHash<QString, Boxes> m_boxes; // by console
+    QHash<QString, QList<std::function<void(const Boxes &)>>> m_boxesAsked;
+
+    struct Download { QString id, kind, url; bool chosen, box; };
     QList<Download> m_downloads;
     int m_downloading = 0;
 

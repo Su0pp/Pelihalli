@@ -112,7 +112,8 @@ QVariant GameModel::data(const QModelIndex &index, int role) const
 
 QString GameModel::keyOf(const Game &g) const
 {
-    if (g.merge == "-"_L1 || g.isLauncher() || (g.absent && !g.installed))
+    // A console's version of a game isn't the PC's, so those are only taken together by hand
+    if (g.merge == "-"_L1 || (g.emulated() && g.merge.isEmpty()) || g.isLauncher() || (g.absent && !g.installed))
         return {};
     if (!g.merge.isEmpty())
         return u'!' + g.merge;
@@ -142,7 +143,7 @@ const QStringList *GameModel::group(const QString &id) const
 
 QStringList GameModel::copies(const QString &id) const
 {
-    static const QStringList order{ u"steam"_s, u"gog"_s, u"epic"_s, u"ea"_s, u"ubisoft"_s, u"battlenet"_s, u"own"_s };
+    static const QStringList order{ u"steam"_s, u"gog"_s, u"epic"_s, u"ea"_s, u"ubisoft"_s, u"battlenet"_s, u"own"_s, u"rom"_s };
     const QStringList *ids = group(id);
     if (!ids)
         return { id };
@@ -372,10 +373,10 @@ bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const
     // One and the same copy has to be from there and installed
     const bool installed = m_view == "installed"_L1;
     // A favourite is the game, so it's listed with the store it's played from
-    if (m_view == "favorites"_L1 && !m_source.isEmpty() && i.data(GameModel::SourceRole).toString() != m_source)
+    if (m_view == "favorites"_L1 && !m_source.isEmpty() && !model->find(id)->isFrom(m_source))
         return false;
     if ((installed || !m_source.isEmpty())
-        && !any([&](const Game &g) { return (!installed || g.installed) && (m_source.isEmpty() || g.source == m_source); }))
+        && !any([&](const Game &g) { return (!installed || g.installed) && (m_source.isEmpty() || g.isFrom(m_source)); }))
         return false;
     if (m_limited && !any([this](const Game &g) { return m_within.contains(g.id); }))
         return false;
@@ -550,6 +551,7 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(this, &Library::revisionChanged, this, ready);
     connect(&m_stores, &Stores::edited, this, &Library::update);
     connect(&m_stores, &Stores::listed, this, &Library::mergeStore);
+    connect(&m_emulators, &Emulators::found, this, &Library::mergeEmulated);
 
     m_rescanTimer.setSingleShot(true);
     m_rescanTimer.setInterval(3000);
@@ -580,7 +582,7 @@ QVariantMap Library::get(const QString &id, int) const
     bool favorite = false;
     for (const QString &c : m_model.copies(id)) {
         const Game &copy = *m_model.find(c);
-        copies << QVariantMap{ { u"id"_s, c }, { u"source"_s, copy.source }, { u"name"_s, copy.name }, { u"installed"_s, copy.installed }, { u"preferred"_s, copy.preferred } };
+        copies << QVariantMap{ { u"id"_s, c }, { u"source"_s, copy.source }, { u"platform"_s, copy.platform }, { u"name"_s, copy.name }, { u"installed"_s, copy.installed }, { u"preferred"_s, copy.preferred } };
         played += copy.playtime;
         last = std::max(last, copy.lastPlayed);
         favorite = favorite || copy.favorite;
@@ -592,7 +594,7 @@ QVariantMap Library::get(const QString &id, int) const
              { u"playtime"_s, played }, { u"lastPlayed"_s, last }, { u"favorite"_s, favorite }, { u"copies"_s, copies }, { u"apart"_s, g->merge == "-"_L1 }, { u"status"_s, m_model.status(id) },
              { u"extras"_s, Extras::parse(g->extras) },
              { u"hidden"_s, g->hidden }, { u"kind"_s, g->kind }, { u"proton"_s, runner ? runner->proton : g->proton }, { u"launcher"_s, g->isLauncher() },
-             { u"windows"_s, isWindowsGame(*g) }, { u"platform"_s, g->platform }, { u"update"_s, g->hasUpdate() },
+             { u"windows"_s, isWindowsGame(*g) }, { u"platform"_s, g->platform }, { u"emulated"_s, g->emulated() }, { u"update"_s, g->hasUpdate() },
              { u"platforms"_s, detailsOf(*g).value("platforms"_L1).toArray().toVariantList() },
              { u"partial"_s, g->fromStore() && !g->installed && !g->path.isEmpty() && QFileInfo(g->path).isDir() },
              { u"prefix"_s, g->prefix }, { u"gridId"_s, g->gridId }, { u"gridName"_s, g->gridName },
@@ -601,7 +603,7 @@ QVariantMap Library::get(const QString &id, int) const
 
 bool Library::hasSource(const QString &source, int) const
 {
-    return std::any_of(m_model.games().cbegin(), m_model.games().cend(), [&](const Game &g) { return g.source == source && !g.isLauncher() && (!g.absent || g.installed); });
+    return std::any_of(m_model.games().cbegin(), m_model.games().cend(), [&](const Game &g) { return g.isFrom(source) && !g.isLauncher() && (!g.absent || g.installed); });
 }
 
 QStringList Library::withUpdates(int) const
@@ -914,6 +916,7 @@ void Library::mergeOwned(const QList<Game> &owned)
 
 void Library::rescan()
 {
+    m_emulators.scan();
     if (m_scanning) {
         m_scanAgain = true;
         return;
@@ -1155,7 +1158,7 @@ bool Library::isWindowsGame(const Game &g)
 {
     if (g.fromLauncher())
         return g.isLauncher() || g.installed;
-    return g.fromStore() ? g.platform == "windows"_L1 && (g.installed || !g.path.isEmpty()) : g.source == "own"_L1 && isWindowsProgram(g.path);
+    return g.fromStore() ? g.platform == "windows"_L1 && (g.installed || !g.path.isEmpty()) : g.source == "own"_L1 && !g.emulated() && isWindowsProgram(g.path);
 }
 
 bool Library::isWindowsProgram(const QString &path)
@@ -1245,6 +1248,12 @@ QString Library::play(const QString &id)
         return fail(tr("%1 isn't there any more.").arg(g.path));
     const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QProcessEnvironment env = gameEnvironment(token);
+    if (g.emulated()) {
+        const Emulators::Start how = m_emulators.start(g.platform, g.path, g.proton);
+        if (!how.error.isEmpty())
+            return fail(how.error);
+        return start(g, token, how.command, file.absolutePath(), env, how.flatpak) ? QString() : u"error"_s;
+    }
     QStringList cmd;
     if (isWindowsProgram(g.path)) {
         const QString umu = prepareWindows(g, env);
@@ -1393,19 +1402,23 @@ void Library::stopPreparing(const QString &id)
     emit revisionChanged();
 }
 
-bool Library::start(const Game &g, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &environment)
+bool Library::start(const Game &g, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &environment, bool flatpak)
 {
     const QString id = g.id;
+    QVariantMap defaults = m_extras;
+    if (g.emulated()) // they keep the console's own speed, which a limit for all games would upset
+        defaults.remove(u"fps"_s);
     // The launchers are left alone: the switches are for games
     const Extras::Wrap extras = g.isLauncher() ? Extras::Wrap()
-        : Extras::wrap(Extras::together(m_extras, Extras::parse(g.extras)), Extras::tools(), screenSize(), isWindowsGame(g));
+        : Extras::wrap(Extras::together(defaults, Extras::parse(g.extras)), Extras::tools(), screenSize(), isWindowsGame(g) || flatpak);
     const QStringList cmd = extras.before + command;
     QProcessEnvironment env = environment;
     for (const auto &[key, value] : extras.env)
         env.insert(key, value);
     QProcess p;
     p.setProgram(u"/bin/sh"_s);
-    p.setArguments({ u"-c"_s, Processes::shellCommand(g.options, cmd) });
+    // The shell stays around a Flatpak: it can always be seen from here, whatever the sandbox hides
+    p.setArguments({ u"-c"_s, Processes::shellCommand(g.options, cmd) + (flatpak ? "\nexit $?"_L1 : ""_L1) });
     p.setWorkingDirectory(workdir);
     p.setProcessEnvironment(env);
     p.setStandardInputFile(QProcess::nullDevice());
@@ -1443,6 +1456,48 @@ bool Library::makeExecutable(const QString &id)
     return false;
 }
 
+void Library::mergeEmulated(const QList<Game> &games)
+{
+    QList<Game> out;
+    QSet<QString> seen;
+    for (Game g : games) {
+        seen.insert(g.id);
+        if (const Game *old = m_model.find(g.id)) {
+            Game next = merged(*old, g);
+            next.options = old->options;
+            next.gridId = old->gridId;
+            next.gridName = old->gridName;
+            out << next;
+        } else {
+            g.added = nowSecs();
+            out << g;
+        }
+    }
+    for (const Game &g : m_model.games()) {
+        if (g.source != "rom"_L1 || seen.contains(g.id))
+            continue;
+        Game next = g; // its playtime is kept for when it's back
+        next.installed = false;
+        next.absent = true;
+        out << next;
+    }
+    put(out);
+    m_online.fillIn();
+}
+
+QVariantList Library::consoles(int) const
+{
+    QSet<QString> here;
+    for (const Game &g : m_model.games())
+        if (g.emulated() && (!g.absent || g.installed))
+            here.insert(g.platform);
+    QVariantList out;
+    for (const Emulators::Console &c : Emulators::consoles())
+        if (here.contains(c.id))
+            out << QVariantMap{ { u"id"_s, c.id }, { u"name"_s, c.name } };
+    return out;
+}
+
 void Library::stop(const QString &id)
 {
     if (const QString token = m_preparing.value(id); !token.isEmpty()) {
@@ -1462,8 +1517,17 @@ void Library::stop(const QString &id)
         return;
     // Looked up now rather than from the last poll, so a reused process id is never hit
     const Processes::Running running = Processes::scan();
-    const QList<qint64> pids = launched ? running.in(g->path) : running.tokens.value(m_sessions.value(id).token);
+    QList<qint64> pids = launched ? running.in(g->path) : running.tokens.value(m_sessions.value(id).token);
     const bool again = m_model.state(id) == "stopping"_L1;
+    if (g && g->emulated() && !again) {
+        // The shell and the sandbox around it would take the emulator down with them, before it
+        // could save. They end by themselves once it's gone.
+        static const QStringList around{ u"sh"_s, u"bash"_s, u"dash"_s, u"busybox"_s, u"bwrap"_s, u"flatpak"_s, u"flatpak-bwrap"_s, u"xdg-dbus-proxy"_s, u"flatpak-dbus-proxy"_s };
+        QList<qint64> inner = pids;
+        inner.removeIf([](qint64 pid) { return around.contains(QFile::symLinkTarget(u"/proc/%1/exe"_s.arg(pid)).section(u'/', -1)); });
+        if (!inner.isEmpty())
+            pids = inner;
+    }
     for (qint64 pid : pids)
         ::kill(pid_t(pid), again ? SIGKILL : SIGTERM);
     m_model.setState(id, u"stopping"_s);
@@ -1860,14 +1924,20 @@ QString Library::saveOwn(const QString &id, const QVariantMap &fields)
     }
     g.path = QFileInfo(path).absoluteFilePath();
     g.name = fields.value(u"name"_s).toString().trimmed();
+    if (fields.contains(u"console"_s)) {
+        const QString console = fields.value(u"console"_s).toString();
+        if (console != g.platform)
+            g.proton.clear(); // that was a Proton version, or another console's emulator
+        g.platform = console;
+    }
     if (g.name.isEmpty())
-        g.name = nameFromPath(g.path);
+        g.name = g.emulated() ? Emulators::cleanName(g.path) : nameFromPath(g.path);
     g.options = fields.value(u"options"_s).toString().trimmed();
     QString cover = fields.value(u"cover"_s).toString().trimmed();
     if (cover.startsWith("file://"_L1))
         cover = QUrl(cover).toLocalFile();
     g.cover = cover;
-    if (fields.contains(u"proton"_s))
+    if (fields.contains(u"proton"_s) && !g.emulated())
         g.proton = fields.value(u"proton"_s).toString();
     g.installed = true;
     update(g);
@@ -2011,7 +2081,7 @@ void Library::openFolder(const QString &id)
     if (!g)
         return;
     QString dir;
-    if (g->source == "own"_L1 || g->isLauncher()) {
+    if (g->source == "own"_L1 || g->emulated() || g->isLauncher()) {
         dir = QFileInfo(g->path).absolutePath();
     } else if (g->fromStore() || g->fromLauncher()) {
         dir = g->path;

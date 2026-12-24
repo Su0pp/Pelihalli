@@ -28,6 +28,7 @@ controller, a keyboard or a mouse.
   and logos Steam has already downloaded, and any artwork you've set yourself in Steam
 - Steam games you own but haven't installed, with your own Steam Web API key
 - Your own games: programs, scripts, AppImages and Windows `.exe` files
+- Games for consoles, from folders you choose, each started in its emulator
 - Your Epic Games and GOG games
 - Games from the EA app, Ubisoft Connect and Battle.net, run through those with Proton
 - Games already installed with Epic's own launcher for Linux, Heroic, Legendary, Rare, Lutris or
@@ -116,6 +117,7 @@ Optional, at run time:
 | `steam` | Steam games |
 | `python` 3.10 or newer | Epic Games and GOG |
 | `umu-launcher` | Windows games that aren't from Steam |
+| An emulator | Games for consoles; see [Emulators](#emulators) |
 | `mangohud`, `gamemode`, `gamescope` | Their switches |
 | `qt6-svg` | The window icon |
 | `qt6-imageformats` | WebP covers |
@@ -210,6 +212,43 @@ me* leaves out finished and dropped games.
 When a game starts, Pelihalli tells NewShell (0.51 or newer) which program it is. NewShell keeps game mode
 on until that program has closed, also if Pelihalli is closed first. It can be turned off in Settings,
 under *Playing*.
+
+### Emulators
+
+*Add game*, *Folders for emulators…* adds folders of games. Choose one console's folder, or one that holds a
+folder for each console; the consoles are recognised by the folders' names or by what's in them, and can be
+corrected before adding. A folder with games for *Several consoles* works too: each file is judged by itself.
+The folders your emulators already use, or last opened a game from, are offered right away, and so are
+folders next to them that are named after an emulator or a console. Some files, such
+as `.chd`, don't say which console they're for, unless they're in a folder named after it.
+The files are only read, and new ones show up by themselves. A single game can also be added with *A
+game's file…*. Pelihalli doesn't come with games, or with the system files that some consoles need.
+
+| Emulator | For | Flatpak |
+| --- | --- | --- |
+| Dolphin | GameCube, Wii | `org.DolphinEmu.dolphin-emu` |
+| Eden | Nintendo Switch | `dev.eden_emu.eden` |
+| melonDS | Nintendo DS | `net.kuribo64.melonDS` |
+| mGBA | Game Boy, Game Boy Color, Game Boy Advance | `io.mgba.mGBA` |
+| PCSX2 | PlayStation 2 | `net.pcsx2.PCSX2` |
+| PPSSPP | PSP | `org.ppsspp.PPSSPP` |
+| RPCS3 | PlayStation 3 | `net.rpcs3.RPCS3` |
+| RetroArch | NES, Super Nintendo, Nintendo 64, Nintendo 3DS, Virtual Boy, PlayStation, Mega Drive, Mega-CD, 32X, Master System, Game Gear, Saturn, Dreamcast, PC Engine, Neo Geo Pocket, WonderSwan, Atari 2600, 7800 and Lynx, and some of the above | `org.libretro.RetroArch` |
+
+- Each works as a regular program, a Flatpak, or a file you choose, such as an AppImage. Settings, under
+  *Emulators*, says which were found and lets you choose. When both are installed the regular one is used.
+- **Open** in Settings, or in *Emulator…* in a game's menu, starts the emulator by itself, for its settings.
+- **RetroArch** runs a console with a core that you've downloaded in it, under *Online Updater*.
+- **When several can run a console**, choose the usual one in Settings, or one for a single game with
+  *Emulator…* in its menu.
+- **Flatpaks** are let into the folder of the game for as long as it runs. mGBA, melonDS and RetroArch may
+  write there, as they keep saves next to games; the others may only read. Their permissions aren't changed.
+- **Set up controllers** in the emulator itself.
+- **Covers** come from SteamGridDB with a key, and otherwise from RetroArch's collection, which goes by
+  the usual names of files, such as `Name (USA).gba`. Info needs the IGDB keys.
+- **Several discs** are one game when the files say `(Disc 1)`, `(Disc 2)`, or when there's an `.m3u` list.
+- **The frame limit for all games** isn't applied, as it would upset a console's own speed. A game's own
+  launch options can still set one.
 
 ### Epic Games and GOG
 
@@ -309,6 +348,7 @@ All of them are free and are added in Settings.
 | `~/.local/share/pelihalli/saves/` | Copies of saves, made before syncing |
 | `~/.local/share/pelihalli/tools/` | Legendary and gogdl |
 | `~/.local/share/pelihalli/gog/` | What GOG games need for their first start, such as Visual C++ |
+| `~/.cache/pelihalli/covers/` | Names of the covers RetroArch has for each console |
 | `~/.cache/pelihalli/installers/` | Installers of the EA app, Ubisoft Connect and Battle.net |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each game not from Steam, and of its first set-up |
 
@@ -328,6 +368,9 @@ Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else th
 - **A game of theirs stays at “Starting…”:** its launcher probably wants something, such as signing in or
   an update. Look at its window.
 - **The first start takes long:** the Windows components a game needs are set up then, once.
+- **Games for an emulator aren't found:** `pelihalli --emulators` prints where it looked and what was there.
+- **A console game closes right after starting:** start it in the emulator itself once. System files or a first
+  set-up may be missing there.
 - **A store says its sign-in isn't accepted any more:** sign out and in again in Settings.
 - **A game has the wrong info, or none:** choose *Find the game…* in its menu.
 - **A session is missing from your playtime:** when Pelihalli is closed during a game that isn't
@@ -342,7 +385,8 @@ Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else th
 
 With *Look games up online* on, Pelihalli asks Steam's store about your Steam games by number and
 sends the names of your other games to Steam's store. With keys added, it asks SteamGridDB and IGDB
-the same way. Steam's store is also asked which of your Steam entries are soundtracks. The Proton page asks GitHub (and dawn.wine if GitHub fails) for versions.
+the same way. Games for consoles aren't looked up on Steam; their covers come from thumbnails.libretro.com
+when there's no SteamGridDB key. Steam's store is also asked which of your Steam entries are soundtracks. The Proton page asks GitHub (and dawn.wine if GitHub fails) for versions.
 
 Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and
 saves, with your account. For an installed game, its number at the store is sent to umu-launcher's public list

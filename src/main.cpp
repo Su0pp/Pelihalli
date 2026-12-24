@@ -8,6 +8,7 @@
 #include <QWheelEvent>
 
 #include "artprovider.h"
+#include "emulators.h"
 
 using namespace Qt::StringLiterals;
 
@@ -26,7 +27,12 @@ int main(int argc, char *argv[])
     args.addHelpOption();
     args.addVersionOption();
     args.addOption({ u"fullscreen"_s, u"Start in full screen."_s });
+    args.addOption({ u"emulators"_s, u"Print which emulators and games for them are found, and quit."_s });
     args.process(app);
+    if (args.isSet(u"emulators"_s)) {
+        fputs(Emulators().report().toUtf8().constData(), stdout);
+        return 0;
+    }
 
     QQuickStyle::setStyle(u"Basic"_s);
     QQmlApplicationEngine engine;

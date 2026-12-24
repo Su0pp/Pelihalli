@@ -91,8 +91,8 @@ QtObject {
     function antiCheatColor(s) { return ({ supported: green, running: green, planned: yellow, broken: red, denied: red })[s] ?? textMuted }
 
     // Where a game comes from
-    function sourceName(s) { return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", ea: "EA app", ubisoft: "Ubisoft Connect", battlenet: "Battle.net" })[s] ?? qsTr("My own") }
-    function sourceIcon(s) { return ({ steam: Icons.steam, epic: Icons.epic, gog: Icons.gog, ea: Icons.ea, ubisoft: Icons.ubisoft, battlenet: Icons.battlenet })[s] ?? Icons.controller }
+    function sourceName(s) { return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", ea: "EA app", ubisoft: "Ubisoft Connect", battlenet: "Battle.net", rom: qsTr("Emulators") })[s] ?? (s && s.startsWith("rom:") ? Library.emulators.consoleName(s.slice(4)) : qsTr("My own")) }
+    function sourceIcon(s) { return ({ steam: Icons.steam, epic: Icons.epic, gog: Icons.gog, ea: Icons.ea, ubisoft: Icons.ubisoft, battlenet: Icons.battlenet, rom: Icons.handheld })[s] ?? Icons.controller }
     // The EA app and the like: their games run through them
     function isLauncher(s) { return s === "ea" || s === "ubisoft" || s === "battlenet" }
     // A picture from the disk as it is; art() crops to fill

@@ -120,6 +120,7 @@ Window {
     function openMenu(id, item, x, y) {
         const g = Library.get(id)
         const own = g.source === "own", store = g.source === "epic" || g.source === "gog", through = Theme.isLauncher(g.source)
+        const emulator = g.emulated ? [{ text: qsTr("Emulator…"), icon: Icons.chip, action: "emulator" }] : []
         const job = Library.stores.jobs[id], idle = !g.state && !job
         menu.gameId = id
         menu.anchor = { item: item, x: x, y: y }
@@ -148,7 +149,10 @@ Window {
                      : through ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
                         { text: qsTr("Open %1").arg(Theme.sourceName(g.source)), icon: Theme.sourceIcon(g.source), action: "openLauncher" },
                         { text: qsTr("Find the game…"), icon: Icons.search, action: "match" }])
-                     : own ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
+                     : g.source === "rom" ? emulator.concat([
+                        { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" },
+                        { text: qsTr("Find the game…"), icon: Icons.search, action: "match" }])
+                     : own ? emulator.concat(g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
                         { text: qsTr("Find the game…"), icon: Icons.search, action: "match" },
                         { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" },
                         { text: qsTr("Edit"), icon: Icons.pencil, action: "edit" }, { separator: true },
@@ -219,7 +223,7 @@ Window {
                 onCollectionMenu: (item, x, y) => win.collectionMenu(win.collection, item, x, y)
                 onOpenGame: id => gamePage.show(id)
                 onGameMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
-                onAddGame: gameDialog.edit("")
+                onAddGame: item => addMenu.openAt(item, item.width - addMenu.width, item.height + 8)
             }
             CollectionsPage {
                 id: collections
@@ -236,6 +240,9 @@ Window {
                 visible: win.page === 6
                 onSetUpPad: padSetup.begin()
                 onFindInstalled: importDialog.ask()
+                picker: files
+                onAddFolders: consoleFolders.ask()
+                onFailed: m => snackbar.show(m)
                 onSignIn: store => signIn.begin(store)
                 onSetUpLauncher: source => win.setUpLauncher(source)
                 onListGames: source => ownedDialog.begin(source)
@@ -346,6 +353,16 @@ Window {
                         { text: qsTr("Open the C: drive"), icon: Icons.folder, action: "prefix" }])
                 submenu.openAt(anchor.item, anchor.x, anchor.y)
                 break
+            case "emulator": {
+                const all = Library.emulators.choices(g.platform), usual = all.find(e => e.id === Library.emulators.choice(g.platform))
+                submenu.items = [{ header: qsTr("Runs with") }].concat(all.length === 0 ? [{ text: qsTr("No emulator found"), enabled: false }]
+                    : [{ text: qsTr("Default (%1)").arg(usual.name), icon: all.some(e => e.id === g.proton) ? "" : Icons.check, action: "proton:" }]
+                        .concat(all.map(e => ({ text: e.name, icon: g.proton === e.id ? Icons.check : "", action: "proton:" + e.id })))
+                        .concat([{ separator: true }, { text: qsTr("Open %1 for its settings").arg((all.find(e => e.id === g.proton) ?? usual).name.split(",")[0]), icon: Icons.open,
+                                   action: "openEmulator:" + (all.find(e => e.id === g.proton) ?? usual).id }]))
+                submenu.openAt(anchor.item, anchor.x, anchor.y)
+                break
+            }
             case "art": artDialog.choose(id); break
             case "backlog": win.openStatus(id, anchor.item, anchor.x, anchor.y); break
             case "collections":
@@ -395,6 +412,9 @@ Window {
             else if (action === "separate" || action.startsWith("prefer:")) {
                 if (action === "separate") Library.separate(id); else Library.prefer(id, action.slice(7))
                 if (gamePage.shown) gamePage.gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() }
+            } else if (action.startsWith("openEmulator:")) {
+                const e = Library.emulators.open(action.slice(13))
+                if (e) snackbar.show(e)
             } else if (action.startsWith("proton:")) Library.setProton(id, action.slice(7))
             else if (action === "run") files.pick(qsTr("Choose a program to run"), [], Library.get(id).path, p => Library.runInPrefix(id, p))
             else if (action === "components") components.ask(id)
@@ -432,6 +452,15 @@ Window {
     SignInDialog { id: signIn }
     InstallDialog { id: installDialog; picker: files }
     ImportDialog { id: importDialog; picker: files }
+    ConsoleFoldersDialog { id: consoleFolders; picker: files; onAdded: n => snackbar.show(n === 1 ? qsTr("1 game is being added") : qsTr("%1 games are being added").arg(n)) }
+    ContextMenu {
+        id: addMenu
+        width: 280
+        items: [{ text: qsTr("A game's file…"), icon: Icons.controller, action: "file" },
+                { text: qsTr("Folders for emulators…"), icon: Icons.handheld, action: "emulators" },
+                { text: qsTr("From other launchers…"), icon: Icons.search, action: "launchers" }]
+        onTriggered: a => a === "file" ? gameDialog.edit("") : a === "emulators" ? consoleFolders.ask() : importDialog.ask()
+    }
     OwnedDialog { id: ownedDialog }
     OptionsDialog { id: optionsDialog; onCopied: snackbar.show(qsTr("Copied. Paste it in the game's properties in Steam.")) }
     SurpriseDialog { id: surpriseDialog; onChosen: id => gamePage.show(id) }

@@ -838,6 +838,268 @@ last: 'wrapped
         QVERIFY(!game(lib, u"steam:999999"_s));
     }
 
+    void emulators()
+    {
+        QTemporaryDir dir;
+        const QString roms = dir.path() + "/Games"_L1;
+        // Names
+        QCOMPARE(Emulators::cleanName(u"Legend of Zelda, The - The Minish Cap (USA) (En,Fr) [!].gba"_s), u"The Legend of Zelda - The Minish Cap"_s);
+        QCOMPARE(Emulators::cleanName(u"/x/Super Mario Bros. 3 (Europe) (Rev 1).nes"_s), u"Super Mario Bros. 3"_s);
+        QCOMPARE(Emulators::cleanName(u"advance_wars.gba"_s), u"advance wars"_s);
+        QCOMPARE(Emulators::cleanName(u"(untitled).gb"_s), u"(untitled)"_s);
+
+        // One console's folder: the others that share an emulator, versions, discs, add-ons
+        write(roms + "/gba/Minish Cap, The (USA).gba"_L1, "x");
+        write(roms + "/gba/Tetris DX (World).gbc"_L1, "x");
+        write(roms + "/gba/Golden Sun (USA).gba"_L1, "x");
+        write(roms + "/gba/Golden Sun (Spain).gba"_L1, "x");
+        write(roms + "/gba/Golden Sun (USA).sav"_L1, "x");
+        write(roms + "/PlayStation/Riven (Disc 1)/Riven (Disc 1).cue"_L1, "x");
+        write(roms + "/PlayStation/Riven (Disc 2)/Riven (Disc 2).cue"_L1, "x");
+        write(roms + "/PlayStation/Chrono (Disc 1).chd"_L1, "x");
+        write(roms + "/PlayStation/Chrono (Disc 2).chd"_L1, "x");
+        write(roms + "/PlayStation/Chrono.m3u"_L1, "Chrono (Disc 1).chd\nChrono (Disc 2).chd\n");
+        write(roms + "/switch/Lantern [0100ABCD12340000][v0].nsp"_L1, "x");
+        write(roms + "/switch/Lantern [0100ABCD12340800][v65536].nsp"_L1, "x");
+        write(roms + "/switch/Lantern Extra [0100ABCD12341001][v0].nsp"_L1, "x");
+        write(roms + "/switch/Harbour (Update).nsp"_L1, "x");
+        write(roms + "/switch/Harbour.nsp"_L1, "x");
+        write(roms + "/notes/readme.txt"_L1, "x");
+        const auto names = [&](const QString &folder, const QString &console) {
+            QStringList out;
+            for (const Game &g : Emulators::gamesIn({ roms + folder, console }))
+                out << g.platform + u':' + g.name;
+            out.sort();
+            return out;
+        };
+        QCOMPARE(names(u"/gba"_s, u"gba"_s), (QStringList{ u"gba:Golden Sun (Spain)"_s, u"gba:Golden Sun (USA)"_s, u"gba:The Minish Cap"_s, u"gbc:Tetris DX"_s }));
+        QCOMPARE(names(u"/PlayStation"_s, u"psx"_s), (QStringList{ u"psx:Chrono"_s, u"psx:Riven"_s }));
+        QCOMPARE(names(u"/switch"_s, u"switch"_s), (QStringList{ u"switch:Harbour"_s, u"switch:Lantern"_s }));
+
+        // GameCube and Wii are told apart by the disc
+        QByteArray gc(0x9000, 0), wii(0x9000, 0), psp(0x9000, 0);
+        gc.replace(0x1c, 4, QByteArray::fromHex("c2339f3d"));
+        wii.replace(0x18, 4, QByteArray::fromHex("5d1c9ea3"));
+        psp.replace(0x8000, 16, QByteArray("\1CD001\1\0PSP GAME", 16));
+        write(roms + "/dolphin/Pikmin.iso"_L1, gc);
+        write(roms + "/dolphin/Okami.iso"_L1, wii);
+        write(dir.path() + "/Daxter.iso"_L1, psp);
+        QCOMPARE(names(u"/dolphin"_s, u"gc"_s), (QStringList{ u"gc:Pikmin"_s, u"wii:Okami"_s }));
+        QCOMPARE(Emulators::consoleOf(dir.path() + "/Daxter.iso"_L1), u"psp"_s);
+        QCOMPARE(Emulators::consoleOf(u"/x/Metroid.nds"_s), u"nds"_s);
+        QCOMPARE(Emulators::consoleOf(u"/x/setup.bin"_s), QString());
+        QCOMPARE(Emulators::consoleOf(u"/x/start.sh"_s), QString());
+
+        // A PlayStation 3 game is a folder, and its name is inside
+        QByteArray sfo("\0PSF\1\1\0\0", 8);
+        const auto le = [](quint32 v, int n) { QByteArray b; for (int i = 0; i < n; ++i) b += char(v >> (8 * i)); return b; };
+        sfo += le(36, 4) + le(42, 4) + le(1, 4) + le(0, 2) + le(0x0204, 2) + le(11, 4) + le(12, 4) + le(0, 4) + QByteArray("TITLE\0Ico and Co\0", 18);
+        QCOMPARE(Emulators::readSfo(sfo).value(u"TITLE"_s), u"Ico and Co"_s);
+        QVERIFY(Emulators::readSfo(sfo.left(30)).isEmpty());
+        write(roms + "/ps3/BLES00001/PS3_GAME/PARAM.SFO"_L1, sfo);
+        write(roms + "/ps3/BLES00001/PS3_GAME/USRDIR/EBOOT.BIN"_L1, "x");
+        QCOMPARE(names(u"/ps3"_s, u"ps3"_s), QStringList{ u"ps3:Ico and Co"_s });
+
+        // Folders are recognised by their names, or by what's in them
+        QStringList seen;
+        for (const QVariant &v : Emulators::look(roms))
+            seen << v.toMap()[u"console"_s].toString() + v.toMap()[u"count"_s].toString();
+        QCOMPARE(seen, (QStringList{ u"psx2"_s, u"gc2"_s, u"gba4"_s, u"ps31"_s, u"switch2"_s }));
+        write(dir.path() + "/misc/a.nds"_L1, "x");
+        QCOMPARE(Emulators::look(dir.path() + "/misc"_L1).first().toMap()[u"console"_s].toString(), u"nds"_s);
+        QCOMPARE(Emulators::look(roms + "/notes"_L1).first().toMap()[u"console"_s].toString(), QString());
+
+        // One folder for everything, with names that don't say much
+        const QString mix = dir.path() + "/All"_L1;
+        write(mix + "/Metroid.nds"_L1, "x");
+        write(mix + "/Lantern.nsp"_L1, "x");
+        write(mix + "/Kart [Update 3.0 + DLC].xci"_L1, "x");
+        write(mix + "/Daxter.iso"_L1, psp);
+        write(mix + "/Pikmin.iso"_L1, gc);
+        write(mix + "/README.md"_L1, "# Notes");
+        write(mix + "/setup.exe"_L1, "x");
+        write(mix + "/doom.wad"_L1, "IWAD");
+        write(mix + "/Wario.zip"_L1, QByteArray("PK\3\4", 4) + QByteArray(22, 0) + QByteArray("\7\0\0\0", 4) + "War.gba");
+        write(mix + "/My GBC Games/Shantae.gbc"_L1, "x");
+        write(mix + "/ROMs - PlayStation 2/Ico.chd"_L1, "x");
+        write(mix + "/Discs/Mystery.chd"_L1, "x");
+        QCOMPARE(names(u"/../All"_s, u"several"_s), (QStringList{ u"gba:Wario"_s, u"gbc:Shantae"_s, u"gc:Pikmin"_s, u"nds:Metroid"_s, u"ps2:Ico"_s, u"psp:Daxter"_s, u"switch:Kart"_s, u"switch:Lantern"_s }));
+        QStringList rows;
+        for (const QVariant &v : Emulators::look(mix)) {
+            const QVariantMap m = v.toMap();
+            rows << m[u"path"_s].toString().mid(mix.size()) + u'|' + m[u"console"_s].toString() + u'|' + m[u"count"_s].toString() + u'|' + m[u"unknown"_s].toString();
+        }
+        QCOMPARE(rows, (QStringList{ u"/My GBC Games|gbc|1|0"_s, u"/ROMs - PlayStation 2|ps2|1|0"_s, u"|several|6|0"_s, u"/Discs||0|1"_s }));
+        // A folder that has a console of its own isn't guessed at
+        for (const Game &g : Emulators::gamesIn({ mix, u"several"_s }, { mix + "/ROMs - PlayStation 2"_L1 }))
+            QVERIFY(g.platform != "ps2"_L1);
+
+        // What the emulators remember, sandboxed or not
+        {
+            const QString var = QDir::homePath() + "/.var/app/"_L1;
+            const QString shared = dir.path() + "/Shared"_L1;
+            write(shared + "/Pikmin.iso"_L1, gc);
+            write(shared + "/Daxter.iso"_L1, psp);
+            write(shared + "/Riven.nds"_L1, "x");
+            write(var + "org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini"_L1, "[General]\nISOPaths = 1\nISOPath0 = " + shared.toUtf8() + "\n");
+            write(var + "org.ppsspp.PPSSPP/config/ppsspp/PSP/SYSTEM/ppsspp.ini"_L1, "[General]\nCurrentDirectory = " + QDir::homePath().toUtf8() + "\n[Recent]\nMaxRecent = 60\nFileName0 = " + shared.toUtf8() + "/Daxter.iso\n");
+            write(var + "net.kuribo64.melonDS/config/melonDS/melonDS.toml"_L1, "LastROMFolder = \"" + (roms + "/x"_L1).toUtf8() + "\"\nRecentROM = [\"" + dir.path().toUtf8() + "/misc2/a.nds\", \"" + dir.path().toUtf8() + "/misc2/b.7z|b.nds\"]\n");
+            write(dir.path() + "/misc2/a.nds"_L1, "x");
+            write(var + "dev.eden_emu.eden/config/eden/qt-config.ini"_L1, "[UI]\nPaths\\gamedirs\\1\\path=SDMC\nPaths\\gamedirs\\4\\path\\default=false\nPaths\\gamedirs\\4\\path=" + roms.toUtf8() + "/switch\n");
+            write(var + "io.mgba.mGBA/config/mgba/config.ini"_L1, "[ports.qt]\nlastDirectory=/not/there\n");
+            {
+                QSettings mru(var + "io.mgba.mGBA/config/mgba/qt.ini"_L1, QSettings::IniFormat);
+                mru.setValue(u"mru/0"_s, roms + "/gba/Golden Sun (USA).gba"_L1);
+            }
+            write(var + "org.libretro.RetroArch/config/retroarch/playlists/Sony - PlayStation.lpl"_L1, "{\"items\":[{\"path\":\"" + roms.toUtf8() + "/PlayStation/Chrono (Disc 1).chd\"}]}");
+            Emulators e;
+            QStringList offered;
+            for (const QVariant &v : e.suggestions())
+                offered << v.toMap()[u"path"_s].toString().mid(dir.path().size()) + u'|' + v.toMap()[u"console"_s].toString() + v.toMap()[u"count"_s].toString();
+            offered.sort();
+            QCOMPARE(offered, (QStringList{ u"/Games/PlayStation|psx2"_s, u"/Games/dolphin|gc2"_s, u"/Games/gba|gba4"_s, u"/Games/ps3|ps31"_s, u"/Games/switch|switch2"_s, u"/Shared|several3"_s, u"/misc2|nds1"_s }));
+            QVERIFY(e.report().contains("/misc2"_L1));
+            // As it is on some computers: nothing in Dolphin's own list, its folder next to another's
+            write(var + "org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini"_L1, "[General]\nRecursiveISOPaths = False\n");
+            write(dir.path() + "/side/PCSX2/Ico.iso"_L1, "x");
+            write(dir.path() + "/side/Dolphin/Pikmin.rvz"_L1, "x");
+            write(dir.path() + "/side/Holiday photos/a.iso"_L1, "x");
+            write(var + "net.pcsx2.PCSX2/config/PCSX2/inis/PCSX2.ini"_L1, "[GameList]\nRecursivePaths = " + dir.path().toUtf8() + "/side/PCSX2\n");
+            const auto has = [&e, &dir](const QString &path) {
+                for (const QVariant &v : e.suggestions())
+                    if (v.toMap()[u"path"_s].toString() == dir.path() + path)
+                        return v.toMap()[u"count"_s].toInt();
+                return 0;
+            };
+            QCOMPARE(has(u"/side/Dolphin"_s), 1);
+            QCOMPARE(has(u"/side/Holiday photos"_s), 0);
+            // Games opened by hand, and the list Dolphin keeps of what it has seen
+            write(dir.path() + "/by hand/Okami.iso"_L1, wii);
+            write(dir.path() + "/seen/Tin.wbfs"_L1, "x");
+            {
+                QSettings qt(var + "org.DolphinEmu.dolphin-emu/config/dolphin-emu/Qt.ini"_L1, QSettings::IniFormat);
+                qt.setValue(u"mainwindow/lastdir"_s, dir.path() + "/by hand"_L1);
+            }
+            const QByteArray at = dir.path().toUtf8() + "/seen/Tin.wbfs";
+            write(var + "org.DolphinEmu.dolphin-emu/cache/dolphin-emu/gamelist.cache"_L1, QByteArray("\x1b\0\0\0\1", 5) + char(at.size()) + QByteArray(3, 0) + at + QByteArray("\x08\0\0\0Tin.wbfs\xff\xfe", 14));
+            QCOMPARE(has(u"/by hand"_s), 1);
+            QCOMPARE(has(u"/seen"_s), 1);
+            QDir(dir.path() + "/side"_L1).removeRecursively();
+            QDir(dir.path() + "/by hand"_L1).removeRecursively();
+            QDir(dir.path() + "/seen"_L1).removeRecursively();
+            write(var + "org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini"_L1, "[General]\nISOPaths = 1\nISOPath0 = " + shared.toUtf8() + "\n");
+
+            // Added for one console, it's still offered for the others
+            e.add({ QVariantMap{ { u"path"_s, shared }, { u"console"_s, u"gc"_s } } });
+            QCOMPARE(e.suggestions().size(), 7);
+            e.add({ QVariantMap{ { u"path"_s, shared }, { u"console"_s, u"several"_s } } });
+            QCOMPARE(e.suggestions().size(), 6);
+            QCOMPARE(e.folders().size(), 1);
+            QTRY_VERIFY(!e.scanning());
+            QSettings().clear();
+            QDir(QDir::homePath() + "/.var"_L1).removeRecursively();
+        }
+
+        // Covers
+        const auto boxes = Online::boxes({ u"Minish Cap, The (Japan)"_s, u"Minish Cap, The (USA)"_s, u"Minish Cap, The (USA) (Beta)"_s, u"Lilo _ Stitch 2 (Europe)"_s });
+        QCOMPARE(Online::boxName(boxes, u"/x/Minish Cap, The (Japan).gba"_s), u"Minish Cap, The (Japan)"_s);
+        QCOMPARE(Online::boxName(boxes, u"/x/The Minish Cap.gba"_s), u"Minish Cap, The (USA)"_s);
+        QCOMPARE(Online::boxName(boxes, u"/x/Lilo & Stitch 2.gba"_s), u"Lilo _ Stitch 2 (Europe)"_s);
+        QCOMPARE(Online::boxName(boxes, u"/x/Pong.gba"_s), QString());
+        QCOMPARE(Online::portrait(QImage(512, 512, QImage::Format_RGB32)).size(), QSize(600, 900));
+        QCOMPARE(Online::portrait(QImage(400, 600, QImage::Format_RGB32)).size(), QSize(400, 600));
+
+        // Starting
+        const QByteArray path = qgetenv("PATH");
+        const QString bin = dir.path() + "/bin"_L1, flatpaks = dir.path() + "/flatpak"_L1, told = dir.path() + "/told"_L1;
+        const auto program = [&](const QString &file, const QByteArray &text) {
+            write(file, "#!/bin/sh\n" + text);
+            QFile(file).setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        };
+        QDir().mkpath(bin);
+        qputenv("PATH", bin.toUtf8() + ':' + path);
+        qputenv("FLATPAK_USER_DIR", flatpaks.toUtf8());
+        qputenv("FLATPAK_SYSTEM_DIR", (dir.path() + "/none"_L1).toUtf8());
+        const auto back = qScopeGuard([&] {
+            qputenv("PATH", path);
+            qunsetenv("FLATPAK_USER_DIR");
+            qunsetenv("FLATPAK_SYSTEM_DIR");
+            QSettings().clear();
+        });
+        Emulators e;
+        const QString gba = roms + "/gba/Minish Cap, The (USA).gba"_L1;
+        QVERIFY(e.start(u"gba"_s, gba, {}).error.contains("mGBA"_L1));
+        QVERIFY(e.start(u"snes"_s, gba, {}).error.contains("RetroArch, which"_L1));
+        write(flatpaks + "/exports/bin/io.mgba.mGBA"_L1, "x");
+        write(flatpaks + "/exports/bin/net.rpcs3.RPCS3"_L1, "x");
+        write(flatpaks + "/exports/bin/org.libretro.RetroArch"_L1, "x");
+        QCOMPARE(e.choice(u"gba"_s), u"mgba"_s);
+        QCOMPARE(e.start(u"gba"_s, gba, {}).command, (QStringList{ u"flatpak"_s, u"run"_s, "--filesystem="_L1 + roms + "/gba"_L1, u"io.mgba.mGBA"_s, u"-f"_s, gba }));
+        const QString eboot = roms + "/ps3/BLES00001/PS3_GAME/USRDIR/EBOOT.BIN"_L1;
+        QCOMPARE(e.start(u"ps3"_s, eboot, {}).command.value(2), "--filesystem="_L1 + roms + "/ps3/BLES00001:ro"_L1);
+        QVERIFY(e.start(u"snes"_s, gba, {}).error.contains("no core"_L1));
+        const QString core = QDir::homePath() + "/.var/app/org.libretro.RetroArch/config/retroarch/cores/snes9x_libretro.so"_L1;
+        write(core, "x");
+        QCOMPARE(e.start(u"snes"_s, gba, {}).command.mid(3), (QStringList{ u"org.libretro.RetroArch"_s, u"-f"_s, u"-L"_s, core, gba }));
+        // A core that isn't known here says itself what it's for
+        const QString cores = QFileInfo(core).path();
+        write(cores + "/newcore_libretro.so"_L1, "x");
+        QCOMPARE(e.choices(u"lynx"_s).size(), 0);
+        write(flatpaks + "/app/org.libretro.RetroArch/current/active/files/share/libretro/info/newcore_libretro.info"_L1, "corename = \"NewCore\"\ndatabase = \"Atari - Lynx|Atari - 7800\"\n");
+        QCOMPARE(e.choices(u"lynx"_s).value(0).toMap()[u"name"_s].toString(), u"RetroArch, NewCore"_s);
+        QCOMPARE(e.choice(u"a7800"_s), u"retroarch:newcore"_s);
+        QCOMPARE(e.choices(u"a2600"_s).size(), 0);
+        QVERIFY(!e.open(u"pcsx2"_s).isEmpty());
+        // The regular program goes first, until the Flatpak is chosen; so can any file be
+        program(bin + "/mgba-qt"_L1, "exit 0\n");
+        QCOMPARE(e.start(u"gba"_s, gba, {}).command, (QStringList{ bin + "/mgba-qt"_L1, u"-f"_s, gba }));
+        e.setWay(u"mgba"_s, bin + "/mgba-qt"_L1);
+        QVERIFY(!e.start(u"gba"_s, gba, {}).flatpak);
+        e.setWay(u"mgba"_s, u"flatpak"_s);
+        QVERIFY(e.start(u"gba"_s, gba, {}).flatpak);
+
+        // In the library, from the folder to the end of a game
+        program(bin + "/flatpak"_L1, "echo \"$@\" > '" + told.toUtf8() + "'\nsleep 30\necho ended >> '" + told.toUtf8() + "'\n");
+        const QString id = Emulators::gamesIn({ roms + "/gba"_L1, u"gba"_s }).last().id;
+        {
+            Library lib;
+            lib.emulators()->add({ QVariantMap{ { u"path"_s, roms + "/gba"_L1 }, { u"console"_s, u"gba"_s } } });
+            QTRY_VERIFY(!lib.get(id).isEmpty());
+            QCOMPARE(lib.get(id)[u"source"_s].toString(), u"rom"_s);
+            QCOMPARE(lib.consoles().size(), 2);
+            GameFilter f;
+            f.setSourceModel(lib.games());
+            f.setSource(u"rom"_s);
+            QCOMPARE(f.count(), 4);
+            f.setSource(u"rom:gbc"_s);
+            QCOMPARE(f.count(), 1);
+            lib.setFavorite(id, true);
+
+            QCOMPARE(lib.play(id), QString());
+            QTRY_VERIFY(QFileInfo::exists(told));
+            lib.stop(id); // the emulator, and not the shell around it
+            QTRY_VERIFY(QFile(told).size() && [&] { QFile t(told); return t.open(QIODevice::ReadOnly) && t.readAll().contains("ended"); }());
+            QTRY_COMPARE_WITH_TIMEOUT(lib.get(id)[u"state"_s].toString(), QString(), 10000);
+
+            // Another place, and it's still the same game
+            QVERIFY(QDir().rename(roms + "/gba"_L1, roms + "/handheld"_L1));
+            lib.emulators()->remove(roms + "/gba"_L1);
+            QTRY_VERIFY(!lib.get(id)[u"installed"_s].toBool());
+            QVERIFY(!lib.hasSource(u"rom"_s));
+            lib.emulators()->add({ QVariantMap{ { u"path"_s, roms + "/handheld"_L1 }, { u"console"_s, u"gba"_s } } });
+            QTRY_VERIFY(lib.get(id)[u"installed"_s].toBool());
+            QVERIFY(lib.get(id)[u"favorite"_s].toBool());
+
+            // A single file, added like any other game
+            const QString own = lib.saveOwn({}, { { u"path"_s, dir.path() + "/misc/a.nds"_L1 }, { u"console"_s, u"nds"_s } });
+            QVERIFY(lib.get(own)[u"emulated"_s].toBool());
+            QCOMPARE(lib.play(own), u"error"_s); // no melonDS here
+            lib.removeOwn(own);
+            lib.emulators()->remove(roms + "/handheld"_L1);
+            QTRY_VERIFY(!lib.get(id)[u"installed"_s].toBool());
+        }
+    }
+
     void ownGame()
     {
         const QString script = m_home.path() + "/My Game's/start.sh"_L1;

@@ -1,6 +1,7 @@
 #include "online.h"
-#include "launchers.h"
 #include "database.h"
+#include "emulators.h"
+#include "launchers.h"
 #include "library.h"
 #include "secrets.h"
 #include "stores.h"
@@ -8,12 +9,17 @@
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
+#include <QPainter>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTextDocumentFragment>
 #include <QUrlQuery>
 
@@ -80,6 +86,7 @@ QString Online::address(const QString &service, const QString &path)
         { u"store"_s, u"https://store.steampowered.com"_s }, { u"steam"_s, u"https://api.steampowered.com"_s },
         { u"cdn"_s, u"https://shared.steamstatic.com/store_item_assets/"_s }, { u"grid"_s, u"https://www.steamgriddb.com/api/v2"_s },
         { u"igdb"_s, u"https://api.igdb.com/v4"_s }, { u"twitch"_s, u"https://id.twitch.tv"_s },
+        { u"boxes"_s, u"https://thumbnails.libretro.com"_s },
         { u"protondb"_s, u"https://www.protondb.com"_s }, { u"anticheat"_s, u"https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/HEAD"_s },
     };
     const QString test = qEnvironmentVariable("PELIHALLI_ONLINE_API");
@@ -281,7 +288,7 @@ void Online::open(const QString &id)
     // Info from before the sources were compared is compared once
     const bool compared = e.chosen || g->source == "steam"_L1 || e.json.isEmpty() || e.json.contains("compared"_L1);
     if (known && compared && (e.chosen || nowSecs() - e.fetched < refreshAfter)) {
-        if (const QString app = steamIdOf(id); !app.isEmpty() || g->fromStore() || g->fromLauncher())
+        if (const QString app = steamIdOf(id); !app.isEmpty() || g->fromStore() || g->fromLauncher() || g->emulated())
             missingPictures(id, app, { u"cover"_s, u"hero"_s, u"logo"_s });
         return;
     }
@@ -303,7 +310,7 @@ void Online::look(const QString &id, const QString &match)
     else if (match.startsWith("igdb:"_L1))
         lookIgdb(id, "where id = " + QByteArray::number(match.mid(5).toLongLong()) + ";");
     else if (const Game *g = m_games->find(id))
-        guess(id, g->name);
+        guess(id, searchName(*g));
 }
 
 // Stores the outcome. Failures aren't kept, so they're tried again next time.
@@ -429,8 +436,10 @@ void Online::guess(const QString &id, const QString &name)
 {
     struct Search { int open = 1; bool failed = false; QJsonObject best, igdb; QString match, app; };
     auto s = std::make_shared<Search>();
-    if (const Game *g = m_games->find(id); g && g->fromStore())
-        s->best = storeInfo(*g);
+    const Game *about = m_games->find(id);
+    const Emulators::Console *console = about && about->emulated() ? Emulators::console(about->platform) : nullptr;
+    if (about && about->fromStore())
+        s->best = storeInfo(*about);
     auto took = [this, id, s](bool reached, const QJsonObject &info, const QString &match) {
         s->failed = s->failed || !reached;
         if (match.startsWith("steam:"_L1))
@@ -455,9 +464,17 @@ void Online::guess(const QString &id, const QString &name)
     };
     const auto same = [name](const QJsonObject &o) { return plainName(o.value("name"_L1).toString()) == plainName(name); };
 
+    // Steam would tell about the PC's version
+    if (console) {
+        if (!hasIgdbKeys()) {
+            took(true, {}, {});
+            return;
+        }
+        s->open = 0;
+    }
     QUrl url(address(u"store"_s, u"/api/storesearch/"_s));
     url.setQuery(QUrlQuery{ { u"term"_s, QString::fromUtf8(QUrl::toPercentEncoding(name)) }, { u"l"_s, u"english"_s }, { u"cc"_s, u"US"_s } });
-    store(url, [this, same, took](int status, const QByteArray &body) {
+    if (!console) store(url, [this, same, took](int status, const QByteArray &body) {
         for (const QJsonValue &v : QJsonDocument::fromJson(body).object().value("items"_L1).toArray()) {
             const QJsonObject o = v.toObject();
             if (o.value("type"_L1).toString(u"app"_s) == "app"_L1 && same(o)) {
@@ -484,12 +501,13 @@ void Online::guess(const QString &id, const QString &name)
             nothing(status == 200);
         });
     };
-    find("search \"" + quoted + "\"; fields name; where version_parent = null; limit 20;", [find, quoted, took](bool reached) {
+    const QByteArray on = console ? " & platforms = (" + console->igdb + ")" : QByteArray();
+    find("search \"" + quoted + "\"; fields name; where version_parent = null" + on + "; limit 20;", [find, quoted, took, on](bool reached) {
         if (!reached) {
             took(false, {}, {});
             return;
         }
-        find("fields name; where name ~ \"" + quoted + "\"; limit 10;", [took](bool again) { took(again, {}, {}); });
+        find("fields name; where name ~ \"" + quoted + "\"" + on + "; limit 10;", [took](bool again) { took(again, {}, {}); });
     });
 }
 
@@ -515,7 +533,7 @@ void Online::saveTags(const QHash<QString, QStringList> &tags)
 void Online::fetchTags()
 {
     const auto wanted = [this](const Game &g) {
-        return g.kind == "game"_L1 && !g.absent && !m_tags.contains(g.id) && !m_tagsAsked.contains(g.id) && (g.source != "own"_L1 || !steamIdOf(g.id).isEmpty());
+        return g.kind == "game"_L1 && !g.absent && !m_tags.contains(g.id) && !m_tagsAsked.contains(g.id) && ((g.source != "own"_L1 && !g.emulated()) || !steamIdOf(g.id).isEmpty());
     };
     if (std::none_of(m_games->games().begin(), m_games->games().end(), wanted))
         return;
@@ -611,6 +629,11 @@ void Online::fillIn()
             }
         } else if (g.isLauncher()) {
             continue;
+        } else if (g.emulated()) { // hundreds as well
+            if (!g.absent && g.art(u"cover"_s).isEmpty() && !m_tried.contains(g.id)) {
+                m_tried.insert(g.id);
+                consoleCover(g.id);
+            }
         } else if (g.fromStore() || (g.fromLauncher() && !g.installed)) { // there may be hundreds, so only covers until one is opened
             if (!g.absent && g.art(u"cover"_s).isEmpty() && !m_tried.contains(g.id)) {
                 m_tried.insert(g.id);
@@ -771,6 +794,8 @@ void Online::missingPictures(const QString &id, const QString &appId, const QStr
     for (const QString &k : kinds)
         if (g && g->art(k).isEmpty())
             need << k;
+    if (g && g->emulated() && need.removeOne(u"cover"_s))
+        consoleCover(id);
     if (need.isEmpty())
         return;
     // The store's own cover fits best. For the rest Steam goes first, as its backgrounds have
@@ -833,7 +858,7 @@ void Online::gridPictures(const QString &id, const QString &kind, int page, cons
                 done(status, o);
         }, m_gridKey.toUtf8());
     };
-    auto byName = [this, name = g->name, ask, done] {
+    auto byName = [this, name = searchName(*g), ask, done] {
         get(QUrl(address(u"grid"_s, "/search/autocomplete/"_L1 + QString::fromLatin1(QUrl::toPercentEncoding(name)))), [name, ask, done](int status, const QByteArray &body) {
             const QJsonArray games = QJsonDocument::fromJson(body).object().value("data"_L1).toArray();
             qint64 pick = games.at(0).toObject().value("id"_L1).toInteger();
@@ -855,6 +880,143 @@ void Online::gridPictures(const QString &id, const QString &kind, int page, cons
         ask("steam/"_L1 + app, byName);
     else
         byName();
+}
+
+// ---- Console games
+
+QString Online::searchName(const Game &g)
+{
+    static const QRegularExpression version(u"\\s*\\([^)]*\\)$"_s); // "Tetris (Europe)"
+    return g.emulated() ? QString(g.name).remove(version) : g.name;
+}
+
+void Online::consoleCover(const QString &id)
+{
+    if (!hasGridKey()) {
+        boxCover(id);
+        return;
+    }
+    gridPictures(id, u"cover"_s, 0, [this, id](int, const QJsonObject &o) {
+        const QString url = o.value("data"_L1).toArray().at(0).toObject().value("url"_L1).toString();
+        if (url.isEmpty())
+            boxCover(id);
+        else if (const Game *g = m_games->find(id); g && g->art(u"cover"_s).isEmpty())
+            download(id, u"cover"_s, url, false);
+    });
+}
+
+Online::Boxes Online::boxes(const QStringList &names)
+{
+    Boxes out;
+    for (const QString &n : names)
+        out[plainName(Emulators::cleanName(n + u'.'))] << n;
+    return out;
+}
+
+// RetroArch's covers go by the names the usual lists of games give the files
+QString Online::boxName(const Boxes &boxes, const QString &file)
+{
+    const QStringList names = boxes.value(plainName(Emulators::cleanName(file)));
+    static const QRegularExpression forbidden(u"[&*/:`<>?\\\\|\"]"_s);
+    const QString whole = QFileInfo(file).completeBaseName().replace(forbidden, u"_"_s);
+    if (names.contains(whole))
+        return whole;
+    QString best;
+    int most = -1;
+    for (const QString &n : names) {
+        int points = n.contains("(USA"_L1) || n.contains("(World"_L1) ? 3 : n.contains("Europe"_L1) ? 2 : 1;
+        if (n.contains("(Beta"_L1) || n.contains("(Demo"_L1) || n.contains("(Proto"_L1) || n.contains("[b"_L1) || n.contains("(Sample"_L1))
+            points = 0;
+        if (points > most) {
+            most = points;
+            best = n;
+        }
+    }
+    return best;
+}
+
+void Online::boxNames(const QString &console, const std::function<void(const Boxes &)> &done)
+{
+    const Emulators::Console *c = Emulators::console(console);
+    if (!c || c->covers.isEmpty() || m_boxes.contains(console)) {
+        done(m_boxes.value(console));
+        return;
+    }
+    const QString file = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/pelihalli/covers/"_L1 + console + ".txt"_L1;
+    const auto read = [file] {
+        QFile f(file);
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).split(u'\n', Qt::SkipEmptyParts) : QStringList();
+    };
+    if (const QFileInfo info(file); info.exists() && info.lastModified().daysTo(QDateTime::currentDateTime()) < 30) {
+        m_boxes.insert(console, boxes(read()));
+        done(m_boxes.value(console));
+        return;
+    }
+    m_boxesAsked[console] << done;
+    if (m_boxesAsked.value(console).size() > 1)
+        return;
+    get(QUrl(address(u"boxes"_s, u'/' + QString::fromLatin1(QUrl::toPercentEncoding(c->covers)) + "/Named_Boxarts/"_L1)), [this, console, file, read](int status, const QByteArray &body) {
+        QStringList names;
+        static const QRegularExpression link(u"href=\"([^\"/?]+)\\.png\""_s);
+        for (auto it = link.globalMatch(QString::fromUtf8(body)); it.hasNext();)
+            names << QUrl::fromPercentEncoding(it.next().captured(1).replace("&amp;"_L1, "&"_L1).toUtf8());
+        if (status == 200 && !names.isEmpty()) {
+            QDir().mkpath(QFileInfo(file).path());
+            QSaveFile f(file);
+            if (f.open(QIODevice::WriteOnly)) {
+                f.write(names.join(u'\n').toUtf8());
+                f.commit();
+            }
+        } else {
+            names = read(); // an old list is better than none
+        }
+        if (!names.isEmpty())
+            m_boxes.insert(console, boxes(names));
+        for (const auto &waiting : m_boxesAsked.take(console))
+            waiting(m_boxes.value(console));
+    });
+}
+
+void Online::boxCover(const QString &id)
+{
+    const Game *g = m_games->find(id);
+    if (!g || !g->art(u"cover"_s).isEmpty())
+        return;
+    boxNames(g->platform, [this, id](const Boxes &names) {
+        const Game *g = m_games->find(id);
+        const Emulators::Console *c = g ? Emulators::console(g->platform) : nullptr;
+        if (!c || !g->art(u"cover"_s).isEmpty())
+            return;
+        // A PlayStation 3 game's file is called the same in all of them
+        QString name = boxName(names, g->platform == "ps3"_L1 ? g->name + u'.' : g->path);
+        if (name.isEmpty())
+            name = boxName(names, g->name + u'.');
+        if (!name.isEmpty())
+            download(id, u"cover"_s, address(u"boxes"_s, u'/' + QString::fromLatin1(QUrl::toPercentEncoding(c->covers)) + "/Named_Boxarts/"_L1
+                                                             + QString::fromLatin1(QUrl::toPercentEncoding(name)) + ".png"_L1), false, true);
+        else if (const Entry e = m_info.value(id); !e.json.isEmpty())
+            igdbPictures(id, e.json);
+    });
+}
+
+QImage Online::portrait(const QImage &box)
+{
+    const QSize size(600, 900);
+    const double shape = double(box.width()) / std::max(1, box.height());
+    if (shape > 0.6 && shape < 0.76) // close enough to be cropped a little
+        return box;
+    // Itself behind it, blurred and darker, as boxes were wide, square and everything between
+    QImage out = box.convertToFormat(QImage::Format_RGB32)
+                     .scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation)
+                     .copy(QRect(QPoint(int(std::max(0.0, size.height() * shape - size.width()) / 2), 0), size))
+                     .scaled(6, 9, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                     .scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    QPainter p(&out);
+    p.fillRect(out.rect(), QColor(26, 27, 38, 130));
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QImage front = box.scaled(size - QSize(48, 48), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    p.drawImage((size.width() - front.width()) / 2, (size.height() - front.height()) / 2, front);
+    return out;
 }
 
 void Online::firstFromGrid(const QString &id, const QString &kind)
@@ -993,12 +1155,12 @@ void Online::resetPicture(const QString &id, const QString &kind)
         missingPictures(id, app, { kind });
 }
 
-void Online::download(const QString &id, const QString &kind, const QString &url, bool chosen)
+void Online::download(const QString &id, const QString &kind, const QString &url, bool chosen, bool box)
 {
     for (const Download &d : std::as_const(m_downloads))
         if (d.id == id && d.kind == kind && d.chosen == chosen)
             return;
-    const Download d{ id, kind, url, chosen };
+    const Download d{ id, kind, url, chosen, box };
     chosen ? m_downloads.prepend(d) : m_downloads.append(d);
     nextDownload();
 }
@@ -1010,7 +1172,16 @@ void Online::nextDownload()
         ++m_downloading;
         get(QUrl(d.url), [this, d](int status, const QByteArray &body) {
             --m_downloading;
-            const bool ok = status == 200 && body.size() <= biggestPicture && keep(d.id, d.kind, body, d.url, d.chosen);
+            QByteArray picture = body;
+            if (d.box && status == 200 && body.size() <= biggestPicture) {
+                if (const QImage image = QImage::fromData(body); !image.isNull()) {
+                    picture.clear();
+                    QBuffer out(&picture);
+                    out.open(QIODevice::WriteOnly);
+                    portrait(image).save(&out, "PNG");
+                }
+            }
+            const bool ok = status == 200 && body.size() <= biggestPicture && keep(d.id, d.kind, picture, d.url, d.chosen);
             if (!ok && d.chosen)
                 emit failed(tr("The picture couldn't be downloaded."));
             nextDownload();

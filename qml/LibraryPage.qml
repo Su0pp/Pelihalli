@@ -7,7 +7,8 @@ Item {
     property string view: "all"
     property string source: "" // "", "own", or any other source
     // The stores there are games from
-    readonly property var sources: ["steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own"].filter(s => Library.hasSource(s, Library.revision))
+    readonly property var sources: ["steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own", "rom"].filter(s => Library.hasSource(s, Library.revision))
+    readonly property var consoles: Library.consoles(Library.revision)
     // One collection instead of a view
     property string collection: ""
     readonly property var about: collection === "" ? null : collection.startsWith("status:") ? { name: Theme.statusName(collection.slice(7)), auto: true, fixed: true } : Library.collections.list.find(c => c.id === collection) ?? null
@@ -17,7 +18,7 @@ Item {
     signal collectionMenu(Item item, real x, real y)
     signal openGame(string id)
     signal gameMenu(string id, Item item, real x, real y)
-    signal addGame()
+    signal addGame(var item)
 
     // The current card is remembered by game, because the order can change under it: a game
     // moves to the front when it's played.
@@ -80,7 +81,7 @@ Item {
             Text {
                 width: parent.width
                 text: Library.scanning && !Library.ready ? qsTr("Looking for games…")
-                    : page.countText(filter.count) + (page.source === "" ? "" : page.source === "own" ? qsTr(", your own") : qsTr(", from %1").arg(Theme.sourceName(page.source)))
+                    : page.countText(filter.count) + (page.source === "" ? "" : page.source === "own" ? qsTr(", your own") : page.source === "rom" ? qsTr(", for emulators") : page.source.startsWith("rom:") ? qsTr(", for %1").arg(Theme.sourceName(page.source)) : qsTr(", from %1").arg(Theme.sourceName(page.source)))
                 color: Theme.textMuted
                 elide: Text.ElideRight
                 font { family: Theme.font; pixelSize: Theme.textSmall }
@@ -113,7 +114,7 @@ Item {
                 onClicked: sortMenu.openAt(sortButton, sortButton.width - sortMenu.width, sortButton.height + 8)
             }
             IconButton { id: dots; visible: !!page.about && !page.about.fixed; icon: Icons.dots; tip: qsTr("More"); onClicked: page.collectionMenu(dots, 0, dots.height + 8) }
-            Button { visible: !page.about; kind: "filled"; icon: Icons.plus; text: qsTr("Add game"); onClicked: page.addGame() }
+            Button { id: addButton; visible: !page.about; kind: "filled"; icon: Icons.plus; text: qsTr("Add game"); onClicked: page.addGame(addButton) }
             Button { visible: !!page.about && !page.about.auto; kind: "filled"; icon: Icons.plus; text: qsTr("Choose games"); onClicked: page.fillCollection() }
         }
     }
@@ -124,8 +125,11 @@ Item {
             .concat([["recent", qsTr("Last played")], ["name", qsTr("Name")], ["playtime", qsTr("Most played")], ["added", qsTr("Newly added")]]
                     .map(o => ({ action: o[0], text: o[1], icon: Settings.order === o[0] ? Icons.check : "" })))
             .concat([{ separator: true }, { header: qsTr("Show") }])
-            .concat([["", qsTr("Everything")]].concat(page.sources.map(s => [s, s === "own" ? qsTr("My own") : qsTr("From %1").arg(Theme.sourceName(s))]))
+            .concat([["", qsTr("Everything")]].concat(page.sources.filter(s => s !== "rom").map(s => [s, s === "own" ? qsTr("My own") : qsTr("From %1").arg(Theme.sourceName(s))]))
                     .map(o => ({ action: "source:" + o[0], text: o[1], icon: page.source === o[0] ? Icons.check : "" })))
+            .concat(page.consoles.length ? [{ separator: true }, { header: qsTr("Consoles") }] : [],
+                    (page.consoles.length > 1 ? [{ id: "", name: qsTr("All of them") }].concat(page.consoles) : page.consoles)
+                        .map(c => ({ action: c.id ? "source:rom:" + c.id : "source:rom", text: c.name, icon: page.source === (c.id ? "rom:" + c.id : "rom") ? Icons.check : "" })))
         onTriggered: a => {
             if (a.startsWith("source:")) page.source = a.slice(7)
             else Settings.order = a

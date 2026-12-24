@@ -98,7 +98,7 @@ Dialog {
                 width: parent.width
                 spacing: 8
                 Repeater {
-                    model: [""].concat(["steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own"].filter(s => Library.hasSource(s)))
+                    model: [""].concat(["steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own", "rom"].filter(s => Library.hasSource(s)))
                     Chip { required property string modelData; icon: modelData ? Theme.sourceIcon(modelData) : ""; text: modelData ? Theme.sourceName(modelData) : qsTr("Anywhere"); checked: root.source === modelData; onClicked: root.source = modelData }
                 }
             }

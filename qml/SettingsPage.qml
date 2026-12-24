@@ -11,6 +11,9 @@ Flickable {
 
     signal setUpPad()
     signal findInstalled()
+    signal addFolders()
+    signal failed(string message)
+    property var picker // Main's FilePicker
     signal setUpLauncher(string source)
     signal removeLauncher(string source)
     signal listGames(string source)
@@ -97,6 +100,7 @@ Flickable {
             }
         }
 
+        EmulatorsCard { Layout.fillWidth: true; picker: page.picker; onAddFolders: page.addFolders(); onFailed: m => page.failed(m) }
         Card {
             Layout.fillWidth: true
             title: qsTr("Info and artwork")

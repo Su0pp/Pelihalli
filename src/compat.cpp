@@ -67,7 +67,7 @@ QVariantMap Compat::info(const QString &id, int) const
         out.insert(u"reports"_s, r.value("total"_L1).toInt());
         out.insert(u"page"_s, "https://www.protondb.com/app/"_L1 + app);
     }
-    const auto listed = m_list.contains("steam:"_L1 + app) ? m_list.constFind("steam:"_L1 + app) : m_list.constFind(Online::plainName(g->name));
+    const auto listed = m_list.contains("steam:"_L1 + app) ? m_list.constFind("steam:"_L1 + app) : g->emulated() ? m_list.cend() : m_list.constFind(Online::plainName(g->name));
     if (listed != m_list.cend()) {
         out.insert(u"antiCheat"_s, listed->value("status"_L1).toString());
         out.insert(u"names"_s, listed->value("names"_L1).toString());

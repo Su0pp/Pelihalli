@@ -10,7 +10,11 @@ Rectangle {
     readonly property var info: gameId === "" ? ({}) : Library.online.info(gameId, Library.online.revision)
     readonly property var shots: info.screenshots ?? []
     readonly property bool shown: gameId !== ""
-    readonly property bool own: game.source === "own"
+    readonly property var emulator: {
+        if (!game.emulated || !Library.emulators.list) return null
+        const all = Library.emulators.choices(game.platform), wanted = Library.emulators.choice(game.platform)
+        return all.find(e => e.id === game.proton) ?? all.find(e => e.id === wanted) ?? null
+    }
     readonly property bool steam: game.source === "steam"
     readonly property bool fromStore: game.source === "epic" || game.source === "gog"
     // The same game from other stores, with this one among them
@@ -204,7 +208,9 @@ Rectangle {
             StatChip { visible: page.game.kind === "game" || (page.game.playtime ?? 0) > 0; icon: Icons.clock; label: qsTr("Playtime"); value: Theme.duration(page.game.playtime ?? 0) }
             StatChip { visible: page.game.kind === "game" || (page.game.lastPlayed ?? 0) > 0; icon: Icons.calendar; label: qsTr("Last played"); value: Theme.when(page.game.lastPlayed ?? 0) }
             StatChip { visible: (page.game.size ?? 0) > 0 && !!page.game.installed; icon: Icons.disk; label: qsTr("Size"); value: Qt.locale().formattedDataSize(page.game.size ?? 0) }
-            StatChip { visible: page.copies.length < 2; icon: Theme.sourceIcon(page.game.source); label: qsTr("From"); value: Theme.sourceName(page.game.source) }
+            StatChip { visible: !!page.game.emulated; icon: Icons.handheld; label: qsTr("Console"); value: Theme.sourceName("rom:" + page.game.platform) }
+            StatChip { visible: !!page.emulator; icon: Icons.chip; label: qsTr("Runs with"); value: page.emulator?.name ?? "" }
+            StatChip { visible: page.copies.length < 2 && !page.game.emulated; icon: Theme.sourceIcon(page.game.source); label: qsTr("From"); value: Theme.sourceName(page.game.source) }
             StatChip { visible: !!page.game.windows; icon: Icons.proton; label: qsTr("Runs with"); value: Proton.nameOf(page.game.proton || Settings.defaultProton) }
             StatChip { visible: !!page.saves.supported && !!page.game.installed; icon: Theme.savesIcon(page.saves); label: qsTr("Cloud saves"); value: Theme.savesText(page.saves) }
             StatChip {
@@ -234,7 +240,7 @@ Rectangle {
                 Chip {
                     required property var modelData
                     icon: Theme.sourceIcon(modelData.source)
-                    text: Theme.sourceName(modelData.source)
+                    text: modelData.source === "rom" ? Theme.sourceName("rom:" + modelData.platform) : Theme.sourceName(modelData.source)
                     note: modelData.installed ? qsTr("installed") : ""
                     checked: modelData.id === page.gameId
                     onClicked: if (!checked) { const id = modelData.id; playButton.forceActiveFocus(Qt.TabFocusReason); Library.prefer(page.gameId, id); page.gameId = id; Library.online.open(id); Library.compat.open(id) }
@@ -292,7 +298,7 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 text: page.info.state === "loading" ? qsTr("Looking for info…")
                     : page.info.state === "failed" ? qsTr("The info couldn't be loaded.")
-                    : page.info.state === "none" && page.info.match !== "none" ? qsTr("No info was found for this name.") : ""
+                    : page.info.state === "none" && page.info.match !== "none" ? page.game.emulated && !Library.online.hasIgdbKeys ? qsTr("Info about console games comes from IGDB, which needs keys from Settings.") : qsTr("No info was found for this name.") : ""
                 color: Theme.textMuted
                 font { family: Theme.font; pixelSize: Theme.textBody }
             }

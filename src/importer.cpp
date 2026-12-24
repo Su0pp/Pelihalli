@@ -19,6 +19,8 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 
+#include <sys/xattr.h>
+
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -265,11 +267,19 @@ QList<Found> bottles(const QString &folder)
 // When it has forgotten, the usual places are searched for `proof`, a file in the game's folder.
 QString outside(const QString &path, const QString &proof)
 {
-    static const QRegularExpression portal(u"^/run/(?:user/\\d+|flatpak)/doc/(?:by-app/[^/]+/)?([^/]+)/(.+)$"_s);
+    static const QRegularExpression portal(u"^/run/(?:user/\\d+|flatpak)/doc/(?:by-app/[^/]+/)?([^/]+)(?:/(.+))?$"_s);
     const auto m = portal.match(path);
     if (!m.hasMatch())
         return path;
     const QString number = m.captured(1), rest = m.captured(2), below = rest.section(u'/', 1);
+
+    // The portal writes on the files themselves where they are
+    char told[4096];
+    if (const ssize_t n = getxattr(QFile::encodeName(path).constData(), "user.document-portal.host-path", told, sizeof told); n > 1) {
+        const QString p = QFile::decodeName(QByteArray(told, told[n - 1] ? n : n - 1));
+        if (p.startsWith(u'/') && QFileInfo::exists(p))
+            return p;
+    }
 
     QDBusMessage ask = QDBusMessage::createMethodCall(u"org.freedesktop.portal.Documents"_s, u"/org/freedesktop/portal/documents"_s,
                                                       u"org.freedesktop.portal.Documents"_s, u"Info"_s);
@@ -280,11 +290,16 @@ QString outside(const QString &path, const QString &proof)
         if (const qsizetype end = real.indexOf('\0'); end >= 0)
             real.truncate(end);
         const QString folder = QFile::decodeName(real);
+        if (rest.isEmpty()) // a file was chosen, and this is where the portal shows it
+            return folder.startsWith(u'/') && QFileInfo(folder).dir().exists() ? QFileInfo(folder).path() : path;
         if (folder.startsWith(u'/'))
             for (const QString &p : { below.isEmpty() ? folder : folder + u'/' + below, QFileInfo(folder).path() + u'/' + rest })
-                if (QFileInfo(p).isDir())
+                if (QFileInfo::exists(p))
                     return p;
     }
+
+    if (rest.isEmpty())
+        return path;
 
     QStringList places{ QDir::homePath() };
     for (const QFileInfo &f : QDir(QDir::homePath()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
@@ -407,6 +422,11 @@ QString Importer::options(const QList<std::pair<QString, QString>> &env, const Q
     if (before.isEmpty())
         return arguments.trimmed();
     return (before.join(u' ') + " %command% "_L1 + arguments.trimmed()).trimmed();
+}
+
+QString Importer::realPath(const QString &path)
+{
+    return outside(path, QString());
 }
 
 QList<Found> Importer::find()
