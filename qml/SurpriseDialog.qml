@@ -57,7 +57,7 @@ Dialog {
                 visible: picture.status !== Image.Ready
                 font { family: Theme.font; pixelSize: Theme.textTitle; weight: Font.Medium }
             }
-            Image { id: picture; anchors.fill: parent; source: root.game.cover ? Theme.art(root.game.cover, Theme.radiusLarge * Screen.devicePixelRatio) : ""; sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio)) }
+            Image { id: picture; anchors.fill: parent; source: root.game.cover ? Theme.art(root.game.cover, Theme.radiusLarge * Screen.devicePixelRatio * Theme.zoom) : ""; sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio * Theme.zoom), Math.round(height * Screen.devicePixelRatio * Theme.zoom)) }
         }
         Text { anchors.centerIn: parent; visible: root.gameId === "" && root.left === 0; text: qsTr("There's nothing to choose from here"); color: Theme.textMuted; font { family: Theme.font; pixelSize: Theme.textBody } }
     }

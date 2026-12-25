@@ -58,9 +58,9 @@ private slots:
         QCOMPARE(input.device(), QStringLiteral("gamepad"));
         w.pressed.clear();
         for (int b : { SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_START,
-                       SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_DPAD_LEFT })
+                       SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_DPAD_LEFT })
             tap(b);
-        QCOMPARE(w.pressed, QList<int>({ Qt::Key_Escape, Qt::Key_F13, Qt::Key_F14, Qt::Key_Menu, Qt::Key_F15, Qt::Key_F16, Qt::Key_Left }));
+        QCOMPARE(w.pressed, QList<int>({ Qt::Key_Escape, Qt::Key_F13, Qt::Key_F14, Qt::Key_Menu, Qt::Key_F15, Qt::Key_F16, Qt::Key_F17, Qt::Key_Left }));
 
         // The stick repeats while held, and stops when let go
         w.pressed.clear();

@@ -19,6 +19,7 @@ Item {
     signal openGame(string id)
     signal gameMenu(string id, Item item, real x, real y)
     signal addGame(var item)
+    signal couch()
 
     // The current card is remembered by game, because the order can change under it: a game
     // moves to the front when it's played.
@@ -29,7 +30,7 @@ Item {
         if (row >= 0 && row !== grid.currentIndex) grid.currentIndex = row
     }
     function toTop() { search.text = ""; source = ""; grid.currentIndex = 0; grid.positionViewAtBeginning() }
-    function focusGrid() { if (grid.count > 0) grid.forceActiveFocus(); else Nav.first(page) }
+    function focusGrid() { if (!enabled) return; if (grid.count > 0) grid.forceActiveFocus(); else Nav.first(page) }
     function toggleFavorite() { if (grid.currentItem) Library.setFavorite(filter.idAt(grid.currentIndex), !grid.currentItem.favorite) }
     function countText(n) {
         if (kind === "soundtrack") return n === 1 ? qsTr("1 soundtrack") : qsTr("%1 soundtracks").arg(n)
@@ -101,7 +102,7 @@ Item {
             TextEntry {
                 id: search
                 pill: true
-                width: Math.max(180, Math.min(300, page.width - 800))
+                width: Math.max(180, Math.min(300, page.width - 850))
                 icon: Icons.search
                 placeholder: qsTr("Search")
                 onAccepted: page.focusGrid()
@@ -114,6 +115,7 @@ Item {
                 onClicked: sortMenu.openAt(sortButton, sortButton.width - sortMenu.width, sortButton.height + 8)
             }
             IconButton { id: dots; visible: !!page.about && !page.about.fixed; icon: Icons.dots; tip: qsTr("More"); onClicked: page.collectionMenu(dots, 0, dots.height + 8) }
+            IconButton { visible: !page.about; icon: Icons.couch; tip: qsTr("Couch mode"); onClicked: page.couch() }
             Button { id: addButton; visible: !page.about; kind: "filled"; icon: Icons.plus; text: qsTr("Add game"); onClicked: page.addGame(addButton) }
             Button { visible: !!page.about && !page.about.auto; kind: "filled"; icon: Icons.plus; text: qsTr("Choose games"); onClicked: page.fillCollection() }
         }

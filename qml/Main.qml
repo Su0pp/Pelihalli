@@ -5,6 +5,7 @@ import QtQuick.Layouts
 Window {
     id: win
     property bool wantFullscreen: false
+    property bool wantCouch: false
     readonly property alias keyboard: osk // used by TextEntry
     width: 1320
     height: 860
@@ -31,6 +32,7 @@ Window {
     property string collection: "" // the one that's open on its page
     readonly property bool inLibrary: page < 3 || collection !== ""
     function go(i) {
+        if (couch) return
         if (gamePage.shown) gamePage.close()
         collection = ""
         page = i
@@ -44,7 +46,7 @@ Window {
             .concat(now ? [{ separator: true }, { text: qsTr("Take out of the backlog"), icon: Icons.close, action: "status:" }] : [])
         submenu.openAt(item, x, y)
     }
-    function openCollection(id) { collection = id; library.currentId = ""; library.toTop(); library.focusGrid() }
+    function openCollection(id) { if (couch) { couchLoader.item.openCollection(id); return } collection = id; library.currentId = ""; library.toTop(); library.focusGrid() }
     function leaveCollection() { collections.currentId = collection; collection = ""; if (!collections.focusCurrent() && !Nav.first(collections)) rail.focusCurrent() }
     function collectionMenu(id, item, x, y) {
         const list = Library.collections.list, i = list.findIndex(c => c.id === id)
@@ -70,6 +72,7 @@ Window {
     property bool wasFullscreen: false
     function present() {
         onlyGame = false
+        aside = false
         if (visible && active) return
         if (visible) hideWindow()
         if (wasFullscreen) showFullScreen(); else show()
@@ -106,11 +109,69 @@ Window {
             host: tray
             recent: Library.recent(5, Library.revision)
             onShow: win.present()
-            onGo: page => { win.present(); win.go(page) }
+            onGo: page => { win.couch = false; win.present(); win.go(page) }
             onPlay: id => win.play(id)
+            onCouch: win.showCouch()
         }
     }
     function toggleFullscreen() { visibility = visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen }
+
+    // Couch mode: the whole screen, for a controller. The window goes back to how it was after it.
+    property bool couch: false
+    property int beforeCouch: Window.Windowed
+    readonly property string playingNow: couch ? Library.playing(Library.revision) : ""
+    function showCouch() { couch = true; present() }
+    onCouchChanged: {
+        aside = false
+        if (couch) {
+            if (gamePage.shown) gamePage.gameId = ""
+            beforeCouch = visibility === Window.FullScreen ? Window.FullScreen : Window.Windowed
+            if (visible && !playingNow) visibility = Window.FullScreen
+            wasFullscreen = true
+        } else {
+            if (visible) visibility = beforeCouch
+            wasFullscreen = beforeCouch === Window.FullScreen
+            go(page < 3 ? page : 0)
+        }
+    }
+    // Couch mode stays in front, with the game's artwork, until the game has a window. Then it hides:
+    // Hyprland would keep that window behind one in full screen. It's back when the game closes.
+    property bool aside: false
+    property bool gameSeen: false
+    function stepAside() {
+        gameSeen = true
+        if (!couch || !visible || !playingNow) return
+        aside = true
+        hideWindow()
+    }
+    function comeBack() {
+        if (!couch || !(visible || aside)) return
+        aside = false
+        showFullScreen()
+        raise()
+        requestActivate()
+    }
+    WindowWatch {
+        id: gameWindow
+        watching: win.playingNow !== ""
+        onAppeared: win.stepAside()
+        onGone: played => { if (!played) win.gameSeen = false; win.comeBack() }
+    }
+    onPlayingNowChanged: {
+        gameSeen = false
+        if (couch && !playingNow) backSoon.start()
+    }
+    Timer { id: backSoon; interval: 300; onTriggered: if (!win.playingNow) win.comeBack() }
+    onActiveChanged: if (!active && playingNow) gameSeen = true
+    // Where nobody tells about windows, one that opened on top has taken the focus. If nothing has
+    // after a while, it may be behind.
+    Timer {
+        interval: 10000
+        running: win.couch && win.visible && win.active && !gameWindow.works && !win.gameSeen && Library.get(win.playingNow, Library.revision).state === "running"
+        onTriggered: win.visibility = Window.Windowed
+    }
+    Binding { target: Theme; property: "zoom"; value: win.couch ? Math.max(0.6, win.height / 1000) * Settings.couchSize : 1 }
+    Power { id: power }
 
     // Colours: Tokyo Night or from the wallpaper on this window's screen (same engine as Kansio and Kuva)
     Binding { target: Theme; property: "pal"; value: ColorScheme.colors }
@@ -123,6 +184,8 @@ Window {
             wasFullscreen = Settings.startFullscreen
             onlyGame = true
             Qt.callLater(() => playNamed(firstGame))
+        } else if (wantCouch || Settings.startCouch) {
+            couch = true
         } else if (wantFullscreen || Settings.startFullscreen) {
             visibility = Window.FullScreen
         }
@@ -139,12 +202,36 @@ Window {
         }
         const problem = Library.play(id)
         if (problem) present() // it may have been started from the tray
+        else if (couch && visible && g.kind === "game") couchLoader.item.launched()
         if (problem !== "notExecutable") return
         confirm.icon = Icons.shield
         confirm.accent = Theme.yellow
         confirm.ask(qsTr("Allow this file to run?"),
                     qsTr("%1 isn't marked as a program, which is normal for downloaded files. Only allow it if you trust where it came from.").arg(Library.get(id).path),
                     qsTr("Allow and play"), () => { if (Library.makeExecutable(id)) Library.play(id) })
+    }
+    // Settings are a page in the window and another in couch mode
+    function connectSettings(page) {
+        page.setUpPad.connect(() => padSetup.begin())
+        page.findInstalled.connect(() => importDialog.ask())
+        page.addFolders.connect(() => consoleFolders.ask())
+        page.failed.connect(m => snackbar.show(m))
+        page.signIn.connect(store => signIn.begin(store))
+        page.setUpLauncher.connect(source => setUpLauncher(source))
+        page.listGames.connect(source => ownedDialog.begin(source))
+        page.removeLauncher.connect(source => askRemoveLauncher(source))
+    }
+    function askRemoveBuild(build) {
+        const uses = Library.usesOf(build.path)
+        confirm.icon = Icons.trash
+        confirm.accent = Theme.red
+        confirm.ask(qsTr("Remove %1?").arg(build.name),
+                    uses ? qsTr("Games that use it (%1) go back to the default version.").arg(uses) : qsTr("You can download it again at any time."),
+                    qsTr("Remove"), () => {
+                        Library.dropProton(build.path)
+                        if (Settings.defaultProton === build.path) Settings.defaultProton = ""
+                        Proton.remove(build.path)
+                    })
     }
     function askUninstall(id) {
         const g = Library.get(id)
@@ -220,7 +307,8 @@ Window {
         menu.openAt(item, x, y)
     }
 
-    Shortcut { sequence: "F11"; onActivated: win.toggleFullscreen() }
+    Shortcut { sequence: "F11"; onActivated: if (win.couch) win.couch = false; else win.toggleFullscreen() }
+    Shortcut { sequences: ["F10", "F17"]; onActivated: win.couch = !win.couch }
     Shortcut { sequence: "Ctrl+1"; onActivated: win.go(0) }
     Shortcut { sequence: "Ctrl+2"; onActivated: win.go(1) }
     Shortcut { sequence: "Ctrl+3"; onActivated: win.go(2) }
@@ -243,7 +331,9 @@ Window {
     FocusScope {
         id: root
         anchors.fill: parent
-        focus: true
+        focus: !win.couch
+        enabled: !win.couch
+        visible: !win.couch
 
         // Whatever a control doesn't use itself ends up here
         Keys.onPressed: event => {
@@ -283,6 +373,7 @@ Window {
                 onLeaveCollection: win.leaveCollection()
                 onFillCollection: pickGames.fill(win.collection)
                 onCollectionMenu: (item, x, y) => win.collectionMenu(win.collection, item, x, y)
+                onCouch: win.couch = true
                 onOpenGame: id => gamePage.show(id)
                 onGameMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
                 onAddGame: item => addMenu.openAt(item, item.width - addMenu.width, item.height + 8)
@@ -300,15 +391,8 @@ Window {
                 id: settings
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
                 visible: win.page === 7
-                onSetUpPad: padSetup.begin()
-                onFindInstalled: importDialog.ask()
                 picker: files
-                onAddFolders: consoleFolders.ask()
-                onFailed: m => snackbar.show(m)
-                onSignIn: store => signIn.begin(store)
-                onSetUpLauncher: source => win.setUpLauncher(source)
-                onListGames: source => ownedDialog.begin(source)
-                onRemoveLauncher: source => win.askRemoveLauncher(source)
+                Component.onCompleted: win.connectSettings(this)
             }
             DownloadsPage {
                 id: downloads
@@ -327,18 +411,7 @@ Window {
                 id: proton
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
                 visible: win.page === 6
-                onRemoveBuild: build => {
-                    const uses = Library.usesOf(build.path)
-                    confirm.icon = Icons.trash
-                    confirm.accent = Theme.red
-                    confirm.ask(qsTr("Remove %1?").arg(build.name),
-                                uses ? qsTr("Games that use it (%1) go back to the default version.").arg(uses) : qsTr("You can download it again at any time."),
-                                qsTr("Remove"), () => {
-                                    Library.dropProton(build.path)
-                                    if (Settings.defaultProton === build.path) Settings.defaultProton = ""
-                                    Proton.remove(build.path)
-                                })
-                }
+                onRemoveBuild: build => win.askRemoveBuild(build)
             }
         }
 
@@ -348,6 +421,7 @@ Window {
             onClosed: id => { library.select(id); library.focusGrid() }
             onPlay: id => win.play(id)
             onMatch: id => matchDialog.ask(id)
+            onAchievements: id => achievementsDialog.show(id)
             onScreenshots: (list, i) => viewer.show(list, i)
             onMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
             onStatusMenu: (id, item, x, y) => win.openStatus(id, item, x, y)
@@ -378,6 +452,51 @@ Window {
         }
     }
 
+    Loader {
+        id: couchLoader
+        anchors.fill: parent
+        active: win.couch
+        focus: win.couch
+        onLoaded: item.forceActiveFocus()
+        sourceComponent: CouchMode {
+            focus: true
+            playing: win.playingNow
+            windowSeen: win.gameSeen
+            lively: win.active
+            onPlay: id => win.play(id)
+            onMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
+            onAchievements: id => achievementsDialog.show(id)
+            onScreenshots: (list, i) => viewer.show(list, i)
+            onDiscard: id => win.askUninstall(id)
+            onSettingsMade: page => { page.picker = files; win.connectSettings(page) }
+            onProtonMade: page => page.removeBuild.connect(build => win.askRemoveBuild(build))
+            onCollectionMenu: (id, item, x, y) => win.collectionMenu(id, item, x, y)
+            onNewCollection: collectionDialog.begin("")
+            onSurprise: surpriseDialog.begin()
+            onSystemMenu: (item, x, y) => powerMenu.openAt(item, x, y)
+        }
+    }
+    ContextMenu {
+        id: powerMenu
+        width: 260
+        items: [{ text: qsTr("Settings"), icon: Icons.cog, action: "settings" }, { text: qsTr("Proton versions"), icon: Icons.proton, action: "proton" }, { separator: true }, { text: qsTr("Leave couch mode"), icon: Icons.fullscreenExit, action: "leave" }, { text: qsTr("Exit Pelihalli"), icon: Icons.exit, action: "exit" }]
+            .concat(power.can.length ? [{ separator: true }] : [],
+                    [["Suspend", qsTr("Sleep"), Icons.powerSleep], ["Reboot", qsTr("Restart the computer"), Icons.restart], ["PowerOff", qsTr("Shut down"), Icons.power]]
+                        .filter(p => power.can.includes(p[0])).map(p => ({ text: p[1], icon: p[2], action: p[0] })))
+        onTriggered: action => {
+            if (action === "settings" || action === "proton") couchLoader.item.openPage(action)
+            else if (action === "leave") win.couch = false
+            else if (action === "exit") Qt.exit(0)
+            else if (action === "Suspend") power.ask(action)
+            else {
+                confirm.icon = Icons.power
+                confirm.accent = Theme.red
+                confirm.ask(action === "Reboot" ? qsTr("Restart the computer?") : qsTr("Shut down the computer?"),
+                            win.playingNow ? qsTr("%1 is still running. What isn't saved in it is lost.").arg(Library.get(win.playingNow).name) : qsTr("Other programs are closed too."),
+                            action === "Reboot" ? qsTr("Restart") : qsTr("Shut down"), () => power.ask(action))
+            }
+        }
+    }
     ContextMenu {
         id: menu
         property string gameId
@@ -508,13 +627,13 @@ Window {
             const id = collectionId
             if (action === "fill") pickGames.fill(id)
             else if (action === "edit") collectionDialog.edit(id)
-            else if (action === "earlier" || action === "later") { collections.currentId = id; Library.collections.move(id, action === "later" ? 1 : -1); if (win.collection === "") collections.focusCurrent() }
+            else if (action === "earlier" || action === "later") { collections.currentId = id; Library.collections.move(id, action === "later" ? 1 : -1); if (win.couch) couchLoader.item.backToCollections(); else if (win.collection === "") collections.focusCurrent() }
             else {
                 confirm.icon = Icons.trash
                 confirm.accent = Theme.red
                 confirm.ask(qsTr("Delete %1?").arg(Library.collections.list.find(c => c.id === id).name), qsTr("Only the collection goes. The games in it stay in your library."), qsTr("Delete"), () => {
                     Library.collections.remove(id)
-                    win.go(3)
+                    if (win.couch) couchLoader.item.backToCollections(); else win.go(3)
                 })
             }
         }
@@ -542,7 +661,7 @@ Window {
     }
     OwnedDialog { id: ownedDialog }
     OptionsDialog { id: optionsDialog; onCopied: snackbar.show(qsTr("Copied. Paste it in the game's properties in Steam.")) }
-    SurpriseDialog { id: surpriseDialog; onChosen: id => gamePage.show(id) }
+    SurpriseDialog { id: surpriseDialog; onChosen: id => win.couch ? couchLoader.item.open(id) : gamePage.show(id) }
     SavesDialog { id: savesDialog }
     SavesQuestion { id: savesQuestion }
     BackupsDialog { id: backupsDialog; picker: files }
@@ -551,10 +670,11 @@ Window {
         function onQuestionChanged() { if (Library.saves.question.id && !win.visible) win.present() }
     }
     MatchDialog { id: matchDialog }
+    AchievementsDialog { id: achievementsDialog }
     ScreenshotViewer { id: viewer }
     PadSetup { id: padSetup }
     ConfirmDialog { id: confirm }
-    FilePicker { id: files }
+    FilePicker { id: files; builtIn: win.couch }
     GameDialog { id: gameDialog; picker: files; 
         onSaved: (id, added) => {
             if (!added) return
@@ -569,7 +689,7 @@ Window {
         // The first start has no games until the first scan is done
         function onScanningChanged() { if (Library.ready && !win.settled) { win.settled = true; if (win.inLibrary && !gamePage.shown && Input.device === "mouse") library.focusGrid() } }
         function onMessage(text) { snackbar.show(text) }
-        function onFailed(text) { if (!win.visible) win.present(); snackbar.show(text, true) }
+        function onFailed(text) { if (!win.visible && !win.aside) win.present(); snackbar.show(text, true) }
     }
     Connections {
         target: Proton

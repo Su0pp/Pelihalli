@@ -53,8 +53,8 @@ Flickable {
         Image {
             id: picture
             anchors.fill: parent
-            source: cover.entry && cover.entry.cover ? Theme.art(cover.entry.cover, Theme.radiusMedium * Screen.devicePixelRatio) : ""
-            sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio))
+            source: cover.entry && cover.entry.cover ? Theme.art(cover.entry.cover, Theme.radiusMedium * Screen.devicePixelRatio * Theme.zoom) : ""
+            sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio * Theme.zoom), Math.round(height * Screen.devicePixelRatio * Theme.zoom))
             asynchronous: true
             smooth: true
             antialiasing: true

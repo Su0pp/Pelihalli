@@ -111,7 +111,7 @@ Flickable {
 
             SettingRow {
                 title: qsTr("Look games up online")
-                description: qsTr("Descriptions, screenshots and missing pictures. The names of games that aren't from Steam are sent to find them.")
+                description: qsTr("Descriptions, screenshots, missing pictures and achievements. The names of games that aren't from Steam are sent to find them.")
                 Switch { checked: Settings.online; onToggled: Settings.online = !Settings.online }
             }
             SettingRow {
@@ -144,6 +144,33 @@ Flickable {
                 TextEntry { id: igdbId; Layout.fillWidth: true; icon: Icons.key; placeholder: qsTr("Client ID") }
                 TextEntry { id: igdbSecret; Layout.fillWidth: true; secret: true; icon: Icons.key; placeholder: qsTr("Client secret"); onAccepted: saveIgdb.clicked() }
                 Button { id: saveIgdb; kind: "filled"; text: qsTr("Save"); enabled: igdbId.text.trim() !== "" && igdbSecret.text.trim() !== ""; onClicked: Library.online.setIgdbKeys(igdbId.text, igdbSecret.text) }
+            }
+            SettingRow {
+                title: "RetroAchievements"
+                description: Library.achievements.retroUser ? qsTr("Achievements of emulated games, for %1.").arg(Library.achievements.retroUser)
+                    : qsTr("Achievements of emulated games. Needs an account there, and the emulator signed in to it.")
+                Row {
+                    Button { visible: !Library.achievements.retroUser; icon: Icons.open; text: qsTr("Get a key"); onClicked: Qt.openUrlExternally("https://retroachievements.org/settings") }
+                    Button { visible: !!Library.achievements.retroUser; kind: "text"; text: qsTr("Remove key"); onClicked: Library.achievements.setRetro("", "") }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !Library.achievements.retroUser
+                spacing: 8
+                TextEntry { id: retroUser; Layout.fillWidth: true; icon: Icons.controller; placeholder: qsTr("User name") }
+                TextEntry { id: retroKey; Layout.fillWidth: true; secret: true; icon: Icons.key; placeholder: qsTr("Web API key"); onAccepted: saveRetro.clicked() }
+                Button {
+                    id: saveRetro
+                    kind: "filled"
+                    text: Library.achievements.retroChecking ? qsTr("Checking…") : qsTr("Save")
+                    enabled: !Library.achievements.retroChecking && retroUser.text.trim() !== "" && retroKey.text.trim() !== ""
+                    onClicked: if (enabled) Library.achievements.setRetro(retroUser.text, retroKey.text)
+                }
+            }
+            Connections {
+                target: Library.achievements
+                function onRetroChanged() { if (Library.achievements.retroUser) { retroUser.text = ""; retroKey.text = "" } }
             }
             Connections {
                 target: Library.online
@@ -182,6 +209,16 @@ Flickable {
                 title: qsTr("Start in full screen")
                 description: qsTr("F11 switches at any time.")
                 Switch { checked: Settings.startFullscreen; onToggled: Settings.startFullscreen = !Settings.startFullscreen }
+            }
+            SettingRow {
+                title: qsTr("Start in couch mode")
+                description: qsTr("Big covers for a TV and a controller. F10, or a controller's View button, switches at any time.")
+                Switch { checked: Settings.startCouch; onToggled: Settings.startCouch = !Settings.startCouch }
+            }
+            SettingRow {
+                title: qsTr("Size in couch mode")
+                description: qsTr("%1 %").arg(Math.round(Settings.couchSize * 100))
+                Slider { from: 0.7; to: 1.5; stepSize: 0.1; value: Settings.couchSize; accent: Theme.orange; onMoved: v => Settings.couchSize = v }
             }
             SettingRow {
                 title: qsTr("Icon in the system tray")

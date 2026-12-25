@@ -1,5 +1,6 @@
 #pragma once
 
+#include "achievements.h"
 #include "collections.h"
 #include "compat.h"
 #include "database.h"
@@ -150,6 +151,7 @@ class Library : public QObject
     Q_PROPERTY(Backups *backups READ backups CONSTANT)
     Q_PROPERTY(Shortcuts *shortcuts READ shortcuts CONSTANT)
     Q_PROPERTY(Stats *stats READ stats CONSTANT)
+    Q_PROPERTY(Achievements *achievements READ achievements CONSTANT)
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
@@ -183,8 +185,11 @@ public:
     Backups *backups() { return &m_backups; }
     Shortcuts *shortcuts() { return &m_shortcuts; }
     Stats *stats() { return &m_stats; }
+    Achievements *achievements() { return &m_achievements; }
     // Nothing is running, starting, downloading or having its saves copied
     Q_INVOKABLE bool idle() const;
+    // A game that's starting or running, not counting launchers that stay open; "" when there's none
+    Q_INVOKABLE QString playing(int revision = 0) const;
     // A game by its id or its name; "" when there's none
     Q_INVOKABLE QString findGame(const QString &what) const;
     Collections *collections() { return &m_collections; }
@@ -344,6 +349,7 @@ private:
     Backups m_backups{ &m_model, &m_online, &m_saves, &m_emulators };
     Shortcuts m_shortcuts{ &m_model };
     Stats m_stats{ &m_db, &m_model };
+    Achievements m_achievements{ &m_model, &m_online, &m_stores };
     Collections m_collections{ &m_db, &m_model, &m_online };
     Compat m_compat{ &m_db, &m_model, &m_online };
     GameMode m_gameMode;

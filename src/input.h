@@ -25,6 +25,8 @@ struct SDL_Joystick;
 //   Menu / Start          Menu key
 //   LB, RB                F15, F16 (previous and next page)
 //   LT, RT                Page Up, Page Down
+//   View / Select         F17 (couch mode)
+//   Guide (the logo)      the same, while Steam isn't running
 // Positions, not letters: on Nintendo controllers confirm is still the button marked A.
 // While another window has the focus, such as a game, nothing is sent.
 class Input : public QObject

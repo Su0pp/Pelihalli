@@ -520,6 +520,9 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     m_backups.gameFolder = [this](const Game &g) { return folderOf(g); };
     connect(&m_backups, &Backups::message, this, &Library::message);
     connect(&m_backups, &Backups::failed, this, &Library::failed);
+    connect(&m_achievements, &Achievements::message, this, &Library::message);
+    connect(&m_achievements, &Achievements::failed, this, &Library::failed);
+    connect(this, &Library::steamChanged, &m_achievements, [this] { m_achievements.setSteam(m_steam.root, m_user.accountId, m_user.id64, m_steamKey); });
     connect(&m_shortcuts, &Shortcuts::message, this, &Library::message);
     connect(&m_shortcuts, &Shortcuts::failed, this, &Library::failed);
     connect(this, &Library::revisionChanged, &m_shortcuts, &Shortcuts::follow);
@@ -1443,6 +1446,7 @@ bool Library::start(const Game &g, const QString &token, const QStringList &comm
     s.base = g.playtime;
     m_sessions.insert(id, s);
     m_db.startSession(s);
+    m_achievements.open(id);
     Game played = g;
     played.lastPlayed = s.started;
     m_model.setState(id, u"running"_s);
@@ -1647,6 +1651,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         s.seconds = -elapsed; // it started some time after the last look, so this round doesn't count
         m_sessions.insert(id, s);
         m_db.startSession(s);
+        m_achievements.open(id); // to know afterwards what's new
     }
 
     watchSteam(up, now);
@@ -1687,6 +1692,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
             if (g->fromStore())
                 m_saves.afterPlay(id);
             m_backups.afterPlay(id);
+            m_achievements.afterPlay(id);
             const bool gamescope = !g->isLauncher() && Extras::together(m_extras, Extras::parse(g->extras)).value(u"gamescope"_s).toBool();
             if (shortLived && steam)
                 emit failed(tr("%1 closed right after starting").arg(g->name));
@@ -2137,6 +2143,15 @@ void Library::openFolder(const QString &id)
 bool Library::idle() const
 {
     return m_sessions.isEmpty() && m_starting.isEmpty() && m_preparing.isEmpty() && !m_saves.busy() && !m_backups.busy() && m_stores.jobs().isEmpty();
+}
+
+QString Library::playing(int) const
+{
+    for (const QStringList &ids : { m_sessions.keys(), m_starting.keys(), m_preparing.keys() })
+        for (const QString &id : ids)
+            if (!id.endsWith(":launcher"_L1))
+                return id;
+    return {};
 }
 
 QString Library::findGame(const QString &what) const

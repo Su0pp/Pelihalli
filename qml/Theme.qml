@@ -8,6 +8,9 @@ QtObject {
     // Main binds this; any name missing falls back to the Tokyo Night value here.
     property var pal: ({})
 
+    // How much bigger everything is in couch mode; Main binds it, and popups follow
+    property real zoom: 1
+
     // Surfaces, darkest to lightest
     readonly property color bgDark: pal.bgDark ?? "#16161e"
     readonly property color bg: pal.bg ?? "#1a1b26"
@@ -78,6 +81,13 @@ QtObject {
 
     function tint(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
 
+    // "12 % of players have it"
+    function rarity(percent) {
+        return percent < 0 ? "" : qsTr("%1 % of players have it").arg(percent > 0 && percent < 0.1 ? "<" + (0.1).toLocaleString(Qt.locale(), "f", 1) : percent.toLocaleString(Qt.locale(), "f", percent < 10 ? 1 : 0))
+    }
+    // An achievement's picture: from the internet, or a path here
+    function picture(path) { return !path || path.includes("://") ? path ?? "" : file(path) }
+
     // The backlog: where you are with a game
     readonly property var statuses: ["next", "playing", "finished", "dropped"]
     function statusName(s) { return ({ next: qsTr("Want to play"), playing: qsTr("Playing"), finished: qsTr("Finished"), dropped: qsTr("Dropped") })[s] ?? "" }
@@ -86,6 +96,7 @@ QtObject {
 
     // ProtonDB's medals, and what's known about an anti-cheat
     function tierName(t) { return ({ native: qsTr("Native"), platinum: qsTr("Platinum"), gold: qsTr("Gold"), silver: qsTr("Silver"), bronze: qsTr("Bronze"), borked: qsTr("Borked"), pending: qsTr("Too few reports") })[t] ?? "" }
+    function rating(compat) { return tierName(compat.tier) + (compat.reports ? "  ·  " + (compat.reports === 1 ? qsTr("1 report") : qsTr("%1 reports").arg(compat.reports)) : "") }
     function tierColor(t) { return ({ native: green, platinum: cyan, gold: yellow, silver: textDim, bronze: orange, borked: red })[t] ?? textMuted }
     function antiCheatName(s) { return ({ supported: qsTr("Works"), running: qsTr("Works, unofficially"), planned: qsTr("Support planned"), broken: qsTr("Doesn't work"), denied: qsTr("Blocked by its makers") })[s] ?? "" }
     function antiCheatColor(s) { return ({ supported: green, running: green, planned: yellow, broken: red, denied: red })[s] ?? textMuted }

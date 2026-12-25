@@ -47,7 +47,7 @@ Flickable {
             radius: Theme.radiusSmall
             color: Theme.surfaceHighest
             clip: true
-            Image { anchors.fill: parent; source: line.entry.cover ? Theme.art(line.entry.cover, 0) : ""; sourceSize: Qt.size(120, 180); fillMode: Image.PreserveAspectCrop; asynchronous: true }
+            Image { anchors.fill: parent; source: line.entry.cover ? Theme.art(line.entry.cover, 0) : ""; sourceSize: Qt.size(160, 240); fillMode: Image.PreserveAspectCrop; asynchronous: true }
         }
         ColumnLayout {
             Layout.fillWidth: true
@@ -129,8 +129,8 @@ Flickable {
             Image {
                 id: hero
                 anchors.fill: parent
-                source: page.game.hero ? Theme.art(page.game.hero, Theme.radiusXL * Screen.devicePixelRatio) : ""
-                sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio))
+                source: page.game.hero ? Theme.art(page.game.hero, Theme.radiusXL * Screen.devicePixelRatio * Theme.zoom) : ""
+                sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio * Theme.zoom), Math.round(height * Screen.devicePixelRatio * Theme.zoom))
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
             }
@@ -163,7 +163,7 @@ Flickable {
                 anchors { left: parent.left; top: parent.top; margins: 28 }
                 width: Math.min(300, parent.width * 0.32); height: 100
                 source: Theme.file(page.game.logo)
-                sourceSize.width: 300 * Screen.devicePixelRatio
+                sourceSize.width: 300 * Screen.devicePixelRatio * Theme.zoom
                 fillMode: Image.PreserveAspectFit
                 horizontalAlignment: Image.AlignLeft
                 asynchronous: true

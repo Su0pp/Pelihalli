@@ -3,12 +3,12 @@ import QtQuick
 // A controller button and what it does, drawn the way the connected controller is marked.
 Row {
     id: root
-    property string button // "confirm", "back", "x", "y", "menu", "shoulders" or "triggers"
+    property string button // "confirm", "back", "x", "y", "menu", "view", "shoulders" or "triggers"
     property string text
     readonly property var marks: ({
-        xbox: { confirm: "A", back: "B", x: "X", y: "Y", menu: "☰", shoulders: "LB RB", triggers: "LT RT" },
-        playstation: { confirm: "✕", back: "○", x: "□", y: "△", menu: "☰", shoulders: "L1 R1", triggers: "L2 R2" },
-        nintendo: { confirm: "A", back: "B", x: "X", y: "Y", menu: "+", shoulders: "L R", triggers: "ZL ZR" }
+        xbox: { confirm: "A", back: "B", x: "X", y: "Y", menu: "☰", view: "⧉", shoulders: "LB RB", triggers: "LT RT" },
+        playstation: { confirm: "✕", back: "○", x: "□", y: "△", menu: "☰", view: "Share", shoulders: "L1 R1", triggers: "L2 R2" },
+        nintendo: { confirm: "A", back: "B", x: "X", y: "Y", menu: "+", view: "−", shoulders: "L R", triggers: "ZL ZR" }
     })
     spacing: 8
     Rectangle {

@@ -63,7 +63,36 @@ QString TrayHost::menuText(const QString &name)
     return out.replace(u'&', "&&"_L1);
 }
 
-bool Instance::begin(const QString &game)
+static QDBusMessage toLogind(const QString &method)
+{
+    return QDBusMessage::createMethodCall(u"org.freedesktop.login1"_s, u"/org/freedesktop/login1"_s, u"org.freedesktop.login1.Manager"_s, method);
+}
+
+Power::Power(QObject *parent) : QObject(parent)
+{
+    const QDBusConnection bus = QDBusConnection::systemBus();
+    if (!bus.isConnected())
+        return;
+    for (const QString &what : { u"Suspend"_s, u"Reboot"_s, u"PowerOff"_s }) {
+        auto *w = new QDBusPendingCallWatcher(bus.asyncCall(toLogind("Can"_L1 + what)), this);
+        connect(w, &QDBusPendingCallWatcher::finished, this, [this, what](QDBusPendingCallWatcher *w) {
+            w->deleteLater();
+            // "challenge" would need a password
+            if (const QDBusPendingReply<QString> r = *w; r.isValid() && r.value() == "yes"_L1) {
+                m_can << what;
+                emit canChanged();
+            }
+        });
+    }
+}
+
+void Power::ask(const QString &what)
+{
+    if (m_can.contains(what))
+        QDBusConnection::systemBus().asyncCall(toLogind(what) << false);
+}
+
+bool Instance::begin(const QString &game, bool couch)
 {
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected())
@@ -73,7 +102,7 @@ bool Instance::begin(const QString &game)
     const auto got = bus.interface()->registerService(ownName, QDBusConnectionInterface::DontQueueService, QDBusConnectionInterface::DontAllowReplacement);
     if (!got.isValid() || got.value() == QDBusConnectionInterface::ServiceRegistered)
         return true;
-    QDBusMessage show = QDBusMessage::createMethodCall(ownName, ownPath, ownName, game.isEmpty() ? u"Show"_s : u"Play"_s);
+    QDBusMessage show = QDBusMessage::createMethodCall(ownName, ownPath, ownName, !game.isEmpty() ? u"Play"_s : couch ? u"Couch"_s : u"Show"_s);
     if (!game.isEmpty())
         show << game;
     show << qEnvironmentVariable("XDG_ACTIVATION_TOKEN");
@@ -86,6 +115,13 @@ void Instance::Show(const QString &activation)
     if (!activation.isEmpty())
         qputenv("XDG_ACTIVATION_TOKEN", activation.toUtf8()); // Qt passes it on when the window asks for focus
     emit showAsked();
+}
+
+void Instance::Couch(const QString &activation)
+{
+    if (!activation.isEmpty())
+        qputenv("XDG_ACTIVATION_TOKEN", activation.toUtf8());
+    emit couchAsked();
 }
 
 void Instance::Play(const QString &game, const QString &activation)

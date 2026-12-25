@@ -1,4 +1,6 @@
 #include "../src/desktop.h"
+#include "../src/portal.h"
+#include "../src/windowwatch.h"
 #include "../src/library.h"
 #include "../src/yaml.h"
 #include "../src/nav.h"
@@ -12,6 +14,7 @@
 #include <QStandardPaths>
 
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -20,6 +23,12 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusContext>
+#include <QDBusMessage>
+#include <QDBusObjectPath>
+#include <QLocalServer>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -64,6 +73,30 @@ static QByteArray appInfo(int version, const QList<TestApp> &apps)
     }
     return out;
 }
+
+// What xdg-desktop-portal does, with an answer ready
+class FakePortal : public QObject, protected QDBusContext
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.FileChooser")
+public:
+    uint response = 0;
+    QStringList uris;
+    QVariantMap options;
+    QString filters;
+public slots:
+    QDBusObjectPath OpenFile(const QString &, const QString &, const QVariantMap &o)
+    {
+        options = o;
+        filters = o.contains(u"filters"_s) ? o.value(u"filters"_s).value<QDBusArgument>().currentSignature() : QString();
+        const QString who = message().service();
+        const QString path = u"/org/freedesktop/portal/desktop/request/%1/%2"_s.arg(who.mid(1).replace(u'.', u'_'), o.value(u"handle_token"_s).toString());
+        QDBusMessage m = QDBusMessage::createTargetedSignal(who, path, u"org.freedesktop.portal.Request"_s, u"Response"_s);
+        m << response << QVariantMap{ { u"uris"_s, uris } };
+        connection().send(m);
+        return QDBusObjectPath(path);
+    }
+};
 
 class TestCore : public QObject
 {
@@ -1434,6 +1467,316 @@ last: 'wrapped
         QVERIFY(!failed.first().first().toString().contains(key));
         lib.setSteamKey({});
         QVERIFY(!file.exists() || !QFile::exists(file.filePath()));
+    }
+
+    void steamAchievements()
+    {
+        const auto section = [](const QByteArray &name, const QByteArray &content) { return '\0' + name + '\0' + content + '\x8'; };
+        const auto text = [](const QByteArray &name, const QByteArray &v) { return '\1' + name + '\0' + v + '\0'; };
+        const auto number = [](const QByteArray &name, quint32 v) { QByteArray b(4, 0); qToLittleEndian(v, b.data()); return '\2' + name + '\0' + b; };
+        const auto bit = [&](int n, const QByteArray &key, const QByteArray &name, bool hidden) {
+            return section(QByteArray::number(n), text("name", key) + section("display", section("name", text("german", "x") + text("english", name)) + text("desc", "Do it")
+                                                  + text("hidden", hidden ? "1" : "0") + text("icon", key + ".jpg") + text("icon_gray", key + "_g.jpg")) + number("bit", quint32(n)));
+        };
+        const QByteArray schema = section("620", text("gamename", "Portal 2") + section("stats", section("1", number("type", 1) + text("name", "jumps"))
+                                          + section("2", text("type", "4") + section("bits", bit(0, "A", "First", false) + bit(31, "B", "Last", true))))) + '\x8';
+        const QByteArray stats = section("cache", number("crc", 7) + section("1", number("data", 3)) + section("2", number("data", 0x80000000u) + section("AchievementTimes", number("31", 1700000000)))) + '\x8';
+        const QString folder = m_steam + "/appcache/stats/"_L1;
+        write(folder + "UserGameStatsSchema_620.bin"_L1, schema);
+        write(folder + "UserGameStats_2_620.bin"_L1, stats); // the account is 76561197960265730
+
+        // Broken files give what can be read, and never more
+        for (qsizetype n = 0; n < schema.size(); ++n)
+            Achievements::steamFiles(Vdf::parseBinary(schema.first(n)), Vdf::parseBinary(stats.first(std::min(n, stats.size()))), u"620"_s);
+
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QHash<QByteArray, std::pair<QByteArray, QByteArray>> pages; // path → status, body
+        QByteArrayList asked;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket *s = server.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [&, s] {
+                const QByteArray path = s->readAll().split(' ').value(1);
+                asked << path;
+                const auto [status, body] = pages.value(path.split('?').first(), { "404 No", "" });
+                s->write("HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                s->disconnectFromHost();
+            });
+        });
+        const QByteArray at = "http://127.0.0.1:" + QByteArray::number(server.serverPort());
+        QSettings().setValue(u"online"_s, false);
+        qputenv("PELIHALLI_ONLINE_API", at);
+        qputenv("PELIHALLI_STEAM_API", at);
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        Achievements &a = *lib.achievements();
+        const QString id = u"steam:620"_s;
+        // Without the internet. Asked for, as an earlier test may just have looked.
+        a.refresh(id);
+        QVariantMap all = a.of(id);
+        QCOMPARE(all[u"state"_s].toString(), u"ready"_s);
+        QCOMPARE(all[u"total"_s].toInt(), 2);
+        QVariantMap last = all[u"items"_s].toList().first().toMap(); // done ones first
+        QCOMPARE(last[u"name"_s].toString(), u"Last"_s);
+        QCOMPARE(last[u"when"_s].toLongLong(), 1700000000);
+        QVERIFY(!last[u"hidden"_s].toBool() && last[u"done"_s].toBool()); // not a secret any more
+        QVERIFY(last[u"icon"_s].toString().endsWith("/620/B.jpg"_L1));
+        QVERIFY(all[u"items"_s].toList().last().toMap()[u"icon"_s].toString().endsWith("/620/A_g.jpg"_L1));
+        QVERIFY(asked.isEmpty());
+        a.newest(5);
+        QTRY_COMPARE(a.newest(5).size(), 1);
+        QCOMPARE(a.totals()[u"done"_s].toInt(), 1);
+
+        // With a key: what Steam says wins, with how many have each
+        QSettings().setValue(u"online"_s, true);
+        pages["/steam/ISteamUserStats/GetPlayerAchievements/v1/"] = { "200 OK", R"({"playerstats":{"success":true,"achievements":[{"apiname":"A","achieved":1,"unlocktime":1750000000,"name":"First"},{"apiname":"B","achieved":1,"unlocktime":1700000000}]}})" };
+        pages["/steam/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/"] = { "200 OK", R"({"achievementpercentages":{"achievements":[{"name":"A","percent":"50.5"},{"name":"B","percent":3}]}})" };
+        const QString key(32, u'B');
+        lib.setSteamKey(key);
+        a.refresh(id);
+        QTRY_COMPARE(a.of(id)[u"done"_s].toInt(), 2);
+        QCOMPARE(a.of(id)[u"items"_s].toList().first().toMap()[u"rarity"_s].toDouble(), 50.5);
+        // One more than the files know: names come from Steam as well
+        pages["/steam/ISteamUserStats/GetPlayerAchievements/v1/"].second = R"({"playerstats":{"success":true,"achievements":[{"apiname":"A","achieved":0},{"apiname":"C","achieved":1,"unlocktime":5}]}})";
+        pages["/steam/ISteamUserStats/GetSchemaForGame/v2/"] = { "200 OK", R"({"game":{"availableGameStats":{"achievements":[{"name":"A","displayName":"First","hidden":0,"icon":"i","icongray":"g"},{"name":"C","displayName":"New","hidden":1}]}}})" };
+        a.refresh(id);
+        QTRY_COMPARE(a.of(id)[u"items"_s].toList().first().toMap()[u"name"_s].toString(), u"New"_s);
+        // A closed profile: back to the files
+        pages["/steam/ISteamUserStats/GetPlayerAchievements/v1/"] = { "403 Forbidden", R"({"playerstats":{"error":"Profile is not public","success":false}})" };
+        a.refresh(id);
+        QTRY_COMPARE(a.of(id)[u"items"_s].toList().first().toMap()[u"name"_s].toString(), u"Last"_s);
+        // None there, and said why
+        a.refresh(u"steam:70"_s);
+        if (game(lib, u"steam:70"_s))
+            QTRY_VERIFY(a.of(u"steam:70"_s)[u"note"_s].toString().contains("public"_L1));
+        QVERIFY(!QJsonDocument::fromVariant(a.of(id)).toJson().contains(key.toLatin1()));
+        lib.setSteamKey({});
+        qunsetenv("PELIHALLI_ONLINE_API");
+        qunsetenv("PELIHALLI_STEAM_API");
+        QSettings().clear();
+    }
+
+    void portal()
+    {
+        Portal p;
+        QSignalSpy chosen(&p, &Portal::chosen), canceled(&p, &Portal::canceled), missing(&p, &Portal::missing);
+        p.ask(u"A file"_s, false, u"/tmp"_s, {}, {});
+        QTRY_COMPARE(missing.count(), 1); // nobody there
+
+        QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"portal"_s);
+        FakePortal fake;
+        QVERIFY(bus.registerObject(u"/org/freedesktop/portal/desktop"_s, &fake, QDBusConnection::ExportAllSlots));
+        QVERIFY(bus.registerService(u"org.freedesktop.portal.Desktop"_s));
+        fake.uris = { u"file:///tmp/a%20b%23%C3%A4.png"_s };
+        p.ask(u"A picture"_s, false, u"/tmp"_s, u"Pictures"_s, { u"png"_s, u"jpg"_s });
+        QTRY_COMPARE(chosen.count(), 1);
+        QCOMPARE(chosen.first().first().toString(), u"/tmp/a b#\u00e4.png"_s);
+        QCOMPARE(fake.filters, u"a(sa(us))"_s);
+        QCOMPARE(fake.options.value(u"current_folder"_s).toByteArray(), QByteArray("/tmp\0", 5));
+        QCOMPARE(fake.options.value(u"directory"_s).toBool(), false);
+        fake.response = 1;
+        p.ask(u"A folder"_s, true, {}, {}, {});
+        QTRY_COMPARE(canceled.count(), 1);
+        QVERIFY(fake.options.value(u"directory"_s).toBool() && !fake.options.contains(u"filters"_s));
+        fake.response = 2;
+        p.ask(u"A folder"_s, true, {}, {}, {});
+        QTRY_COMPARE(missing.count(), 2);
+        QCOMPARE(chosen.count(), 1);
+        bus.unregisterService(u"org.freedesktop.portal.Desktop"_s);
+        QDBusConnection::disconnectFromBus(u"portal"_s);
+    }
+
+    void windowWatch()
+    {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath(u"hypr/abc"_s);
+        QLocalServer server;
+        QVERIFY(server.listen(dir.path() + "/hypr/abc/.socket2.sock"_L1));
+        const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", dir.path().toUtf8());
+        qputenv("HYPRLAND_INSTANCE_SIGNATURE", "abc");
+        WindowWatch w;
+        w.dialogDelay = 150;
+        w.goneDelay = w.waitDelay = 100;
+        w.openDelay = 20;
+        w.setupDelay = 200;
+        w.gameAge = 150;
+        QSignalSpy appeared(&w, &WindowWatch::appeared), gone(&w, &WindowWatch::gone);
+        w.setWatching(true);
+        QTRY_VERIFY(w.works() && server.hasPendingConnections());
+        QLocalSocket *s = server.nextPendingConnection();
+        const auto say = [&s](const char *text) { s->write(text); s->flush(); };
+        // Pelihalli, Steam's main window, and one of Steam's that's gone again soon
+        say("workspace>>2\nopenwindow>>1,1,pelihalli,Pelihalli\nopenwindow>>2,1,steam,Steam\nopenwindow>>3,1,steam,Launching, please wait\nclosewin");
+        QTest::qWait(60);
+        say("dow>>3\n");
+        QTest::qWait(250);
+        QCOMPARE(appeared.count(), 0);
+        // A launcher that makes way for the game, then the game closing
+        say("openwindow>>4,1,launcher.exe,Hello, you\n");
+        QTRY_COMPARE(appeared.count(), 1);
+        say("closewindow>>4\nopenwindow>>5,1,steam_app_620,Portal 2\n");
+        QTest::qWait(200);
+        QCOMPARE(gone.count(), 0);
+        say("closewindow>>5\n");
+        QTRY_COMPARE(gone.count(), 1);
+        QVERIFY(gone.first().first().toBool()); // open long enough to be the game
+        // A first start: windows that come and go, and Wine's own, aren't the game
+        w.setWatching(false);
+        w.setWatching(true);
+        QTRY_VERIFY(w.works() && server.hasPendingConnections());
+        s = server.nextPendingConnection();
+        w.waitDelay = 400;
+        appeared.clear();
+        gone.clear();
+        say("openwindow>>a,1,steam_app_0,\nclosewindow>>a\nopenwindow>>b,1,steam_app_0,Wine configuration\n");
+        QTest::qWait(120);
+        say("closewindow>>b\n");
+        QTest::qWait(120);
+        QCOMPARE(appeared.count(), 0);
+        // One that stays a little, then another: no coming back in between
+        say("openwindow>>c,1,steam_app_0,Preparing\n");
+        QTRY_COMPARE(appeared.count(), 1);
+        say("closewindow>>c\n");
+        QTest::qWait(200);
+        say("openwindow>>d,1,steam_app_0,CrossCode\n");
+        QTest::qWait(450);
+        QCOMPARE(gone.count(), 0);
+        say("closewindow>>d\n");
+        QTRY_COMPARE(gone.count(), 1);
+        // One of Steam's that stays wants an answer
+        const int before = int(appeared.count());
+        say("openwindow>>6,1,steam,Cloud conflict\n");
+        QTRY_COMPARE(appeared.count(), before + 1);
+        w.setWatching(false);
+        QTRY_VERIFY(!w.works());
+        qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+        qputenv("XDG_RUNTIME_DIR", runtime);
+    }
+
+    void trophies()
+    {
+        QTemporaryDir dir;
+        const QString set = m_home.path() + "/.var/app/net.rpcs3.RPCS3/config/rpcs3/dev_hdd0/home/00000001/trophy/NPWR00001_00"_L1;
+        write(set + "/TROPCONF.SFM"_L1, "<!--Sce-Np-Trophy-Signature: 00--><trophyconf version=\"1.1\"><title-name>Brass Harbour\xe2\x84\xa2</title-name>"
+              "<trophy id=\"000\" hidden=\"no\" ttype=\"P\" pid=\"-1\"><name>All of it</name><detail>Get the rest</detail></trophy>"
+              "<trophy id=\"001\" hidden=\"yes\" ttype=\"B\" pid=\"000\"><name>Ahoy &amp; on</name><detail>Set sail</detail></trophy></trophyconf>");
+        write(set + "/TROP001.PNG"_L1, "x");
+        const auto n32 = [](quint32 v) { QByteArray b(4, 0); qToBigEndian(v, b.data()); return b; };
+        const auto n64 = [](quint64 v) { QByteArray b(8, 0); qToBigEndian(v, b.data()); return b; };
+        const quint64 tick = (62135596800ull + 1700000000ull) * 1000000;
+        QByteArray usr = n32(0x818F54AD) + n32(0) + n32(2) + n32(0) + QByteArray(32, 0);
+        usr += n32(4) + n32(0x50) + n32(1) + n32(0) + n64(112) + n64(0);
+        usr += n32(6) + n32(0x60) + n32(1) + n32(2) + n64(112) + n64(0);
+        for (quint32 i = 0; i < 2; ++i)
+            usr += n32(6) + n32(0x60) + n32(i) + n32(0) + n32(i) + n32(i) + n32(0) + n32(0) + n64(i ? tick : 0) + n64(i ? tick : 0) + QByteArray(64, 0);
+        write(set + "/TROPUSR.DAT"_L1, usr);
+
+        Game g;
+        g.source = u"rom"_s;
+        g.platform = u"ps3"_s;
+        g.name = u"brass harbour"_s;
+        g.path = dir.path() + "/Brass Harbour.iso"_L1;
+        QCOMPARE(Achievements::trophyFolder(g), set); // by its name
+        g.name = u"Something else"_s;
+        QVERIFY(Achievements::trophyFolder(g).isEmpty());
+        g.path = dir.path() + "/BLES00001/PS3_GAME/USRDIR/EBOOT.BIN"_L1;
+        write(g.path, "x");
+        QDir().mkpath(dir.path() + "/BLES00001/PS3_GAME/TROPDIR/NPWR00001_00"_L1);
+        QCOMPARE(Achievements::trophyFolder(g), set); // by what's in the game
+
+        const Achievements::List list = Achievements::trophies(set);
+        QCOMPARE(list.items.size(), 2);
+        QCOMPARE(list.done(), 1);
+        QCOMPARE(list.items.at(1).name, u"Ahoy & on"_s);
+        QCOMPARE(list.items.at(1).when, 1700000000);
+        QCOMPARE(list.items.at(1).worth, u"Bronze"_s);
+        QVERIFY(list.items.at(1).icon.endsWith("TROP001.PNG"_L1));
+        QCOMPARE(Achievements::trophies({}).state, u"none"_s);
+        for (qsizetype n = 0; n < usr.size(); n += 7) { // cut off anywhere
+            write(set + "/TROPUSR.DAT"_L1, usr.first(n));
+            QCOMPARE(Achievements::trophies(set).items.size(), 2);
+        }
+    }
+
+    void retroAchievements()
+    {
+        QTemporaryDir dir;
+        const auto md5 = [](const QByteArray &d) { return QString::fromLatin1(QCryptographicHash::hash(d, QCryptographicHash::Md5).toHex()); };
+        const QByteArray body(16384, 'n');
+        write(dir.path() + "/a.nes"_L1, "NES\x1a" + QByteArray(12, 0) + body);
+        QCOMPARE(Achievements::romHash(dir.path() + "/a.nes"_L1, u"nes"_s), md5(body));
+        write(dir.path() + "/a.sfc"_L1, QByteArray(512, 'h') + body);
+        QCOMPARE(Achievements::romHash(dir.path() + "/a.sfc"_L1, u"snes"_s), md5(body));
+        write(dir.path() + "/a.z64"_L1, QByteArray::fromHex("8037124001020304"));
+        write(dir.path() + "/a.v64"_L1, QByteArray::fromHex("3780401202010403"));
+        write(dir.path() + "/a.n64"_L1, QByteArray::fromHex("4012378004030201"));
+        for (const auto &f : { "/a.z64"_L1, "/a.v64"_L1, "/a.n64"_L1 })
+            QCOMPARE(Achievements::romHash(dir.path() + f, u"n64"_s), md5(QByteArray::fromHex("8037124001020304")));
+        QVERIFY(Achievements::romHash(dir.path() + "/a.nes"_L1, u"ps2"_s).isEmpty());
+        for (const Emulators::Console &c : Emulators::consoles())
+            QVERIFY2(Achievements::retroConsole(c.id) || c.id == "switch"_L1 || c.id == "3ds"_L1 || c.id == "ps3"_L1, qPrintable(c.id));
+
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QByteArrayList asked;
+        const QByteArray rom(1000, 'r');
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket *s = server.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [&, s] {
+                const QByteArray path = s->readAll().split(' ').value(1);
+                asked << path;
+                QByteArray status = "200 OK", out = "[]";
+                if (!path.contains("y=goodkey"))
+                    status = "401 Unauthorized", out = R"({"message":"Unauthenticated."})";
+                else if (path.contains("GetUserProfile"))
+                    out = R"({"User":"Mossy","TotalPoints":3})";
+                else if (path.contains("GetGameList"))
+                    out = R"([{"Title":"Other","ID":1,"Hashes":["00"]},{"Title":"~Hack~ Tiny Boats","ID":2,"Hashes":[]},{"Title":"Kleine Boote | Tiny Boats","ID":3,"Hashes":[]},{"Title":"By its file","ID":4,"Hashes":[")" + md5(rom).toLatin1() + R"("]}])";
+                else if (path.contains("GetGameInfoAndUserProgress"))
+                    out = R"({"ID":3,"NumDistinctPlayers":200,"Achievements":{"9":{"ID":9,"Title":"Anchor","Description":"Drop it","Points":5,"BadgeName":"0009","NumAwarded":50,"DateEarned":"2026-01-02 03:04:05"},"8":{"ID":8,"Title":"Sail","Description":"Set it","Points":10,"BadgeName":"0008","NumAwarded":10}}})";
+                s->write("HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Length: " + QByteArray::number(out.size()) + "\r\n\r\n" + out);
+                s->disconnectFromHost();
+            });
+        });
+        qputenv("PELIHALLI_ONLINE_API", "http://127.0.0.1:" + QByteArray::number(server.serverPort()));
+        QSettings().setValue(u"online"_s, true);
+        write(dir.path() + "/Boats.gba"_L1, "x");
+        write(dir.path() + "/Hashed.gba"_L1, rom);
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        const QString byName = lib.saveOwn({}, { { u"path"_s, dir.path() + "/Boats.gba"_L1 }, { u"name"_s, u"Tiny Boats"_s }, { u"console"_s, u"gba"_s } });
+        const QString byFile = lib.saveOwn({}, { { u"path"_s, dir.path() + "/Hashed.gba"_L1 }, { u"name"_s, u"Whatever"_s }, { u"console"_s, u"gba"_s } });
+        QVERIFY(game(lib, byName)->emulated());
+        Achievements &a = *lib.achievements();
+        a.open(byName);
+        QVERIFY(a.of(byName)[u"note"_s].toString().contains("key"_L1));
+        QSignalSpy failed(&a, &Achievements::failed);
+        a.setRetro(u"mossy"_s, u"badkey"_s);
+        QTRY_COMPARE(failed.count(), 1);
+        QVERIFY(!failed.first().first().toString().contains("badkey"_L1));
+        QVERIFY(a.retroUser().isEmpty());
+        a.setRetro(u"mossy"_s, u"goodkey"_s);
+        QTRY_COMPARE(a.retroUser(), u"Mossy"_s); // as it's written there
+        const QFileInfo file(m_home.path() + "/.config/pelihalli/retroachievements"_L1);
+        QVERIFY(file.exists() && !(file.permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+        a.open(byName);
+        QTRY_COMPARE(a.of(byName)[u"total"_s].toInt(), 2);
+        QVERIFY(asked.last().contains("g=3"));
+        const QVariantMap first = a.of(byName)[u"items"_s].toList().first().toMap();
+        QCOMPARE(first[u"name"_s].toString(), u"Anchor"_s);
+        QCOMPARE(first[u"rarity"_s].toDouble(), 25.0);
+        QCOMPARE(first[u"worth"_s].toString(), u"5 points"_s);
+        a.open(byFile);
+        QTRY_COMPARE(a.of(byFile)[u"total"_s].toInt(), 2);
+        QVERIFY(asked.last().contains("g=4"));
+        QCOMPARE(std::count_if(asked.begin(), asked.end(), [](const QByteArray &p) { return p.contains("GetGameList"); }), 1);
+        a.setRetro({}, {});
+        QVERIFY(!QFile::exists(file.filePath()));
+        lib.removeOwn(byName);
+        lib.removeOwn(byFile);
+        qunsetenv("PELIHALLI_ONLINE_API");
+        QSettings().clear();
     }
 
     void filter()

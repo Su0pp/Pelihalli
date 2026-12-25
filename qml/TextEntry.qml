@@ -13,6 +13,7 @@ Rectangle {
     property bool pill: false
     readonly property bool editing: input.activeFocus
     property bool navigable: true
+    property bool done: false // the Return that ended editing comes by here as well
     // Something typed by hand, as opposed to set from outside
     signal edited()
     signal accepted()
@@ -42,7 +43,7 @@ Rectangle {
             return
         }
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            edit()
+            if (!done) edit()
             event.accepted = true
         } else if (event.text.length === 1 && event.text >= " " && event.text !== "\x7f"
                    && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier))) {
@@ -77,7 +78,7 @@ Rectangle {
         selectByMouse: true
         clip: true
         onTextEdited: root.edited()
-        onAccepted: { root.forceActiveFocus(); root.accepted() }
+        onAccepted: { root.done = true; Qt.callLater(() => root.done = false); root.forceActiveFocus(); root.accepted() }
 
         Text {
             anchors.verticalCenter: parent.verticalCenter

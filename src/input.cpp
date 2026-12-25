@@ -1,6 +1,8 @@
 #include "input.h"
 
 #include <QCursor>
+#include <QDir>
+#include <QFile>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -217,6 +219,15 @@ void Input::axis(int axis, int value)
     }
 }
 
+static bool steamRunning()
+{
+    for (const QString &pid : QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (pid.at(0).isDigit())
+            if (QFile f("/proc/"_L1 + pid + "/comm"_L1); f.open(QIODevice::ReadOnly) && f.readAll() == "steam\n")
+                return true;
+    return false;
+}
+
 void Input::poll()
 {
     auto keyFor = [this](int button) -> int {
@@ -229,6 +240,9 @@ void Input::poll()
         case SDL_GAMEPAD_BUTTON_START: return Qt::Key_Menu;
         case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return Qt::Key_F15;
         case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return Qt::Key_F16;
+        case SDL_GAMEPAD_BUTTON_BACK: return Qt::Key_F17;
+        // Steam takes this one for itself wherever it's pressed; both answering is no use
+        case SDL_GAMEPAD_BUTTON_GUIDE: return steamRunning() ? 0 : int(Qt::Key_F17);
         case SDL_GAMEPAD_BUTTON_DPAD_UP: return Qt::Key_Up;
         case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return Qt::Key_Down;
         case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return Qt::Key_Left;

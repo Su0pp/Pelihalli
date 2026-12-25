@@ -90,6 +90,11 @@ elif cmd == "import":
     notes = os.path.isdir(os.path.join(root, ".egstore"))
     installed[app] = dict(app_name=app, title=g["app_title"], version=newest, install_path=root, install_size=3221225472, platform="Windows", executable="Binaries/Fern.exe", needs_verification=not notes, launch_parameters="")
     save("installed.json", installed); say("INFO", "Game has been imported.")
+elif cmd == "achievements":
+    if args[1] == "Fern":
+        a = lambda n, **m: dict(dict(name=n, is_base=True, hidden=False, xp=25, unlocked=False, progress=0.0, unlock_date=None, display_name=n.title(), description="Do " + n, icon_id="i", icon_link=pics + n + ".png", tier=dict(name="bronze"), rarity=dict(percent=12.5)), **m)
+        print(json.dumps(dict(total_achievements=3, user_unlocked=1, completed=[a("sprout", unlocked=True, progress=1.0, unlock_date="2026-02-03 04:05:06.120000+00:00")], in_progress=[], uninitiated=[a("harvest")], hidden=[a("secret", hidden=True)])))
+    else: say("INFO", "No achievements found")
 elif cmd == "sync-saves":
     # The cloud is the folder cloud/<game>, with the time of its save in cloud/<game>.time
     import shutil

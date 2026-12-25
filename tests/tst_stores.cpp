@@ -78,7 +78,7 @@ private slots:
             QTcpSocket *s = m_server.nextPendingConnection();
             connect(s, &QTcpSocket::readyRead, s, [this, s] {
                 const QByteArray got = s->readAll(), path = got.split(' ').value(1);
-                m_asked << path + (got.contains("Bearer gog-token") ? " +token" : "");
+                m_asked << path + (got.contains("Bearer gog-token") ? " +token" : got.contains("Bearer token-of-s3cret") ? " +game token" : "");
                 const bool found = m_pages.contains(path);
                 const QByteArray out = m_pages.value(path);
                 s->write(QByteArray(found ? "HTTP/1.1 200 OK" : "HTTP/1.1 404 No") + "\r\nConnection: close\r\nContent-Length: " + QByteArray::number(out.size()) + "\r\n\r\n" + out);
@@ -547,6 +547,71 @@ private slots:
         QVERIFY(!QFile::exists(prefix + "/.pelihalli-saves"_L1));
         s->uninstall(u"epic:Fern"_s);
         QTRY_VERIFY(!game(lib, "epic:Fern")->installed);
+    }
+
+    void achievements()
+    {
+        QSettings().setValue(u"online"_s, true);
+        qputenv("PELIHALLI_ONLINE_API", "http://127.0.0.1:" + QByteArray::number(m_server.serverPort()));
+        const QString config = home("/.config/pelihalli/gog"), manifest = config + "/heroic_gogdl/manifests/1001"_L1;
+        const QByteArray before = read(manifest);
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        QVERIFY(lib.stores()->signIn(u"epic"_s, u"0123456789abcdef0123"_s));
+        QVERIFY(lib.stores()->signIn(u"gog"_s, u"abcdefgh12345678"_s));
+        QTRY_VERIFY(game(lib, "epic:Fern") && !game(lib, "epic:Fern")->absent && game(lib, "gog:1001") && !game(lib, "gog:1001")->absent);
+        Achievements &a = *lib.achievements();
+        QSignalSpy message(&a, &Achievements::message);
+        const auto state = [&a](const char *id) { return a.of(QLatin1String(id))[u"state"_s].toString(); };
+        a.open(u"epic:Fern"_s);
+        QTRY_COMPARE(state("epic:Fern"), u"ready"_s);
+        QVariantMap all = a.of(u"epic:Fern"_s);
+        QCOMPARE(all[u"done"_s].toInt(), 1);
+        QCOMPARE(all[u"total"_s].toInt(), 3);
+        QVariantMap first = all[u"items"_s].toList().first().toMap();
+        QCOMPARE(first[u"name"_s].toString(), u"Sprout"_s);
+        QCOMPARE(first[u"when"_s].toLongLong(), QDateTime(QDate(2026, 2, 3), QTime(4, 5, 6), QTimeZone::UTC).toSecsSinceEpoch());
+        QCOMPARE(first[u"rarity"_s].toDouble(), 12.5);
+        QVERIFY(all[u"items"_s].toList().last().toMap()[u"hidden"_s].toBool());
+        a.open(u"epic:0a1b2c"_s);
+        QTRY_COMPARE(state("epic:0a1b2c"), u"none"_s);
+
+        // GOG: the game's own id and password are with its files, or else with GOG's list of them
+        const QByteArray list = R"({"total_count":2,"items":[
+            {"achievement_id":"1","achievement_key":"lamp","name":"Lamp lit","description":"Light it","image_url_unlocked":"lit.png","image_url_locked":"dark.png","visible":true,"date_unlocked":"2026-01-02T03:04:05+0000","rarity":40.5},
+            {"achievement_id":"2","achievement_key":"dark","name":"In the dark","description":"?","image_url_unlocked":"","image_url_locked":"","visible":false,"date_unlocked":null,"rarity":3}]})";
+        m_pages["/gameplay/clients/4711/users/77/achievements"] = list;
+        write(manifest, R"({"clientId":"4711","clientSecret":"s3cret"})");
+        a.open(u"gog:1001"_s);
+        QTRY_COMPARE(state("gog:1001"), u"ready"_s);
+        QVERIFY(m_asked.contains("/gameplay/clients/4711/users/77/achievements +game token"));
+        QCOMPARE(a.of(u"gog:1001"_s)[u"done"_s].toInt(), 1);
+        first = a.of(u"gog:1001"_s)[u"items"_s].toList().first().toMap();
+        QCOMPARE(first[u"icon"_s].toString(), u"lit.png"_s);
+        QCOMPARE(first[u"when"_s].toLongLong(), QDateTime(QDate(2026, 1, 2), QTime(3, 4, 5), QTimeZone::UTC).toSecsSinceEpoch());
+
+        m_asked.clear();
+        write(manifest, "{}");
+        const QByteArray at = "http://127.0.0.1:" + QByteArray::number(m_server.serverPort());
+        m_pages["/content/products/1001/os/windows/builds?generation=2&_version=2"] = "{\"items\":[{\"build_id\":\"1\",\"link\":\"" + at + "/meta\"}]}";
+        m_pages["/meta"] = qCompress(QByteArray(R"({"clientId":"4711","clientSecret":"s3cret"})")).sliced(4);
+        // One more, earned just now
+        QByteArray more = list;
+        m_pages["/gameplay/clients/4711/users/77/achievements"] = more.replace("null", '"' + QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toLatin1().replace("Z", "+0000") + '"');
+        a.afterPlay(u"gog:1001"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(message.count(), 1, 12000);
+        QVERIFY(m_asked.contains("/meta"));
+        QCOMPARE(text(message), u"New achievement in Lantern Bay: In the dark"_s);
+        // A server that's down doesn't take away what's known
+        m_pages.remove("/gameplay/clients/4711/users/77/achievements");
+        a.refresh(u"gog:1001"_s);
+        QTRY_VERIFY(!a.of(u"gog:1001"_s)[u"busy"_s].toBool());
+
+        write(manifest, before);
+        lib.stores()->signOut(u"epic"_s);
+        lib.stores()->signOut(u"gog"_s);
+        qunsetenv("PELIHALLI_ONLINE_API");
+        QSettings().setValue(u"online"_s, false);
     }
 
     void gogSaves()

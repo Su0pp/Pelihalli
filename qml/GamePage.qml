@@ -22,6 +22,7 @@ Rectangle {
     readonly property var compat: gameId === "" ? ({}) : Library.compat.info(gameId, Library.compat.revision + Library.online.revision)
     readonly property var saves: Library.saves.state(gameId, Library.saves.revision)
     readonly property var backup: shown && Library.backups.covers(gameId, Library.revision) ? Library.backups.state(gameId, Library.backups.revision) : ({})
+    readonly property var awards: shown ? Library.achievements.of(gameId, Library.achievements.revision) : ({ items: [], total: 0 })
     readonly property var job: Library.stores.jobs[gameId]
     // Soundtracks and Proton itself have nothing to start: their button opens the folder
     readonly property bool opens: !!game.installed && !game.startable
@@ -32,9 +33,10 @@ Rectangle {
     signal statusMenu(string id, Item item, real x, real y)
     signal match(string id)
     signal openSaves(string id)
+    signal achievements(string id)
     signal screenshots(var list, int index)
 
-    function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); Library.compat.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
+    function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
     function toggleFavorite() { Library.setFavorite(gameId, !game.favorite) }
     function close() { const id = gameId; gameId = ""; closed(id) }
     // Which game it is on Steam may only be known now
@@ -218,10 +220,9 @@ Rectangle {
             StatChip {
                 visible: !!page.compat.tier && page.game.platform !== "linux"
                 icon: Icons.trophy; iconColor: Theme.tierColor(page.compat.tier)
-                label: "ProtonDB"; value: Theme.tierName(page.compat.tier)
+                label: "ProtonDB"; value: Theme.rating(page.compat)
                 link: page.compat.page ?? ""
-                tip: (page.compat.reports === 1 ? qsTr("1 report") : qsTr("%1 reports").arg(page.compat.reports ?? 0))
-                   + (page.compat.trending && page.compat.trending !== page.compat.tier ? qsTr(", lately %1").arg(Theme.tierName(page.compat.trending)) : "")
+                tip: page.compat.trending && page.compat.trending !== page.compat.tier ? qsTr("Lately %1").arg(Theme.tierName(page.compat.trending)) : ""
             }
             StatChip {
                 visible: !!page.compat.antiCheat
@@ -245,9 +246,18 @@ Rectangle {
                     text: modelData.source === "rom" ? Theme.sourceName("rom:" + modelData.platform) : Theme.sourceName(modelData.source)
                     note: modelData.installed ? qsTr("installed") : ""
                     checked: modelData.id === page.gameId
-                    onClicked: if (!checked) { const id = modelData.id; playButton.forceActiveFocus(Qt.TabFocusReason); Library.prefer(page.gameId, id); page.gameId = id; Library.online.open(id); Library.compat.open(id) }
+                    onClicked: if (!checked) { const id = modelData.id; playButton.forceActiveFocus(Qt.TabFocusReason); Library.prefer(page.gameId, id); page.gameId = id; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id) }
                 }
             }
+        }
+        AchievementsCard { visible: page.awards.total > 0; width: Math.min(parent.width, 900); awards: page.awards; onOpened: page.achievements(page.gameId) }
+        Text {
+            width: Math.min(parent.width, 900)
+            visible: page.awards.total === 0 && (page.awards.note ?? "") !== ""
+            text: page.awards.note ?? ""
+            color: Theme.textMuted
+            wrapMode: Text.Wrap
+            font { family: Theme.font; pixelSize: Theme.textSmall }
         }
         Text {
             width: parent.width
@@ -306,36 +316,7 @@ Rectangle {
             }
             Button { visible: !page.steam && page.info.state === "none" && page.info.match !== "none"; icon: Icons.search; text: qsTr("Find the game"); onClicked: page.match(page.gameId) }
         }
-        Flickable {
-            id: strip
-            x: -56
-            width: page.width
-            height: 180
-            visible: page.shots.length > 0
-            contentWidth: shotRow.width + 112
-            boundsBehavior: Flickable.StopAtBounds
-            Row {
-                id: shotRow
-                x: 56
-                y: 6
-                spacing: 14
-                Repeater {
-                    model: page.shots
-                    Item {
-                        id: shot
-                        required property var modelData
-                        required property int index
-                        property bool navigable: true
-                        width: 296
-                        height: 166
-                        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) page.screenshots(page.shots, index) }
-                        Keys.onEnterPressed: page.screenshots(page.shots, index)
-                        NetImage { anchors.fill: parent; source: shot.modelData.thumb; FocusRing { target: shot } }
-                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: page.screenshots(page.shots, shot.index) }
-                    }
-                }
-            }
-        }
+        ScreenshotStrip { x: -56; width: page.width; side: 56; shots: page.shots; onChosen: i => page.screenshots(page.shots, i) }
     }
     }
 

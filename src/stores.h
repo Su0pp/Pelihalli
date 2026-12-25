@@ -134,7 +134,8 @@ signals:
     void failed(const QString &text);
 
 private:
-    friend class Saves; // which talks to the same programs
+    friend class Saves; // which talk to the same programs
+    friend class Achievements;
     struct Result { int code = -1; QByteArray out; QString err; };
     struct Account { QString name; bool working = false, listing = false; };
     struct Job

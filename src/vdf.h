@@ -22,4 +22,7 @@ struct Vdf
     // The returned node holds the file's top-level entries. Broken input gives what could be read.
     static Vdf parse(const QByteArray &data);
     static Vdf load(const QString &path);
+    // The binary form, as in Steam's appcache/stats. Numbers become text.
+    static Vdf parseBinary(const QByteArray &data);
+    static Vdf loadBinary(const QString &path);
 };

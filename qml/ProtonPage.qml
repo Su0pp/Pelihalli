@@ -12,7 +12,8 @@ Flickable {
 
     function reset() { contentY = 0 }
     function toEnd() { contentY = Math.max(0, contentHeight - height) }
-    onVisibleChanged: if (visible) { Proton.scan(); for (const s of Proton.sources) Proton.fetch(s.key) }
+    function look() { Proton.scan(); for (const s of Proton.sources) Proton.fetch(s.key) }
+    onVisibleChanged: if (visible) look()
 
     // One line of a list: a name, something about it, and a button
     component Line: RowLayout {

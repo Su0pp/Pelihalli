@@ -31,6 +31,24 @@ private:
     QTimer m_again;
 };
 
+// Putting the computer to sleep and turning it off, through systemd-logind or elogind.
+class Power : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QStringList can READ can NOTIFY canChanged) // of "Suspend", "Reboot" and "PowerOff"
+public:
+    explicit Power(QObject *parent = nullptr);
+    QStringList can() const { return m_can; }
+    Q_INVOKABLE void ask(const QString &what);
+
+signals:
+    void canChanged();
+
+private:
+    QStringList m_can;
+};
+
 // One Pelihalli at a time: with its window closed into the tray, starting it again has to bring
 // that window back. The first one owns a name on the session bus, and the next ones call it.
 class Instance : public QObject
@@ -40,13 +58,15 @@ class Instance : public QObject
 public:
     using QObject::QObject;
     // False when another one is running, which has then been told to show itself, or to play a game
-    bool begin(const QString &game = {});
+    bool begin(const QString &game = {}, bool couch = false);
 
 public slots:
     Q_SCRIPTABLE void Show(const QString &activation);
+    Q_SCRIPTABLE void Couch(const QString &activation);
     Q_SCRIPTABLE void Play(const QString &game, const QString &activation); // by id or name
 
 signals:
     void showAsked();
+    void couchAsked();
     void playAsked(const QString &game);
 };

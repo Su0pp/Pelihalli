@@ -261,6 +261,52 @@ Flickable {
                 }
             }
         }
+        Card {
+            id: awards
+            readonly property var sum: page.visible ? Library.achievements.totals(Library.achievements.revision) : ({ done: 0, total: 0, games: 0, complete: 0 })
+            readonly property var newest: page.visible ? Library.achievements.newest(8, Library.achievements.revision) : []
+            Layout.fillWidth: true
+            visible: sum.done > 0
+            title: qsTr("Achievements")
+            subtitle: qsTr("%1 of %2 in %3 games").arg(sum.done.toLocaleString(Qt.locale(), "f", 0)).arg(sum.total.toLocaleString(Qt.locale(), "f", 0)).arg(sum.games)
+                      + (sum.complete ? ", " + (sum.complete === 1 ? qsTr("1 of them with all") : qsTr("%1 of them with all").arg(sum.complete)) : "")
+            icon: Icons.trophy
+            accent: Theme.green
+            lobes: 9; hoverLobes: 12
+            GridLayout {
+                Layout.fillWidth: true
+                columns: width > 700 ? 2 : 1
+                columnSpacing: 12
+                rowSpacing: 4
+                Repeater {
+                    model: awards.newest
+                    Rectangle {
+                        id: award
+                        required property var modelData
+                        property bool navigable: true
+                        activeFocusOnTab: true
+                        readonly property bool current: activeFocus && Input.device !== "mouse"
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        implicitHeight: 64
+                        radius: Theme.radiusMedium
+                        color: current ? Theme.primaryContainer : awardArea.containsMouse ? Theme.surfaceHigh : "transparent"
+                        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) page.openGame(modelData.id) }
+                        Keys.onEnterPressed: page.openGame(modelData.id)
+                        Keys.onSpacePressed: event => { if (!event.isAutoRepeat) page.openGame(modelData.id) }
+                        NetImage { id: awardPicture; anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter } width: 48; height: 48; radius: 10; source: Theme.picture(award.modelData.icon) }
+                        Column {
+                            anchors { left: awardPicture.right; leftMargin: 14; right: awardWhen.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                            spacing: 2
+                            Text { width: parent.width; elide: Text.ElideRight; text: award.modelData.name; color: Theme.text; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
+                            Text { width: parent.width; elide: Text.ElideRight; text: award.modelData.game; color: award.current ? Theme.textDim : Theme.textMuted; font { family: Theme.font; pixelSize: Theme.textSmall } }
+                        }
+                        Text { id: awardWhen; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } text: Theme.when(award.modelData.when); color: award.current ? Theme.textDim : Theme.textMuted; font { family: Theme.font; pixelSize: Theme.textSmall } }
+                        MouseArea { id: awardArea; anchors.fill: parent; hoverEnabled: Input.device === "mouse"; cursorShape: Qt.PointingHandCursor; onClicked: page.openGame(award.modelData.id) }
+                    }
+                }
+            }
+        }
         Text {
             Layout.fillWidth: true
             text: !page.stats.since ? qsTr("Sessions are counted from the first game you play with Pelihalli.")

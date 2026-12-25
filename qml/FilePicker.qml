@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Dialogs
 
-// Asks for a file: the system's own dialog with a mouse or keyboard, a built-in list that
-// works with a controller otherwise.  pick(title, kinds, startFile, path => …) and
+// Asks for a file: the desktop's own dialog with a mouse or keyboard, Qt's where there is none, and
+// a built-in list with a controller and in couch mode, as another window would open behind that.  pick(title, kinds, startFile, path => …) and
 // pickFolder(title, start, path => …)
 Item {
     id: root
@@ -11,35 +11,46 @@ Item {
     property string folder
     property var entries: []
     property bool folders: false
+    property bool builtIn: false
+    readonly property bool here: builtIn || Input.device === "gamepad"
+    property var instead: null // when the desktop has no dialog
 
     function pickFolder(title, start, callback) {
         done = callback
         kinds = []
         folders = true
-        if (Input.device === "gamepad") {
+        if (here) {
             list.title = title
             go(FileBrowser.folderOf(start + "/x"))
             list.open()
         } else {
-            systemFolder.title = title
-            systemFolder.currentFolder = "file://" + encodeURI(FileBrowser.folderOf(start + "/x"))
-            systemFolder.open()
+            const at = FileBrowser.folderOf(start + "/x")
+            instead = () => {
+                systemFolder.title = title
+                systemFolder.currentFolder = "file://" + encodeURI(at)
+                systemFolder.open()
+            }
+            portal.ask(title, true, at, "", [])
         }
     }
     function pick(title, extensions, start, callback) {
         done = callback
         folders = false
         kinds = extensions
-        if (Input.device === "gamepad") {
+        if (here) {
             list.title = title
             go(FileBrowser.folderOf(start))
             list.open()
         } else {
-            system.title = title
-            system.nameFilters = extensions.length
-                ? [qsTr("Pictures (%1)").arg(extensions.map(e => "*." + e).join(" "))] : [qsTr("All files (*)")]
-            system.currentFolder = "file://" + encodeURI(FileBrowser.folderOf(start))
-            system.open()
+            const at = FileBrowser.folderOf(start)
+            instead = () => {
+                system.title = title
+                system.nameFilters = extensions.length
+                    ? [qsTr("Pictures (%1)").arg(extensions.map(e => "*." + e).join(" "))] : [qsTr("All files (*)")]
+                system.currentFolder = "file://" + encodeURI(at)
+                system.open()
+            }
+            portal.ask(title, false, at, qsTr("Pictures"), extensions)
         }
     }
     function go(path) {
@@ -55,6 +66,11 @@ Item {
         done(entry.path)
     }
 
+    Portal {
+        id: portal
+        onChosen: path => root.done(path)
+        onMissing: root.instead()
+    }
     FileDialog {
         id: system
         onAccepted: root.done(decodeURIComponent(selectedFile.toString().replace(/^file:\/\//, "")))

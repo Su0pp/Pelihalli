@@ -25,6 +25,10 @@ class Settings : public QObject
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool mergeCopies READ mergeCopies WRITE setMergeCopies NOTIFY changed)
     Q_PROPERTY(bool startFullscreen READ startFullscreen WRITE setStartFullscreen NOTIFY changed)
+    Q_PROPERTY(bool startCouch READ startCouch WRITE setStartCouch NOTIFY changed)
+    // How big things are in couch mode, 0.7–1.5
+    Q_PROPERTY(double couchSize READ couchSize WRITE setCouchSize NOTIFY changed)
+    Q_PROPERTY(QString couchOrder READ couchOrder WRITE setCouchOrder NOTIFY changed) // "": each shelf's own
     Q_PROPERTY(bool trayIcon READ trayIcon WRITE setTrayIcon NOTIFY changed)
     // Whether closing the window leaves Pelihalli running in the tray
     Q_PROPERTY(bool closeToTray READ closeToTray WRITE setCloseToTray NOTIFY changed)
@@ -51,6 +55,12 @@ public:
     void setMergeCopies(bool v) { set("mergeCopies", v); }
     bool startFullscreen() const { return get("startFullscreen", false).toBool(); }
     void setStartFullscreen(bool v) { set("startFullscreen", v); }
+    bool startCouch() const { return get("startCouch", false).toBool(); }
+    void setStartCouch(bool v) { set("startCouch", v); }
+    double couchSize() const { return qBound(0.7, get("couchSize", 1.0).toDouble(), 1.5); }
+    void setCouchSize(double v) { set("couchSize", v); }
+    QString couchOrder() const { return get("couchOrder", QString()).toString(); }
+    void setCouchOrder(const QString &v) { set("couchOrder", v); }
     bool trayIcon() const { return get("trayIcon", true).toBool(); }
     void setTrayIcon(bool v) { set("trayIcon", v); }
     bool closeToTray() const { return get("closeToTray", true).toBool(); }

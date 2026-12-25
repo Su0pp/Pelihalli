@@ -8,4 +8,9 @@ Icon=pelihalli
 Terminal=false
 StartupWMClass=pelihalli
 Categories=Game;Qt;
+Actions=Couch;
 Keywords=game;steam;launcher;library;proton;controller;
+
+[Desktop Action Couch]
+Name=Couch Mode
+Exec=pelihalli --couch

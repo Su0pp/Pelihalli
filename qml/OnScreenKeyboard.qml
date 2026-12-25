@@ -17,7 +17,9 @@ C.Popup {
     parent: T.Overlay.overlay
     x: (parent.width - width) / 2
     y: parent.height - height - 24
-    width: Math.min(parent.width - 48, 760)
+    scale: Theme.zoom
+    transformOrigin: C.Popup.Bottom
+    width: Math.min(parent.width / Theme.zoom - 48, 760)
     padding: 18
     modal: true
     focus: true

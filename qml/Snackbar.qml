@@ -13,8 +13,10 @@ Rectangle {
     }
 
     anchors.horizontalCenter: parent.horizontalCenter
-    y: parent.height - (shown ? height + (Input.device === "gamepad" ? 82 : 24) : -8) // above the button hints
-    width: Math.min(label.implicitWidth + 40, parent.width - 48)
+    y: parent.height - (shown ? height + (Input.device === "gamepad" ? 82 : 24) * Theme.zoom : -8) // above the button hints
+    scale: Theme.zoom
+    transformOrigin: Item.Bottom
+    width: Math.min(label.implicitWidth + 40, parent.width / Theme.zoom - 48)
     height: Math.max(48, label.implicitHeight + 24)
     radius: Theme.radiusMedium
     color: Theme.text
@@ -29,7 +31,7 @@ Rectangle {
     Text {
         id: label
         anchors.centerIn: parent
-        width: Math.min(implicitWidth, root.parent.width - 88)
+        width: Math.min(implicitWidth, root.parent.width / Theme.zoom - 88)
         wrapMode: Text.WordWrap
         color: Theme.bg
         font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium }

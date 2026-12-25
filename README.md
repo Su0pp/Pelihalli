@@ -45,6 +45,16 @@ controller, a keyboard or a mouse.
 - Copies of saves after playing, with the last few of each game to go back to
 - Stats of what you played by week, month and year
 
+**Achievements**
+- Steam, Epic Games, GOG and RPCS3's trophies, and RetroAchievements for other consoles
+- What you have and what's left, when you earned it, and how many players have it
+- Hidden ones stay hidden until you choose them
+- The newest over all games under *Stats*
+
+**Couch mode**
+- Shelves of large covers in full screen, for a TV and a controller
+- Everything in a game's menu works there too, along with search and putting the computer to sleep
+
 **Collections and backlog**
 - A backlog: mark games as want to play, playing, finished or dropped
 - *Surprise me* picks a game for you
@@ -99,7 +109,8 @@ controller, a keyboard or a mouse.
 - Set up the buttons by pressing each one when it's asked for. The layout also counts in your own
   games when they use SDL or run with Proton
 - D-pad or left stick to move, with button hints for Xbox, PlayStation and Nintendo controllers
-- On-screen keyboard and a file picker that work without a mouse
+- On-screen keyboard and a file picker that work without a mouse; with one, the desktop's own file dialog
+  (through xdg-desktop-portal)
 - Ignores the controller while another window, such as a game, has the focus
 
 **Appearance**
@@ -150,7 +161,7 @@ This installs the program, its desktop entry and its icon under `/usr/local` (ch
 
 ## Usage
 
-`pelihalli --fullscreen` starts in full screen.
+`pelihalli --fullscreen` starts in full screen, and `pelihalli --couch` in couch mode.
 
 ### Controls
 
@@ -164,6 +175,7 @@ This installs the program, its desktop entry and its icon under `/usr/local` (ch
 | Menu | Menu | Game menu |
 | LB, RB | Ctrl+Shift+Tab, Ctrl+Tab | Previous or next page |
 | LT, RT | Page Up, Page Down | Scroll faster |
+| View (Share, −) | F10 | Couch mode |
 | | Ctrl+1 … Ctrl+7, Ctrl+, | Library, Installed, Favourites, Collections, Downloads, Stats, Proton, Settings |
 | | Ctrl+N | Add a game |
 | | Ctrl+R | Look for games again |
@@ -176,10 +188,41 @@ Nintendo controllers keep A as confirm.
 
 ### System tray
 
-The icon's menu lists the five games played last that are installed, and opens the library or the settings.
+The icon's menu lists the five games played last that are installed, and opens the library, couch mode or the settings.
 Closing the window leaves Pelihalli running there, with its downloads; *Exit Pelihalli* or Ctrl+Q quits. Both
 the icon and staying open can be turned off in Settings, under *Appearance*. Without a tray on the desktop,
 closing the window quits. Starting Pelihalli while it's running brings its window back.
+
+### Couch mode
+
+Open it from the tray, with the sofa next to *Add game*, with F10 or with the controller's View button (Share
+on PlayStation, − on Nintendo). The middle button does it too, but only while Steam isn't running, because Steam
+answers to that one itself. *Start in couch mode* and the size of everything are in Settings, under *Appearance*.
+
+Up and down (or LB and RB) go from shelf to shelf, left and right along one. The shelves are the games you
+played last, your backlog, favourites, collections, installed games, consoles, and all games. *Collections* and
+*Downloads* at the top open those pages, and *Sort* changes the order on all shelves but the first. The button next
+to the clock has the settings and the Proton versions, leaves couch mode, and puts the computer to sleep, restarts
+it or shuts it down.
+
+A game that's starting has its artwork on the screen until its window opens. On Hyprland, Pelihalli then hides,
+because a new window would stay behind one in full screen, and it's back when the game's last window closes. Windows
+that only show up for a moment, as Proton's do the first time a game runs, don't count. Other
+desktops put the game in front themselves. If nothing has come up there after ten seconds, Pelihalli leaves full
+screen, in case the game's window is behind it.
+
+### Achievements
+
+A game's page shows them, refreshed when you open it and after playing.
+
+- **Steam:** without a key, the ones of games you've played on this computer. With a Steam Web API key, those of
+  all your games, as long as *Game details* is public in your Steam profile's privacy settings.
+- **Epic Games and GOG:** what your account has. GOG games only unlock achievements while GOG Galaxy or something
+  that takes its place is running, which Pelihalli doesn't do yet.
+- **PlayStation 3:** the trophies RPCS3 keeps, once a game has run there.
+- **Other consoles:** from [RetroAchievements](https://retroachievements.org), with your user name and web API key
+  added in Settings. They're earned in the emulator, so sign in there as well. Games are found by the contents
+  of the cartridge's file, or by name for discs and archives.
 
 ### Starting games from outside
 
@@ -311,7 +354,7 @@ What isn't supported yet:
 - Cloud saves of GOG's Linux versions, which GOG doesn't have either
 - Games on Epic that install through the EA app or Ubisoft Connect. They're listed, but can't be
   installed
-- GOG Galaxy's achievements and multiplayer, and the Epic overlay
+- Unlocking achievements in GOG games, GOG Galaxy's multiplayer, and the Epic overlay
 
 ### Games from other launchers
 
@@ -376,9 +419,10 @@ All of them are free and are added in Settings.
 
 | Key | For | Where |
 | --- | --- | --- |
-| Steam Web API | Listing games you own but haven't installed | [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey) |
+| Steam Web API | Listing games you own but haven't installed, and achievements of all of them | [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey) |
 | SteamGridDB | Choosing artwork | [steamgriddb.com/profile/preferences/api](https://www.steamgriddb.com/profile/preferences/api) |
 | IGDB | More info for games that aren't from Steam | [dev.twitch.tv/console](https://dev.twitch.tv/console/apps/create): register an app with the type Confidential and `http://localhost` as the redirect address |
+| RetroAchievements | Achievements of emulated games | [retroachievements.org/settings](https://retroachievements.org/settings) |
 
 ### Files
 
@@ -387,9 +431,12 @@ All of them are free and are added in Settings.
 | `~/.config/pelihalli/pelihalli.conf` | Settings |
 | `~/.config/pelihalli/steam-api-key` | Your Steam Web API key, readable only by you |
 | `~/.config/pelihalli/steamgriddb-key`, `igdb-keys` | Keys for SteamGridDB and IGDB, readable only by you |
+| `~/.config/pelihalli/retroachievements` | Your name and key there, readable only by you |
 | `~/.config/pelihalli/epic/`, `gog/` | Your sign-in and what's installed, readable only by you |
 | `~/.config/pelihalli/controllers.txt` | Controllers you've set up, as SDL mappings |
 | `~/.local/share/pelihalli/library.db` | Library and playtime |
+| `~/.local/share/pelihalli/achievements/` | Achievements of each game |
+| `~/.local/share/pelihalli/retroachievements/` | RetroAchievements' lists of games |
 | `~/.local/share/pelihalli/art/` | Downloaded and chosen artwork |
 | `~/.local/share/pelihalli/prefixes/` | Proton prefixes of Windows games, except those added from another launcher |
 | `~/.local/share/pelihalli/saves/` | Copies of saves, made before syncing |
@@ -403,7 +450,7 @@ All of them are free and are added in Settings.
 | `~/.cache/pelihalli/installers/` | Installers of the EA app, Ubisoft Connect and Battle.net |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each game not from Steam, and of its first set-up |
 
-Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else there is written to.
+Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else there is written to; achievements are only read from it.
 
 ## Troubleshooting
 
@@ -424,6 +471,8 @@ Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else th
   set-up may be missing there.
 - **A store says its sign-in isn't accepted any more:** sign out and in again in Settings.
 - **A game has the wrong info, or none:** choose *Find the game…* in its menu.
+- **An emulated game has no achievements:** RetroAchievements doesn't have a set for every game. If it does, the
+  file may have another name than the game has there. Cartridge files that aren't in an archive are found by their contents.
 - **A session is missing from your playtime:** when Pelihalli is closed during a game that isn't
   from Steam, open it again before the game ends to have the whole session counted.
 
@@ -441,6 +490,9 @@ when there's no SteamGridDB key. Steam's store is also asked which of your Steam
 
 The list of save folders is downloaded whole from GitHub every two weeks, so it doesn't tell which games you
 have.
+
+Achievements come from Steam (by the game's number, and with your key also your profile's), Epic Games and GOG for
+games there, and RetroAchievements when you've added its key; it gets your user name and which game it's about.
 
 Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and
 saves, with your account. For an installed game, its number at the store is sent to umu-launcher's public list

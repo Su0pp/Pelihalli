@@ -17,19 +17,21 @@ C.Popup {
     // Opens at a point in `item`'s coordinates, kept inside the window.
     function openAt(item, x, y) {
         const p = item.mapToItem(T.Overlay.overlay, x, y)
-        root.x = Math.min(p.x, T.Overlay.overlay.width - width - 8)
-        root.y = Math.max(8, Math.min(p.y, T.Overlay.overlay.height - implicitHeight - 8))
+        root.x = Math.min(p.x, T.Overlay.overlay.width - width * Theme.zoom - 8)
+        root.y = Math.max(8, Math.min(p.y, T.Overlay.overlay.height - implicitHeight * Theme.zoom - 8))
         open()
     }
 
     parent: T.Overlay.overlay
+    scale: Theme.zoom
+    transformOrigin: C.Popup.TopLeft
     width: 236
     padding: 6
     focus: true
     closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutside
 
     enter: Transition {
-        NumberAnimation { property: "scale"; from: 0.92; to: 1; duration: Theme.medium; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.springDefault }
+        NumberAnimation { property: "scale"; from: 0.92 * Theme.zoom; to: Theme.zoom; duration: Theme.medium; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.springDefault }
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fast }
     }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 100 } }
@@ -45,7 +47,7 @@ C.Popup {
 
     contentItem: Flickable {
         id: scroller
-        implicitHeight: Math.min(root.fullHeight, (root.parent ? root.parent.height : 600) - 40)
+        implicitHeight: Math.min(root.fullHeight, (root.parent ? root.parent.height : 600) / Theme.zoom - 40)
         contentHeight: root.fullHeight
         clip: contentHeight > height
         boundsBehavior: Flickable.StopAtBounds

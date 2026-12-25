@@ -9,6 +9,7 @@ Platform.SystemTrayIcon {
     signal play(string id)
     signal show()
     signal go(int page)
+    signal couch()
 
     component Recent: Platform.MenuItem {
         property int n
@@ -31,6 +32,7 @@ Platform.SystemTrayIcon {
         Recent { n: 4 }
         Platform.MenuSeparator { visible: root.recent.length > 0 }
         Platform.MenuItem { text: qsTr("Library"); onTriggered: root.go(0) }
+        Platform.MenuItem { text: qsTr("Couch mode"); onTriggered: root.couch() }
         Platform.MenuItem { text: qsTr("Settings"); onTriggered: root.go(7) }
         Platform.MenuSeparator {}
         Platform.MenuItem { text: qsTr("Exit Pelihalli"); onTriggered: Qt.exit(0) }

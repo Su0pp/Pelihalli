@@ -13,7 +13,9 @@ with open(os.path.join(cfg, "calls.log"), "a") as f: f.write(" ".join(args) + "\
 state = json.load(open(os.path.join(cfg, "stand-in.json"))) if os.path.exists(os.path.join(cfg, "stand-in.json")) else {}
 build = state.get("build", "5001")
 
-if cmd == "auth":
+if cmd == "auth" and opt("--client-id"): # a token for one game
+    print(json.dumps(dict(access_token="token-of-" + opt("--client-secret"), user_id="77")))
+elif cmd == "auth":
     if opt("--code"):
         if opt("--code").startswith("refused"): print(json.dumps(dict(error=True))); sys.exit(0)
         write(account, {"46899977096215655": dict(access_token="gog-token", user_id="77", refresh_token="r")})
