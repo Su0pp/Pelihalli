@@ -277,7 +277,8 @@ Window {
             , { text: qsTr("Artwork…"), icon: Icons.brush, action: "art" }
             , { text: qsTr("Move to…"), icon: Icons.move, action: "kinds" }
             , { text: qsTr("Shortcuts…"), icon: Icons.shortcut, action: "shortcuts" }
-        ]).concat(Library.backups.covers(id) ? [{ text: qsTr("Save backups…"), icon: Icons.saveBackup, action: "backups" }] : [])
+        ]).concat(Library.mods.covers(id) ? [{ text: qsTr("Mods…"), icon: Icons.puzzle, action: "mods" }] : [])
+          .concat(Library.backups.covers(id) ? [{ text: qsTr("Save backups…"), icon: Icons.saveBackup, action: "backups" }] : [])
           .concat(g.kind !== "game" ? [] : [g.copies.length > 1 ? { text: qsTr("Copies…"), icon: Icons.copies, action: "copies" } : { text: qsTr("Merge with…"), icon: Icons.merge, action: "merge" }],
                  store ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
                         { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" }].concat(
@@ -512,6 +513,7 @@ Window {
             case "options": optionsDialog.edit(id); break
             case "saves": savesDialog.show(id); break
             case "backups": backupsDialog.show(id); break
+            case "mods": modsDialog.show(id); break
             case "shortcuts": {
                 const now = Library.shortcuts.state(id)
                 submenu.items = [{ header: qsTr("Start it from") },
@@ -665,6 +667,7 @@ Window {
     SavesDialog { id: savesDialog }
     SavesQuestion { id: savesQuestion }
     BackupsDialog { id: backupsDialog; picker: files }
+    ModsDialog { id: modsDialog; picker: files; onSettings: if (win.couch) couchLoader.item.openPage("settings"); else win.go(7) }
     Connections {
         target: Library.saves
         function onQuestionChanged() { if (Library.saves.question.id && !win.visible) win.present() }

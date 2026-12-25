@@ -2,6 +2,7 @@
 #include "../src/portal.h"
 #include "../src/windowwatch.h"
 #include "../src/library.h"
+#include "../src/modfiles.h"
 #include "../src/yaml.h"
 #include "../src/nav.h"
 #include "../src/appinfo.h"
@@ -25,6 +26,7 @@
 #include <QSettings>
 #include <QDBusArgument>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDBusContext>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
@@ -1560,13 +1562,21 @@ last: 'wrapped
     {
         Portal p;
         QSignalSpy chosen(&p, &Portal::chosen), canceled(&p, &Portal::canceled), missing(&p, &Portal::missing);
-        p.ask(u"A file"_s, false, u"/tmp"_s, {}, {});
-        QTRY_COMPARE(missing.count(), 1); // nobody there
-
+        const QString name = u"org.freedesktop.portal.Desktop"_s;
         QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"portal"_s);
+        // With the desktop's own portal there, this would open a real file dialog
+        if (bus.isConnected() && bus.interface()->isServiceRegistered(name))
+            QSKIP("needs a session bus of its own, as from dbus-run-session");
+        if (!bus.isConnected() || !bus.interface()->activatableServiceNames().value().contains(name)) {
+            p.ask(u"A file"_s, false, u"/tmp"_s, {}, {});
+            QTRY_COMPARE(missing.count(), 1); // nobody there
+        }
+        if (!bus.isConnected())
+            QSKIP("needs a session bus, as from dbus-run-session");
+        missing.clear();
         FakePortal fake;
         QVERIFY(bus.registerObject(u"/org/freedesktop/portal/desktop"_s, &fake, QDBusConnection::ExportAllSlots));
-        QVERIFY(bus.registerService(u"org.freedesktop.portal.Desktop"_s));
+        QVERIFY(bus.registerService(name));
         fake.uris = { u"file:///tmp/a%20b%23%C3%A4.png"_s };
         p.ask(u"A picture"_s, false, u"/tmp"_s, u"Pictures"_s, { u"png"_s, u"jpg"_s });
         QTRY_COMPARE(chosen.count(), 1);
@@ -1580,9 +1590,9 @@ last: 'wrapped
         QVERIFY(fake.options.value(u"directory"_s).toBool() && !fake.options.contains(u"filters"_s));
         fake.response = 2;
         p.ask(u"A folder"_s, true, {}, {}, {});
-        QTRY_COMPARE(missing.count(), 2);
+        QTRY_COMPARE(missing.count(), 1);
         QCOMPARE(chosen.count(), 1);
-        bus.unregisterService(u"org.freedesktop.portal.Desktop"_s);
+        bus.unregisterService(name);
         QDBusConnection::disconnectFromBus(u"portal"_s);
     }
 
@@ -1777,6 +1787,335 @@ last: 'wrapped
         lib.removeOwn(byFile);
         qunsetenv("PELIHALLI_ONLINE_API");
         QSettings().clear();
+    }
+
+    static QByteArray content(const QString &path)
+    {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("(not there)");
+    }
+
+    void modPackages()
+    {
+        const QByteArray json = R"([{"route":"BepInEx/plugins","defaultFileExtensions":[".dll"],"trackingMethod":"subdir","subRoutes":[],"isDefaultLocation":true},
+            {"route":"BepInEx/patchers","defaultFileExtensions":[],"trackingMethod":"subdir","subRoutes":[]},
+            {"route":"BepInEx/monomod","defaultFileExtensions":[".mm.dll"],"trackingMethod":"subdir","subRoutes":[]},
+            {"route":"BepInEx/config","defaultFileExtensions":[],"trackingMethod":"none","subRoutes":[]}])";
+        const QList<ModFiles::Rule> rules = ModFiles::rules(QJsonDocument::fromJson(json).array());
+        QCOMPARE(rules.size(), 4);
+        QTemporaryDir dir;
+        const QString p = dir.path() + "/mod"_L1;
+        for (const char *f : { "manifest.json", "Boat.dll", "Hook.mm.dll", "plugins/Deep/pic.png", "BepInEx/config/boat.cfg", "extra/Other.dll", "Patchers/pre.dll" })
+            write(p + u'/' + QLatin1String(f), f);
+        QFile::link(u"/etc/passwd"_s, p + "/plugins/link.dll"_L1);
+        QHash<QString, QString> to;
+        for (const ModFiles::File &f : ModFiles::package(p, u"bepinex"_s, rules, {}, u"Me-Boat"_s))
+            to.insert(f.from, f.to);
+        QCOMPARE(to, (QHash<QString, QString>{ { u"manifest.json"_s, u"BepInEx/plugins/Me-Boat/manifest.json"_s }, { u"Boat.dll"_s, u"BepInEx/plugins/Me-Boat/Boat.dll"_s },
+                     { u"Hook.mm.dll"_s, u"BepInEx/monomod/Me-Boat/Hook.mm.dll"_s }, { u"plugins/Deep/pic.png"_s, u"BepInEx/plugins/Me-Boat/Deep/pic.png"_s },
+                     { u"BepInEx/config/boat.cfg"_s, u"BepInEx/config/boat.cfg"_s }, { u"extra/Other.dll"_s, u"BepInEx/plugins/Me-Boat/Other.dll"_s },
+                     { u"Patchers/pre.dll"_s, u"BepInEx/patchers/Me-Boat/pre.dll"_s } }));
+
+        const QString l = dir.path() + "/loader"_L1;
+        write(l + "/manifest.json"_L1, "x");
+        write(l + "/BepInExPack/winhttp.dll"_L1, "x");
+        write(l + "/BepInExPack/BepInEx/core/a.dll"_L1, "x");
+        QCOMPARE(ModFiles::loaderPackage(l, u"bepinex"_s, u"BepInExPack"_s),
+                 (QList<ModFiles::File>{ { u"BepInExPack/BepInEx/core/a.dll"_s, u"BepInEx/core/a.dll"_s }, { u"BepInExPack/winhttp.dll"_s, u"winhttp.dll"_s } }));
+
+        // Names with "\" in them, as some Windows programs write
+        write(dir.path() + "/odd/plugins\\x.dll"_L1, "x");
+        write(dir.path() + "/odd/..\\..\\out.dll"_L1, "x");
+        ModFiles::straighten(dir.path() + "/odd"_L1);
+        QVERIFY(QFile::exists(dir.path() + "/odd/plugins/x.dll"_L1));
+        QVERIFY(!QFile::exists(QFileInfo(dir.path()).path() + "/out.dll"_L1));
+
+        // Files without instructions
+        const QString g = dir.path() + "/game"_L1;
+        write(g + "/Data/a.txt"_L1, "x");
+        write(g + "/Ship/Content/Paks/main.pak"_L1, "x");
+        write(dir.path() + "/a/My Mod v1/readme.txt"_L1, "x");
+        write(dir.path() + "/a/My Mod v1/data/b.bin"_L1, "x");
+        QCOMPARE(ModFiles::places(dir.path() + "/a"_L1, g, u"M"_s, {}).first(), (ModFiles::Place{ u"My Mod v1"_s, {}, true }));
+        write(dir.path() + "/b/Skin/skin.pak"_L1, "x");
+        QCOMPARE(ModFiles::places(dir.path() + "/b"_L1, g, u"M"_s, {}).first(), (ModFiles::Place{ u"Skin"_s, u"Ship/Content/Paks/~mods"_s, true }));
+        write(dir.path() + "/c/thing.bin"_L1, "x");
+        const auto unsure = ModFiles::places(dir.path() + "/c"_L1, g, u"M"_s, u"Data/x"_s);
+        QCOMPARE(unsure.size(), 2);
+        QVERIFY(!unsure.first().sure && unsure.first().to == "Data/x"_L1 && unsure.last().to.isEmpty());
+
+        const QByteArray reg = "WINE REGISTRY Version 2\n\n[Software\\\\Wine\\\\DllOverrides] 1700000000\n#time=1\n\"version\"=\"builtin\"\n\n[Software\\\\Wine\\\\Drives] 1\n\"a\"=\"b\"\n";
+        const QByteArray told = ModFiles::withOverrides(reg, { u"version"_s, u"winhttp"_s });
+        QCOMPARE(told, QByteArray(reg).replace("\"version\"=\"builtin\"\n", "\"version\"=\"native,builtin\"\n\"winhttp\"=\"native,builtin\"\n"));
+        QCOMPARE(ModFiles::withOverrides(told, { u"winhttp"_s }), told);
+        const QByteArray fresh = ModFiles::withOverrides("WINE REGISTRY Version 2\n\n[A] 1\n\"a\"=\"b\"\n", { u"winhttp"_s });
+        QVERIFY(fresh.startsWith("WINE REGISTRY Version 2\n\n[A] 1\n\"a\"=\"b\"\n\n[Software\\\\Wine\\\\DllOverrides]") && fresh.endsWith("\n\"winhttp\"=\"native,builtin\"\n"));
+        QCOMPARE(ModFiles::withOverrides(fresh, { u"winhttp"_s }), fresh);
+    }
+
+    void modPlacing()
+    {
+        QTemporaryDir dir;
+        const QString g = dir.path() + "/game"_L1, keep = dir.path() + "/keep"_L1, a = dir.path() + "/a"_L1, b = dir.path() + "/b"_L1;
+        write(g + "/Data/pic.png"_L1, "original");
+        write(a + "/data/PIC.png"_L1, "from a");
+        write(a + "/data/new/a.cfg"_L1, "first");
+        write(b + "/pic.png"_L1, "from b");
+        const ModFiles::Layer la{ u"x:a"_s, a, ModFiles::asIs(a, {}, {}) }, lb{ u"x:b"_s, b, ModFiles::asIs(b, {}, u"DATA"_s) };
+        QCOMPARE(ModFiles::apply(g, keep, { la }, true), QString());
+        QCOMPARE(content(g + "/Data/pic.png"_L1), QByteArray("from a")); // the game's own spelling
+        QCOMPARE(QDir(g).entryList(QDir::Dirs | QDir::NoDotAndDotDot), QStringList{ u"Data"_s });
+        QCOMPARE(ModFiles::apply(g, keep, { la, lb }, true), QString());
+        QCOMPARE(content(g + "/Data/pic.png"_L1), QByteArray("from b"));
+        // Settings that were changed stay changed, also through being turned off and an update
+        write(g + "/Data/new/a.cfg"_L1, "changed by hand");
+        QCOMPARE(ModFiles::apply(g, keep, { la }, true), QString());
+        QCOMPARE(content(g + "/Data/pic.png"_L1), QByteArray("from a"));
+        QCOMPARE(content(g + "/Data/new/a.cfg"_L1), QByteArray("changed by hand"));
+        QCOMPARE(ModFiles::apply(g, keep, {}, true), QString());
+        QCOMPARE(content(g + "/Data/pic.png"_L1), QByteArray("original"));
+        QVERIFY(!QFileInfo::exists(g + "/Data/new"_L1)); // nothing's left
+        QVERIFY(ModFiles::placed(keep).isEmpty());
+        QCOMPARE(ModFiles::apply(g, keep, { la }, true), QString());
+        QCOMPARE(content(g + "/Data/new/a.cfg"_L1), QByteArray("changed by hand"));
+        // The game's own update came over it: that's the new original
+        write(g + "/Data/pic.png"_L1, "original, second edition");
+        QCOMPARE(ModFiles::apply(g, keep, { la }, true), QString());
+        QCOMPARE(content(g + "/Data/pic.png"_L1), QByteArray("from a"));
+        QCOMPARE(ModFiles::apply(g, keep, {}, true), QString());
+        QCOMPARE(content(g + "/Data/pic.png"_L1), QByteArray("original, second edition"));
+        // Never outside of the game, also not through a link
+        write(dir.path() + "/outside/keep.txt"_L1, "mine");
+        QFile::link(dir.path() + "/outside"_L1, g + "/link"_L1);
+        const ModFiles::Layer up{ u"x:c"_s, b, { { u"pic.png"_s, u"../outside/keep.txt"_s } } }, through{ u"x:d"_s, b, { { u"pic.png"_s, u"link/keep.txt"_s } } };
+        QVERIFY(!ModFiles::apply(g, keep, { up }, true).isEmpty());
+        QVERIFY(!ModFiles::apply(g, keep, { through }, true).isEmpty());
+        QCOMPARE(content(dir.path() + "/outside/keep.txt"_L1), QByteArray("mine"));
+        QCOMPARE(ModFiles::apply(g, keep, {}, true), QString());
+        QCOMPARE(content(dir.path() + "/outside/keep.txt"_L1), QByteArray("mine"));
+        QVERIFY(!ModFiles::apply(QDir::homePath(), keep, {}, true).isEmpty());
+    }
+
+    void mods()
+    {
+        if (QStandardPaths::findExecutable(u"bsdtar"_s).isEmpty())
+            QSKIP("needs bsdtar");
+        QTemporaryDir dir;
+        const auto md5 = [](const QByteArray &d) { return QString::fromLatin1(QCryptographicHash::hash(d, QCryptographicHash::Md5).toHex()); };
+        const auto q = [](const char *json) { return QByteArray(json).replace('\'', '"'); };
+        // Packs what's given into a zip
+        const auto zip = [&](const QHash<QString, QByteArray> &files) {
+            QTemporaryDir box;
+            for (auto it = files.begin(); it != files.end(); ++it)
+                write(box.path() + "/in/"_L1 + it.key(), it.value());
+            QProcess::execute(u"bsdtar"_s, { u"-acf"_s, box.path() + "/x.zip"_L1, u"-C"_s, box.path() + "/in"_L1, u"."_s });
+            return content(box.path() + "/x.zip"_L1);
+        };
+        const QByteArray loader = zip({ { u"manifest.json"_s, "{}" }, { u"BepInExPack/winhttp.dll"_s, "proxy" }, { u"BepInExPack/BepInEx/core/core.dll"_s, "core" } });
+        const QByteArray boat = zip({ { u"Boat.dll"_s, "boat" }, { u"config/boat.cfg"_s, "speed=1" } }), boat2 = zip({ { u"Boat.dll"_s, "boat 2" }, { u"config/boat.cfg"_s, "speed=1" } });
+        const QByteArray skin = zip({ { u"art/skin.bin"_s, "skin" } });
+        QByteArray boatVersion = "1.0.0";
+        QByteArrayList asked;
+        QByteArray base;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        base = "http://127.0.0.1:" + QByteArray::number(server.serverPort());
+        const auto package = [&](const QByteArray &full, const QByteArray &version, const QByteArray &needs) {
+            return q("{'latest':{'version_number':'") + version + q("','download_url':'") + base + "/dl/" + full + "-" + version + q("','icon':'','dependencies':[") + needs + "]}}";
+        };
+        const auto file = [&](const QByteArray &id, const QByteArray &md5sum) {
+            return q("{'_idRow':") + id + q(",'_sFile':'skin.zip','_nFilesize':100,'_tsDateAdded':1700000000,'_sDownloadUrl':'") + base + q("/dl/skin','_sMd5Checksum':'") + md5sum + q("','_sAvState':'done','_sAvResult':'clean'}");
+        };
+        bool broken = false;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket *s = server.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [&, s] {
+                const QByteArray path = s->readAll().split(' ').value(1);
+                asked << path;
+                QByteArray status = "200 OK", out = "{}";
+                if (path.contains("schema/dev"))
+                    out = q("{'games':{'tiny-boats':{'meta':{'displayName':'Tiny Boats'},'thunderstore':{},'distributions':[],'r2modman':[{'gameInstanceType':'game','packageLoader':'bepinex','distributions':[],'installRules':["
+                          "{'route':'BepInEx/plugins','defaultFileExtensions':['.dll'],'trackingMethod':'subdir','subRoutes':[],'isDefaultLocation':true},{'route':'BepInEx/config','defaultFileExtensions':[],'trackingMethod':'none','subRoutes':[]}]}]}},"
+                          "'modloaderPackages':[{'packageId':'Bep-InEx','rootFolder':'BepInExPack','loader':'bepinex'}]}");
+                else if (path.contains("cyberstorm/listing/tiny-boats"))
+                    out = q("{'count':1,'next':null,'results':[{'namespace':'Me','name':'Big_Boat','description':'Bigger','icon_url':'','download_count':12,'rating_count':3,'size':1,'last_updated':'2026-01-02T03:04:05Z'}]}");
+                else if (path.contains("package/Me/Big_Boat"))
+                    out = package("Me-Big_Boat", boatVersion, q("'Bep-InEx-5.4.21','ebkr-r2modman-3.0.0'"));
+                else if (path.contains("package/Bep/InEx"))
+                    out = package("Bep-InEx", "5.4.21", "");
+                else if (path.contains("/dl/Me-"))
+                    out = boatVersion == "1.0.0" ? boat : boat2;
+                else if (path.contains("/dl/Bep-"))
+                    out = loader;
+                else if (path.contains("/dl/skin"))
+                    out = skin;
+                else if (path.contains("_sModelName=Game"))
+                    out = q("{'_aRecords':[{'_idRow':7,'_sModelName':'Game','_sName':'Tiny Boats'},{'_idRow':8,'_sModelName':'Game','_sName':'Tiny Boats 2'}]}");
+                else if (path.contains("/Mod/Index"))
+                    out = q("{'_aMetadata':{'_bIsComplete':true},'_aRecords':[{'_idRow':70,'_sModelName':'Mod','_sName':'Red skin','_bHasFiles':true},{'_idRow':71,'_sName':'Hidden','_sInitialVisibility':'hide'}]}");
+                else if (path.contains("/Mod/70/ProfilePage"))
+                    out = q("{'_sName':'Red skin','_aSubmitter':{'_sName':'Ann'}}");
+                else if (path.contains("/Mod/70/DownloadPage"))
+                    out = q("{'_aFiles':[") + file("700", md5(broken ? "x" : skin).toLatin1()) + "," + file("701", md5(skin).toLatin1()) + "]}";
+                else if (path.startsWith("/v1/")) {
+                    if (!path.contains("api_key=goodkey"))
+                        status = "401 Unauthorized";
+                    else
+                        out = path.contains("/mods") ? q("{'data':[{'id':5,'name':'Sails'}],'result_total':1}") : q("{'data':[{'id':3,'name':'Tiny Boats'}]}");
+                } else
+                    status = "404 Not Found";
+                s->write("HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Length: " + QByteArray::number(out.size()) + "\r\n\r\n" + out);
+                s->disconnectFromHost();
+            });
+        });
+        qputenv("PELIHALLI_ONLINE_API", base);
+        QSettings().setValue(u"online"_s, true);
+        const QString g = dir.path() + "/Tiny Boats"_L1;
+        write(g + "/boats.exe"_L1, "MZ");
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        const QString id = lib.saveOwn({}, { { u"path"_s, g + "/boats.exe"_L1 }, { u"name"_s, u"Tiny Boats"_s } });
+        Mods &m = *lib.mods();
+        QVERIFY(m.covers(id) && !m.covers(u"steam:nope"_s));
+        QSignalSpy failed(&m, &Mods::failed);
+        m.open(id);
+        QTRY_COMPARE(m.site(id, u"thunderstore"_s)[u"state"_s].toString(), u"ready"_s);
+        m.browse(id, u"thunderstore"_s, {}, u"popular"_s);
+        QTRY_COMPARE(m.results(id, u"thunderstore"_s)[u"items"_s].toList().size(), 1);
+        QCOMPARE(m.results(id, u"thunderstore"_s)[u"items"_s].toList().first().toMap()[u"name"_s].toString(), u"Big Boat"_s);
+
+        // With what it needs
+        m.install(id, u"ts:Me-Big_Boat"_s);
+        QVERIFY(m.working(id));
+        QTRY_VERIFY(!m.working(id));
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.value(0).value(0).toString()));
+        QCOMPARE(content(g + "/winhttp.dll"_L1), QByteArray("proxy"));
+        QCOMPARE(content(g + "/BepInEx/plugins/Me-Big_Boat/Boat.dll"_L1), QByteArray("boat"));
+        QCOMPARE(m.overrides(id), QStringList{ u"winhttp"_s });
+        QCOMPARE(m.state(id)[u"count"_s].toInt(), 2);
+        QVERIFY(m.state(id)[u"note"_s].toString().isEmpty());
+        QVERIFY(!QFileInfo::exists(m_home.path() + "/.local/share/pelihalli/mods/"_L1 + QString(id).replace(u':', u'-') + "/download"_L1));
+
+        // Off and on again, and all of it
+        m.setOn(id, u"ts:Me-Big_Boat"_s, false);
+        QTRY_VERIFY(!m.working(id));
+        QVERIFY(!QFileInfo::exists(g + "/BepInEx/plugins"_L1) && QFile::exists(g + "/winhttp.dll"_L1));
+        m.setAllOn(id, false);
+        QTRY_VERIFY(!m.working(id));
+        QCOMPARE(QDir(g).entryList(QDir::AllEntries | QDir::NoDotAndDotDot), QStringList{ u"boats.exe"_s });
+        QVERIFY(m.overrides(id).isEmpty());
+        m.setAllOn(id, true);
+        QTRY_VERIFY(!m.working(id));
+        m.setOn(id, u"ts:Me-Big_Boat"_s, true);
+        QTRY_VERIFY(!m.working(id));
+
+        // An update keeps settings
+        write(g + "/BepInEx/config/boat.cfg"_L1, "speed=9");
+        boatVersion = "1.1.0";
+        {
+            Library again; // as after a restart
+            QTRY_VERIFY(again.ready());
+            Mods &n = *again.mods();
+            n.open(id);
+            QTRY_COMPARE(n.state(id)[u"updates"_s].toInt(), 1);
+            n.update(id);
+            QTRY_VERIFY(!n.working(id));
+            QCOMPARE(n.state(id)[u"updates"_s].toInt(), 0);
+            QCOMPARE(content(g + "/BepInEx/plugins/Me-Big_Boat/Boat.dll"_L1), QByteArray("boat 2"));
+            QCOMPARE(content(g + "/BepInEx/config/boat.cfg"_L1), QByteArray("speed=9"));
+            // Takes the loader along, which was only there for it
+            n.remove(id, u"ts:Me-Big_Boat"_s);
+            QTRY_VERIFY(!n.working(id));
+            QCOMPARE(QDir(g).entryList(QDir::AllEntries | QDir::NoDotAndDotDot), QStringList{ u"boats.exe"_s });
+        }
+
+        // GameBanana: which file, and where to
+        Library third;
+        QTRY_VERIFY(third.ready());
+        Mods &b = *third.mods();
+        QSignalSpy wrong(&b, &Mods::failed);
+        b.findSite(id, u"gamebanana"_s);
+        QTRY_COMPARE(b.site(id, u"gamebanana"_s)[u"id"_s].toString(), u"7"_s);
+        b.browse(id, u"gamebanana"_s, {}, u"popular"_s);
+        QTRY_COMPARE(b.results(id, u"gamebanana"_s)[u"items"_s].toList().size(), 1);
+        const auto question = [&] { return b.state(id)[u"question"_s].toMap(); };
+        broken = true;
+        b.install(id, u"gb:70"_s);
+        QTRY_COMPARE(question()[u"options"_s].toList().size(), 2);
+        b.answer(id, 0);
+        QTRY_COMPARE(wrong.count(), 1); // not what was announced
+        QVERIFY(b.state(id)[u"mods"_s].toList().isEmpty());
+        b.install(id, u"gb:70"_s);
+        QTRY_COMPARE(question()[u"kind"_s].toString(), u"file"_s);
+        b.cancel(id);
+        QVERIFY(!b.working(id));
+        b.install(id, u"gb:70"_s);
+        QTRY_COMPARE(question()[u"kind"_s].toString(), u"file"_s);
+        b.answer(id, 1);
+        QTRY_COMPARE(question()[u"kind"_s].toString(), u"place"_s);
+        b.answerFolder(id, dir.path());
+        QCOMPARE(wrong.count(), 2); // outside of the game
+        QDir().mkpath(g + "/Stuff"_L1);
+        b.answerFolder(id, g + "/Stuff"_L1);
+        QTRY_VERIFY(!b.working(id));
+        QCOMPARE(content(g + "/Stuff/art/skin.bin"_L1), QByteArray("skin"));
+        b.remove(id, u"gb:70"_s);
+        QTRY_VERIFY(!b.working(id));
+        QVERIFY(!QFile::exists(g + "/Stuff/art/skin.bin"_L1));
+
+        // mod.io's key
+        wrong.clear();
+        b.setModio(QString::fromLatin1(base + "/v1"), u"badkey"_s);
+        QTRY_COMPARE(wrong.count(), 1);
+        QVERIFY(!wrong.first().first().toString().contains("badkey"_L1) && !b.hasModio());
+        b.setModio(QString::fromLatin1(base + "/v1/"), u"goodkey"_s);
+        QTRY_VERIFY(b.hasModio());
+        const QFileInfo secret(m_home.path() + "/.config/pelihalli/mod-io"_L1);
+        QVERIFY(secret.exists() && !(secret.permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+        b.findSite(id, u"modio"_s);
+        QTRY_COMPARE(b.site(id, u"modio"_s)[u"id"_s].toString(), u"3"_s);
+        b.browse(id, u"modio"_s, u"sail & co"_s, u"popular"_s);
+        QTRY_COMPARE(b.results(id, u"modio"_s)[u"items"_s].toList().size(), 1);
+        QVERIFY(asked.last().contains("_q=sail%20%26%20co"));
+        b.setModio({}, {});
+        QVERIFY(!QFile::exists(secret.filePath()));
+        qunsetenv("PELIHALLI_ONLINE_API");
+        QVERIFY(!Mods::modioAddress(u"https://evil.example/v1"_s).isValid());
+        QCOMPARE(Mods::modioAddress(u"u-12.modapi.io/v1/"_s).toString(), u"https://u-12.modapi.io/v1"_s);
+        lib.removeOwn(id);
+        QSettings().clear();
+    }
+
+    // A Steam game's own Windows folder is told about the mod loader, and Workshop items are listed
+    void modsOfSteam()
+    {
+        const QString apps = m_steam + "/steamapps"_L1, id = u"steam:620"_s, reg = apps + "/compatdata/620/pfx/user.reg"_L1;
+        write(apps + "/workshop/appworkshop_620.acf"_L1, "\"AppWorkshop\"\n{\n\"WorkshopItemsInstalled\"\n{\n\"123\"\n{\n\"size\" \"5\"\n\"timeupdated\" \"9\"\n}\n}\n}\n");
+        write(apps + "/common/Portal 2/portal2.exe"_L1, "MZ");
+        const QString kept = m_home.path() + "/.local/share/pelihalli/mods/steam-620"_L1;
+        write(kept + "/mods.json"_L1, R"({"mods":[{"key":"gb:1","site":"gamebanana","name":"Proxy","strip":"","to":"","on":true}]})");
+        write(kept + "/files/gb-1/winhttp.dll"_L1, "proxy");
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        Mods &m = *lib.mods();
+        m.open(id);
+        const QVariantList items = m.state(id)[u"workshop"_s].toList();
+        QCOMPARE(items.size(), 1);
+        QCOMPARE(items.first().toMap()[u"id"_s].toString(), u"123"_s);
+        m.repair(id);
+        QTRY_VERIFY(!m.working(id));
+        QVERIFY(QFile::exists(apps + "/common/Portal 2/winhttp.dll"_L1));
+        QCOMPARE(m.steamOptions(id), u"WINEDLLOVERRIDES=\"winhttp=n,b\" %command%"_s); // never started: there's no Windows folder yet
+        write(reg, "WINE REGISTRY Version 2\n");
+        m.open(id);
+        QVERIFY(content(reg).contains("\"winhttp\"=\"native,builtin\""));
+        QCOMPARE(content(reg + ".before-mods"_L1), QByteArray("WINE REGISTRY Version 2\n"));
+        QVERIFY(m.steamOptions(id).isEmpty());
+        m.remove(id, u"gb:1"_s);
+        QTRY_VERIFY(!m.working(id));
+        QVERIFY(!QFile::exists(apps + "/common/Portal 2/winhttp.dll"_L1));
+        QDir(kept).removeRecursively();
+        QFile::remove(apps + "/common/Portal 2/portal2.exe"_L1);
     }
 
     void filter()

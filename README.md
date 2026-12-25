@@ -51,6 +51,12 @@ controller, a keyboard or a mouse.
 - Hidden ones stay hidden until you choose them
 - The newest over all games under *Stats*
 
+**Mods**
+- Mods from Thunderstore, GameBanana and mod.io, found, installed and updated for games on this computer, with
+  the other mods they need
+- Each can be turned off, or all of them at once, and the game's own files come back
+- What's installed from the Steam Workshop is listed
+
 **Couch mode**
 - Shelves of large covers in full screen, for a TV and a controller
 - Everything in a game's menu works there too, along with search and putting the computer to sleep
@@ -124,6 +130,7 @@ controller, a keyboard or a mouse.
   Controls, Quick Dialogs, Quick Effects, Quick Layouts, Quick Shapes)
 - SDL 3
 - `tar` with xz support, for unpacking Proton
+- `bsdtar` (from libarchive), for unpacking mods. Arch Linux always has it; elsewhere `unzip` does for zip files
 - CMake 3.21 or newer and a C++20 compiler
 
 Optional, at run time:
@@ -201,8 +208,8 @@ answers to that one itself. *Start in couch mode* and the size of everything are
 
 Up and down (or LB and RB) go from shelf to shelf, left and right along one. The shelves are the games you
 played last, your backlog, favourites, collections, installed games, consoles, and all games. *Collections* and
-*Downloads* at the top open those pages, and *Sort* changes the order on all shelves but the first. The button next
-to the clock has the settings and the Proton versions, leaves couch mode, and puts the computer to sleep, restarts
+*Downloads* at the top open those pages, and *Sort* changes the order on all shelves but the first. It can also
+show only the games of one store or one console. The button next to the clock has the settings and the Proton versions, leaves couch mode, and puts the computer to sleep, restarts
 it or shuts it down.
 
 A game that's starting has its artwork on the screen until its window opens. On Hyprland, Pelihalli then hides,
@@ -210,6 +217,33 @@ because a new window would stay behind one in full screen, and it's back when th
 that only show up for a moment, as Proton's do the first time a game runs, don't count. Other
 desktops put the game in front themselves. If nothing has come up there after ten seconds, Pelihalli leaves full
 screen, in case the game's window is behind it.
+
+### Mods
+
+*Mods…* in an installed game's menu has the ones it has and a page for each site.
+
+- **[Thunderstore](https://thunderstore.io)** says itself which games it has and how their mods are put together, so
+  everything goes where it belongs, along with the mod loader and other mods that are needed. Games that use BepInEx or
+  MelonLoader work; that's most of them. For the others, the page says so.
+- **[GameBanana](https://gamebanana.com)** has games of all kinds. The game is found by its name; the pencil
+  chooses another one. Where the files go is worked out when they have a folder that the game has as well, or are for
+  Unreal Engine. Otherwise you're asked, and the mod's page usually has the answer.
+- **[mod.io](https://mod.io)** works the same, with a key of your own; see [Optional keys](#optional-keys).
+- **Steam Workshop:** what Steam has downloaded for a game. Steam looks after these, so its own pages open for
+  adding or removing some.
+
+Mods change the game's folder. A file that a mod replaces is kept, and comes back when the mod is turned off or
+removed. *Play with mods* takes all of them out at once and puts them back. Settings of a mod that you've changed
+stay through updates. What a game or a mod makes itself while playing, such as BepInEx's log, isn't cleaned up.
+
+Mods can't be changed while the game is running. Some multiplayer games ban players for mods, and mods are
+programs made by strangers: look at a mod's page before installing it.
+
+Mod loaders need Proton to use a file in the game's folder. Pelihalli sees to that for games it starts itself. For
+Steam games it notes it in the game's Proton folder, which exists after the game's first start; the window of the mods
+says when that hasn't happened yet, with a line for the launch options that does the same. Mod loaders from
+Thunderstore are for the Windows version of a game, so a game that runs as a Linux one needs a Proton version chosen
+in Steam's properties.
 
 ### Achievements
 
@@ -423,6 +457,7 @@ All of them are free and are added in Settings.
 | SteamGridDB | Choosing artwork | [steamgriddb.com/profile/preferences/api](https://www.steamgriddb.com/profile/preferences/api) |
 | IGDB | More info for games that aren't from Steam | [dev.twitch.tv/console](https://dev.twitch.tv/console/apps/create): register an app with the type Confidential and `http://localhost` as the redirect address |
 | RetroAchievements | Achievements of emulated games | [retroachievements.org/settings](https://retroachievements.org/settings) |
+| mod.io | Mods from there | [mod.io/me/access](https://mod.io/me/access): the key, and the address shown with it, such as `https://u-12345.modapi.io/v1` |
 
 ### Files
 
@@ -432,6 +467,7 @@ All of them are free and are added in Settings.
 | `~/.config/pelihalli/steam-api-key` | Your Steam Web API key, readable only by you |
 | `~/.config/pelihalli/steamgriddb-key`, `igdb-keys` | Keys for SteamGridDB and IGDB, readable only by you |
 | `~/.config/pelihalli/retroachievements` | Your name and key there, readable only by you |
+| `~/.config/pelihalli/mod-io` | Your address and key there, readable only by you |
 | `~/.config/pelihalli/epic/`, `gog/` | Your sign-in and what's installed, readable only by you |
 | `~/.config/pelihalli/controllers.txt` | Controllers you've set up, as SDL mappings |
 | `~/.local/share/pelihalli/library.db` | Library and playtime |
@@ -441,6 +477,7 @@ All of them are free and are added in Settings.
 | `~/.local/share/pelihalli/prefixes/` | Proton prefixes of Windows games, except those added from another launcher |
 | `~/.local/share/pelihalli/saves/` | Copies of saves, made before syncing |
 | `~/.local/share/pelihalli/backups/` | Backups of saves |
+| `~/.local/share/pelihalli/mods/` | Each game's mods, and in `placed/originals` the files they replaced |
 | `~/.local/share/pelihalli/icons/` | Icons for the app menu |
 | `~/.local/share/applications/pelihalli-*.desktop` | Games in the app menu |
 | `~/.local/share/pelihalli/tools/` | Legendary and gogdl |
@@ -450,7 +487,9 @@ All of them are free and are added in Settings.
 | `~/.cache/pelihalli/installers/` | Installers of the EA app, Ubisoft Connect and Battle.net |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each game not from Steam, and of its first set-up |
 
-Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else there is written to; achievements are only read from it.
+Proton downloads go to `compatibilitytools.d` in Steam's folder. Apart from mods, nothing
+else there is written to. Mods go in the game's own folder, and for mod loaders a line goes in `user.reg` in the game's
+Proton folder (`steamapps/compatdata`), with the old file kept as `user.reg.before-mods`.
 
 ## Troubleshooting
 
@@ -473,6 +512,10 @@ Proton downloads go to `compatibilitytools.d` in Steam's folder. Nothing else th
 - **A game has the wrong info, or none:** choose *Find the game…* in its menu.
 - **An emulated game has no achievements:** RetroAchievements doesn't have a set for every game. If it does, the
   file may have another name than the game has there. Cartridge files that aren't in an archive are found by their contents.
+- **Mods don't do anything:** see whether the mod loader is in the list, and whether the window of the mods says
+  something at the bottom. Then turn *Play with mods* off to see whether the game itself works.
+- **A game doesn't start with mods any more:** often after an update of the game, until the mods have one too. Turn
+  *Play with mods* off until then.
 - **A session is missing from your playtime:** when Pelihalli is closed during a game that isn't
   from Steam, open it again before the game ends to have the whole session counted.
 
@@ -494,6 +537,10 @@ have.
 Achievements come from Steam (by the game's number, and with your key also your profile's), Epic Games and GOG for
 games there, and RetroAchievements when you've added its key; it gets your user name and which game it's about.
 
+When you open a game's mods, Thunderstore's list of games is downloaded whole, once a week, and mods you have are
+checked for updates. GameBanana and mod.io only hear of a game, by its name, when you open their page there. Steam is
+asked for the names of Workshop items.
+
 Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and
 saves, with your account. For an installed game, its number at the store is sent to umu-launcher's public list
 of game fixes. Setting up the EA app, Ubisoft Connect or Battle.net downloads its installer from EA,
@@ -514,6 +561,8 @@ src/          C++
   saves       cloud saves: which side is newer, copies, asking
   launchers   the EA app, Ubisoft Connect and Battle.net: setting up, reading what they have
   importer    finding games other launchers have installed
+  mods        mods: the sites, downloading, what each game has
+  modfiles    where a mod's files go, placing them and taking them out again
   yaml        reading the files Lutris and Bottles keep
   processes   finding running games in /proc, launch options
   database    SQLite storage
@@ -527,7 +576,7 @@ tests/        tests, with a made-up Steam folder, a virtual controller, and stan
 ```
 
 ```sh
-cmake -S . -B build -G Ninja -DBUILD_TESTING=ON && cmake --build build && ctest --test-dir build
+cmake -S . -B build -G Ninja -DBUILD_TESTING=ON && cmake --build build && dbus-run-session -- ctest --test-dir build
 ```
 
 Any control with `property bool navigable: true` can be reached with a controller without

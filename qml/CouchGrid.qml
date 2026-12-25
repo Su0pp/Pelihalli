@@ -5,6 +5,7 @@ FocusScope {
     id: page
     property string collectionId
     property string order: "recent"
+    property string source: ""
     readonly property var about: Library.collections.list.find(c => c.id === collectionId)
     readonly property string status: collectionId.startsWith("status:") ? collectionId.slice(7) : ""
     signal openGame(string id)
@@ -14,6 +15,7 @@ FocusScope {
 
     function toEnd() {}
     function refocus() { if (grid.count) grid.forceActiveFocus(); else sortButton.forceActiveFocus(Qt.TabFocusReason); return true }
+    onSourceChanged: { grid.currentIndex = 0; grid.positionViewAtBeginning() }
     onOrderChanged: { grid.currentIndex = 0; grid.positionViewAtBeginning() }
 
     GameFilter {
@@ -21,6 +23,7 @@ FocusScope {
         sourceModel: Library.games
         view: "all"
         order: page.order
+        source: page.source
         limited: true
         within: Library.collections.games(page.collectionId, Library.revision)
     }

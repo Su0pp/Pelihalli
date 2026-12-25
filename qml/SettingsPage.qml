@@ -168,6 +168,33 @@ Flickable {
                     onClicked: if (enabled) Library.achievements.setRetro(retroUser.text, retroKey.text)
                 }
             }
+            SettingRow {
+                title: "mod.io"
+                description: Library.mods.hasModio ? qsTr("Mods from mod.io can be found and installed.")
+                    : qsTr("Mods for some games. Free; mod.io shows the key and an address that goes with it under API access.")
+                Row {
+                    Button { visible: !Library.mods.hasModio; icon: Icons.open; text: qsTr("Get a key"); onClicked: Qt.openUrlExternally("https://mod.io/me/access") }
+                    Button { visible: Library.mods.hasModio; kind: "text"; text: qsTr("Remove key"); onClicked: Library.mods.setModio("", "") }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !Library.mods.hasModio
+                spacing: 8
+                TextEntry { id: modioPath; Layout.fillWidth: true; icon: Icons.link; placeholder: "https://u-12345.modapi.io/v1" }
+                TextEntry { id: modioKey; Layout.fillWidth: true; secret: true; icon: Icons.key; placeholder: qsTr("API key"); onAccepted: saveModio.clicked() }
+                Button {
+                    id: saveModio
+                    kind: "filled"
+                    text: Library.mods.modioChecking ? qsTr("Checking…") : qsTr("Save")
+                    enabled: !Library.mods.modioChecking && modioPath.text.trim() !== "" && modioKey.text.trim() !== ""
+                    onClicked: if (enabled) Library.mods.setModio(modioPath.text, modioKey.text)
+                }
+            }
+            Connections {
+                target: Library.mods
+                function onKeysChanged() { if (Library.mods.hasModio) { modioPath.text = ""; modioKey.text = "" } }
+            }
             Connections {
                 target: Library.achievements
                 function onRetroChanged() { if (Library.achievements.retroUser) { retroUser.text = ""; retroKey.text = "" } }

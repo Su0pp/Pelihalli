@@ -21,6 +21,7 @@ Rectangle {
     readonly property var copies: game.copies ?? []
     readonly property var compat: gameId === "" ? ({}) : Library.compat.info(gameId, Library.compat.revision + Library.online.revision)
     readonly property var saves: Library.saves.state(gameId, Library.saves.revision)
+    readonly property var mods: shown && Library.mods.covers(gameId, Library.revision) ? Library.mods.state(gameId, Library.mods.revision) : ({})
     readonly property var backup: shown && Library.backups.covers(gameId, Library.revision) ? Library.backups.state(gameId, Library.backups.revision) : ({})
     readonly property var awards: shown ? Library.achievements.of(gameId, Library.achievements.revision) : ({ items: [], total: 0 })
     readonly property var job: Library.stores.jobs[gameId]
@@ -216,6 +217,7 @@ Rectangle {
             StatChip { visible: page.copies.length < 2 && !page.game.emulated; icon: Theme.sourceIcon(page.game.source); label: qsTr("From"); value: Theme.sourceName(page.game.source) }
             StatChip { visible: !!page.game.windows; icon: Icons.proton; label: qsTr("Runs with"); value: Proton.nameOf(page.game.proton || Settings.defaultProton) }
             StatChip { visible: !!page.saves.supported && !!page.game.installed; icon: Theme.savesIcon(page.saves); label: qsTr("Cloud saves"); value: Theme.savesText(page.saves) }
+            StatChip { visible: (page.mods.count ?? 0) > 0; icon: Icons.puzzle; label: qsTr("Mods"); value: !page.mods.on ? qsTr("off") : page.mods.updates ? qsTr("%1, %2 to update").arg(page.mods.count).arg(page.mods.updates) : page.mods.count }
             StatChip { visible: !!page.backup.last; icon: Icons.saveBackup; label: qsTr("Saves backed up"); value: Theme.moment(page.backup.last) }
             StatChip {
                 visible: !!page.compat.tier && page.game.platform !== "linux"

@@ -90,6 +90,7 @@ QString Online::address(const QString &service, const QString &path)
         { u"icons"_s, u"https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps"_s },
         { u"retro"_s, u"https://retroachievements.org"_s }, { u"badges"_s, u"https://media.retroachievements.org"_s },
         { u"boxes"_s, u"https://thumbnails.libretro.com"_s },
+        { u"thunderstore"_s, u"https://thunderstore.io"_s }, { u"gamebanana"_s, u"https://gamebanana.com/apiv11"_s },
         { u"protondb"_s, u"https://www.protondb.com"_s }, { u"anticheat"_s, u"https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/HEAD"_s },
     };
     const QString test = qEnvironmentVariable("PELIHALLI_ONLINE_API");

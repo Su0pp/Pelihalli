@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.14.3 LANGUAGES CXX)
+project(pelihalli VERSION 0.15.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,6 +37,8 @@ set(core_sources
     src/stats.h src/stats.cpp
     src/achievements.h src/achievements.cpp
     src/launchers.h src/launchers.cpp
+    src/modfiles.h src/modfiles.cpp
+    src/mods.h src/mods.cpp
     src/nav.h src/nav.cpp
 )
 

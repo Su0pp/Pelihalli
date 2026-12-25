@@ -520,6 +520,11 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     m_backups.gameFolder = [this](const Game &g) { return folderOf(g); };
     connect(&m_backups, &Backups::message, this, &Library::message);
     connect(&m_backups, &Backups::failed, this, &Library::failed);
+    m_mods.gameFolder = m_backups.gameFolder;
+    m_mods.isWindows = [](const Game &g) { return isWindowsGame(g); };
+    m_mods.gameBusy = [this](const QString &id) { return m_stores.busy(id); };
+    connect(&m_mods, &Mods::message, this, &Library::message);
+    connect(&m_mods, &Mods::failed, this, &Library::failed);
     connect(&m_achievements, &Achievements::message, this, &Library::message);
     connect(&m_achievements, &Achievements::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_achievements, [this] { m_achievements.setSteam(m_steam.root, m_user.accountId, m_user.id64, m_steamKey); });
@@ -1124,6 +1129,11 @@ QString Library::prepareWindows(const Game &asked, QProcessEnvironment &env)
     }
     if (!env.contains(u"GAMEID"_s))
         env.insert(u"GAMEID"_s, u"umu-default"_s);
+    // Mod loaders are libraries in the game's folder, which Wine would otherwise pass over
+    if (const QStringList libraries = m_mods.overrides(asked.id); !libraries.isEmpty()) {
+        const QString own = env.value(u"WINEDLLOVERRIDES"_s);
+        env.insert(u"WINEDLLOVERRIDES"_s, libraries.join(u',') + "=n,b"_L1 + (own.isEmpty() ? QString() : u';' + own));
+    }
     return umu;
 }
 
@@ -1184,6 +1194,9 @@ QString Library::play(const QString &id)
         return {};
     const Game g = *found;
     auto fail = [this](const QString &why) { emit failed(why); return u"error"_s; };
+
+    if (g.installed && m_mods.working(id))
+        return fail(tr("The mods of %1 aren't ready yet.").arg(g.name));
 
     if (g.source == "steam"_L1) {
         if (!m_steam.isValid())
@@ -1693,6 +1706,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
                 m_saves.afterPlay(id);
             m_backups.afterPlay(id);
             m_achievements.afterPlay(id);
+            m_mods.afterPlay(id);
             const bool gamescope = !g->isLauncher() && Extras::together(m_extras, Extras::parse(g->extras)).value(u"gamescope"_s).toBool();
             if (shortLived && steam)
                 emit failed(tr("%1 closed right after starting").arg(g->name));
@@ -2142,7 +2156,7 @@ void Library::openFolder(const QString &id)
 
 bool Library::idle() const
 {
-    return m_sessions.isEmpty() && m_starting.isEmpty() && m_preparing.isEmpty() && !m_saves.busy() && !m_backups.busy() && m_stores.jobs().isEmpty();
+    return m_sessions.isEmpty() && m_starting.isEmpty() && m_preparing.isEmpty() && !m_saves.busy() && !m_backups.busy() && !m_mods.busy() && m_stores.jobs().isEmpty();
 }
 
 QString Library::playing(int) const

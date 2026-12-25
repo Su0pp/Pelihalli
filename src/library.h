@@ -15,6 +15,7 @@
 #include "processes.h"
 #include "importer.h"
 #include "launchers.h"
+#include "mods.h"
 #include "saves.h"
 #include "steam.h"
 #include "stores.h"
@@ -152,6 +153,7 @@ class Library : public QObject
     Q_PROPERTY(Shortcuts *shortcuts READ shortcuts CONSTANT)
     Q_PROPERTY(Stats *stats READ stats CONSTANT)
     Q_PROPERTY(Achievements *achievements READ achievements CONSTANT)
+    Q_PROPERTY(Mods *mods READ mods CONSTANT)
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
@@ -186,6 +188,7 @@ public:
     Shortcuts *shortcuts() { return &m_shortcuts; }
     Stats *stats() { return &m_stats; }
     Achievements *achievements() { return &m_achievements; }
+    Mods *mods() { return &m_mods; }
     // Nothing is running, starting, downloading or having its saves copied
     Q_INVOKABLE bool idle() const;
     // A game that's starting or running, not counting launchers that stay open; "" when there's none
@@ -350,6 +353,7 @@ private:
     Shortcuts m_shortcuts{ &m_model };
     Stats m_stats{ &m_db, &m_model };
     Achievements m_achievements{ &m_model, &m_online, &m_stores };
+    Mods m_mods{ &m_model, &m_online };
     Collections m_collections{ &m_db, &m_model, &m_online };
     Compat m_compat{ &m_db, &m_model, &m_online };
     GameMode m_gameMode;

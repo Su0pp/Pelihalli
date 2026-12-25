@@ -13,7 +13,7 @@ jobs:
     steps:
       - name: Install dependencies
         run: |
-          pacman -Syu --noconfirm --needed base-devel cmake ninja git \
+          pacman -Syu --noconfirm --needed base-devel cmake ninja git dbus \
             qt6-base qt6-declarative qt6-svg sdl3 python ttf-dejavu
       # Plain git instead of actions/checkout, which can't fetch from SHA-256 repositories.
       - name: Check out
@@ -27,8 +27,9 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
           cmake --build build
+      # With a session bus: some tests stand in for services of the desktop.
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: dbus-run-session -- ctest --test-dir build --output-on-failure
       # Loads the whole interface once: errors in the QML only show up here.
       - name: Start it
         shell: bash

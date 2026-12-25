@@ -12,6 +12,7 @@ Item {
     property real iconSize: 22
     property string tip: ""
     property color container: Theme.surfaceHigh
+    property color ink: checked ? Theme.primaryContainerText : Theme.text
     signal clicked()
 
     Keys.onReturnPressed: event => { if (!event.isAutoRepeat) root.clicked() }
@@ -53,7 +54,7 @@ Item {
         anchors.centerIn: parent
         path: root.icon
         size: root.iconSize
-        color: root.checked ? Theme.primaryContainerText : Theme.text
+        color: root.ink
     }
 
     MouseArea {

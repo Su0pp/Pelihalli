@@ -27,6 +27,17 @@ FocusScope {
     onPlayingChanged: if (playing === "") curtain.lift()
     signal systemMenu(Item item, real x, real y)
 
+    // Only games from here: "", "own", another source, "rom" or "rom:<console>"
+    property string chosenSource: ""
+    readonly property var sources: ["steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own"].filter(s => Library.hasSource(s, Library.revision))
+    readonly property var consoles: Library.consoles(Library.revision)
+    readonly property string from: chosenSource !== "" && Library.hasSource(chosenSource, Library.revision) ? chosenSource : ""
+    readonly property string fromName: from === "" ? qsTr("All games") : from === "own" ? qsTr("My own") : from === "rom" ? qsTr("All consoles") : from.startsWith("rom:") ? Theme.sourceName(from) : qsTr("From %1").arg(Theme.sourceName(from))
+    function isFrom(id) {
+        const g = Library.get(id)
+        return from === "" || (from === "rom" ? !!g.emulated : from.startsWith("rom:") ? !!g.emulated && g.platform === from.slice(4) : g.source === from || (g.copies ?? []).some(c => c.source === from))
+    }
+
     readonly property string gameId: details.shown ? details.gameId : shelfList.currentItem?.currentId ?? ""
     readonly property var game: gameId === "" ? ({}) : Library.get(gameId, Library.revision)
     readonly property real side: 50
@@ -39,14 +50,14 @@ FocusScope {
     readonly property var wanted: {
         const r = Library.revision, all = []
         if (search.text.trim() !== "") return [{ key: "search", title: qsTr("Results"), icon: Icons.search, view: "all", order: "name" }]
-        if (Library.recent(1, r).length) all.push({ key: "recent", title: qsTr("Continue playing"), icon: Icons.playing, view: "all", order: "recent" })
-        if (Library.collections.games("status:next", r).length) all.push({ key: "c:status:next", title: Theme.statusName("next"), icon: Icons.later, view: "all", order: "name" })
+        if (Library.recent(20, r).some(g => isFrom(g.id))) all.push({ key: "recent", title: qsTr("Continue playing"), icon: Icons.playing, view: "all", order: "recent" })
+        if (Library.collections.games("status:next", r).some(isFrom)) all.push({ key: "c:status:next", title: Theme.statusName("next"), icon: Icons.later, view: "all", order: "name" })
         if (favourites.count) all.push({ key: "favourites", title: qsTr("Favourites"), icon: Icons.star, view: "favorites", order: "recent" })
         for (const c of Library.collections.list)
-            if (Library.collections.games(c.id, r).length) all.push({ key: "c:" + c.id, title: c.name, icon: Icons.collections, view: "all", order: "recent" })
+            if (Library.collections.games(c.id, r).some(isFrom)) all.push({ key: "c:" + c.id, title: c.name, icon: Icons.collections, view: "all", order: "recent" })
         if (installed.count) all.push({ key: "installed", title: qsTr("Installed"), icon: Icons.disk, view: "installed", order: "name" })
-        for (const c of Library.consoles(r)) all.push({ key: "s:rom:" + c.id, title: c.name, icon: Icons.handheld, view: "all", order: "name" })
-        all.push({ key: "all", title: qsTr("All games"), icon: Icons.games, view: "all", order: "name" })
+        for (const c of consoles) if (["", "rom", "rom:" + c.id].includes(from)) all.push({ key: "s:rom:" + c.id, title: c.name, icon: Icons.handheld, view: "all", order: "name" })
+        if (!from.startsWith("rom:")) all.push({ key: "all", title: fromName, icon: Icons.games, view: "all", order: "name" })
         return all
     }
     onWantedChanged: if (JSON.stringify(wanted) !== JSON.stringify(shelves)) {
@@ -54,8 +65,8 @@ FocusScope {
         shelves = wanted
         shelfList.currentIndex = Math.max(0, shelves.findIndex(s => s.key === at))
     }
-    GameFilter { id: favourites; sourceModel: Library.games; view: "favorites" }
-    GameFilter { id: installed; sourceModel: Library.games; view: "installed" }
+    GameFilter { id: favourites; sourceModel: Library.games; view: "favorites"; source: couch.from }
+    GameFilter { id: installed; sourceModel: Library.games; view: "installed"; source: couch.from }
 
     function begin() { search.text = ""; details.gameId = ""; sheet.page = ""; shelfList.currentIndex = 0; shelfList.forceActiveFocus() }
     function open(id) { details.show(id) }
@@ -255,7 +266,8 @@ FocusScope {
                     sourceModel: Library.games
                     view: shelf.modelData.view
                     order: key === "recent" ? "recent" : Settings.couchOrder || shelf.modelData.order
-                    source: key.startsWith("s:") ? key.slice(2) : ""
+                    source: key.startsWith("s:") ? key.slice(2) : couch.from
+                    onSourceChanged: covers.currentIndex = 0
                     onOrderChanged: covers.currentIndex = 0
                     limited: key === "recent" || key.startsWith("c:")
                     within: key === "recent" ? Library.recent(20, Library.revision).map(g => Library.leadOf(g.id)) : key.startsWith("c:") ? Library.collections.games(key.slice(2), Library.revision) : []
@@ -362,6 +374,7 @@ FocusScope {
                 CouchGrid {
                     collectionId: sheet.collection
                     order: Settings.couchOrder || "recent"
+                    source: couch.from
                     onOpenGame: id => couch.open(id)
                     onGameMenu: (id, item) => couch.askMenu(id, item)
                     onFavourite: id => Library.setFavorite(id, !Library.get(id).favorite)
@@ -538,10 +551,19 @@ FocusScope {
 
     ContextMenu {
         id: sortMenu
-        width: 260
+        width: 280
         items: [{ header: qsTr("Sort by") }].concat([["", qsTr("Automatic")], ["recent", qsTr("Last played")], ["name", qsTr("Name")], ["playtime", qsTr("Most played")], ["added", qsTr("Newly added")]]
             .map(o => ({ action: "by:" + o[0], text: o[1], icon: Settings.couchOrder === o[0] ? Icons.check : "" })))
-        onTriggered: action => Settings.couchOrder = action.slice(3)
+            .concat([{ separator: true }, { header: qsTr("Show") }],
+                    [["", qsTr("Everything")]].concat(couch.sources.map(s => [s, s === "own" ? qsTr("My own") : qsTr("From %1").arg(Theme.sourceName(s))]))
+                        .map(o => ({ action: "from:" + o[0], text: o[1], icon: couch.from === o[0] ? Icons.check : "" })))
+            .concat(couch.consoles.length ? [{ separator: true }, { header: qsTr("Consoles") }] : [],
+                    (couch.consoles.length > 1 ? [{ id: "", name: qsTr("All of them") }].concat(couch.consoles) : couch.consoles)
+                        .map(c => ({ action: c.id ? "from:rom:" + c.id : "from:rom", text: c.name, icon: couch.from === (c.id ? "rom:" + c.id : "rom") ? Icons.check : "" })))
+        onTriggered: action => {
+            if (action.startsWith("from:")) { couch.chosenSource = action.slice(5); if (!sheet.shown) shelfList.currentIndex = 0 }
+            else Settings.couchOrder = action.slice(3)
+        }
     }
 
     // In front of it all from pressing Play until the game shows itself
