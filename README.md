@@ -43,7 +43,9 @@ controller, a keyboard or a mouse.
 **Outside its window**
 - Games start from the system's app menu, the desktop, the tray or a command
 - Copies of saves after playing, with the last few of each game to go back to
-- Stats of what you played by week, month and year
+- Stats of what you played by week, month and year, and a year in review that can be saved as a picture
+- What games, their Proton folders, mods and backups take up on each drive, what removed games left behind, and
+  moving Epic and GOG games to another folder or drive
 
 **Achievements**
 - Steam, Epic Games, GOG and RPCS3's trophies, and RetroAchievements for other consoles
@@ -183,7 +185,7 @@ This installs the program, its desktop entry and its icon under `/usr/local` (ch
 | LB, RB | Ctrl+Shift+Tab, Ctrl+Tab | Previous or next page |
 | LT, RT | Page Up, Page Down | Scroll faster |
 | View (Share, −) | F10 | Couch mode |
-| | Ctrl+1 … Ctrl+7, Ctrl+, | Library, Installed, Favourites, Collections, Downloads, Stats, Proton, Settings |
+| | Ctrl+1 … Ctrl+8, Ctrl+, | Library, Installed, Favourites, Collections, Downloads, Stats, Proton, Storage, Settings |
 | | Ctrl+N | Add a game |
 | | Ctrl+R | Look for games again |
 | | F11 | Full screen |
@@ -291,6 +293,28 @@ where its saves are and the backups to go back to; the saves of that moment are 
 
 Weeks, months and years are made from the sessions Pelihalli has seen, so they start when you first used it.
 *All time* uses the games' own playtimes, which for Steam's go back further. Hidden games aren't counted.
+
+### Year in review
+
+*Year in review* on the *Stats* page (in couch mode, in the menu next to the clock) looks back on a year: your
+games, busiest month, longest session, achievements and the kinds of games you played. The arrows go to other years.
+
+Hours only go back to when you started using Pelihalli, since Steam and the other stores don't say when their hours
+were played. Achievements know their day, though, and games when they were last played, so earlier years have
+something too. *As a picture…* saves it in your *Pictures* folder.
+
+### Storage
+
+The *Storage* page measures what's on each drive: games, their Proton folders, mods, save backups, Proton versions
+and shaders. Choose a game to open its folder, uninstall it, or move it.
+
+- **Moving** works for games from Epic Games and GOG. The game is copied first, and the old folder only goes once
+  everything is in the new place. Stopping it leaves the game where it was. Steam, EA, Ubisoft Connect and Battle.net
+  move their own games. If a game is also in Heroic's list, Heroic still looks for it in the old folder.
+- **Left behind** lists what belongs to no installed game: Proton folders, shaders, mods, and folders among Steam's
+  games. Nothing is deleted there. It goes to the trash, and the space is free once you empty that. Proton folders can
+  hold saves that aren't in a cloud, so Pelihalli says so before you put one there. Proton folders of games you
+  added to Steam yourself count as in use, and backups of saves are never listed.
 
 ### Collections
 
@@ -561,6 +585,7 @@ src/          C++
   saves       cloud saves: which side is newer, copies, asking
   launchers   the EA app, Ubisoft Connect and Battle.net: setting up, reading what they have
   importer    finding games other launchers have installed
+  storage     what's on the drives, leftovers, moving games
   mods        mods: the sites, downloading, what each game has
   modfiles    where a mod's files go, placing them and taking them out again
   yaml        reading the files Lutris and Bottles keep

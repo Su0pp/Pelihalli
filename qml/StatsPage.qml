@@ -9,6 +9,7 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     WheelScroll { flickable: page }
     signal openGame(string id)
+    signal review()
 
     property string range: "week"
     property int offset: 0
@@ -72,6 +73,7 @@ Flickable {
             spacing: 12
             Text { text: qsTr("Stats"); color: Theme.text; font { family: Theme.font; pixelSize: Theme.textHeadline; weight: Font.Medium } }
             Item { Layout.fillWidth: true }
+            Button { icon: Icons.yearReview; text: qsTr("Year in review"); onClicked: page.review() }
             Segmented {
                 options: [{ label: qsTr("Week"), value: "week" }, { label: qsTr("Month"), value: "month" }, { label: qsTr("Year"), value: "year" }, { label: qsTr("All time"), value: "all" }]
                 current: page.range

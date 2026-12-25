@@ -24,10 +24,12 @@ Window {
         { icon: Icons.downloads, label: qsTr("Downloads"), page: 4 },
         { icon: Icons.chart, label: qsTr("Stats"), page: 5 },
         { icon: Icons.proton, label: qsTr("Proton"), page: 6 },
-        { icon: Icons.cog, label: qsTr("Settings"), page: 7, bottom: true }
+        { icon: Icons.storage, label: qsTr("Storage"), page: 7 },
+        { icon: Icons.cog, label: qsTr("Settings"), page: 8, bottom: true }
     ]
-    readonly property Item other: page === 3 ? collections : page === 4 ? downloads : page === 5 ? stats : page === 6 ? proton : settings
+    readonly property Item other: page === 3 ? collections : page === 4 ? downloads : page === 5 ? (reviewing ? review : stats) : page === 6 ? proton : page === 7 ? storage : settings
     property int page: 0
+    property bool reviewing: false // the year in review, on the stats' page
     property bool settled: false
     property string collection: "" // the one that's open on its page
     readonly property bool inLibrary: page < 3 || collection !== ""
@@ -35,9 +37,30 @@ Window {
         if (couch) return
         if (gamePage.shown) gamePage.close()
         collection = ""
+        reviewing = false
         page = i
         if (inLibrary) library.focusGrid()
         else { other.reset(); if (!(page === 3 && collections.focusCurrent()) && !Nav.first(other)) rail.focusCurrent() }
+    }
+    function openReview(on) { reviewing = on; other.reset(); if (!Nav.first(other)) rail.focusCurrent() }
+    // What can be done about the space a game takes
+    function openSpace(id, item) {
+        const g = Library.get(id), store = g.source === "epic" || g.source === "gog", busy = !!g.state || !!Library.stores.jobs[id]
+        spaceMenu.gameId = id
+        spaceMenu.items = [{ text: qsTr("Open its page"), icon: Icons.controller, action: "page" }, { text: qsTr("Open folder"), icon: Icons.folder, action: "folder" }].concat(
+            Library.storage.moving[id] ? [{ text: qsTr("Stop moving"), icon: Icons.stop, action: "stop" }]
+            : store && g.installed ? [{ text: qsTr("Move to another folder…"), icon: Icons.move, action: "move", enabled: !busy }] : [],
+            store && g.installed ? [{ separator: true }, { text: qsTr("Uninstall"), icon: Icons.trash, action: "uninstall", danger: true, enabled: !busy && !Library.storage.moving[id] }]
+            : g.source === "steam" ? [{ separator: true }, { text: qsTr("Uninstall in Steam"), icon: Icons.trash, action: "steam", danger: true, enabled: !busy }] : [])
+        spaceMenu.openAt(item, Math.max(0, item.width - spaceMenu.width - 20), 52)
+    }
+    function askClean(paths, size, saves, title) {
+        confirm.icon = Icons.trash
+        confirm.accent = saves ? Theme.red : Theme.orange
+        confirm.ask(title !== "" ? qsTr("Put the leftovers of %1 in the trash?").arg(title) : qsTr("Put these %1 in the trash?").arg(paths.length),
+                    (saves ? qsTr("Saves and settings of the game may be in it that aren't in any cloud. Look into it first if you ever want to play it again.") + " " : "")
+                    + qsTr("%1 come free once you empty the trash.").arg(size),
+                    qsTr("Put in the trash"), () => Library.storage.trash(paths))
     }
     function openStatus(id, item, x, y) {
         const now = Library.get(id).status
@@ -317,9 +340,10 @@ Window {
     Shortcut { sequence: "Ctrl+5"; onActivated: win.go(4) }
     Shortcut { sequence: "Ctrl+6"; onActivated: win.go(5) }
     Shortcut { sequence: "Ctrl+7"; onActivated: win.go(6) }
-    Shortcut { sequence: "Ctrl+,"; onActivated: win.go(7) }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go((win.page + 1) % 8) }
-    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go((win.page + 7) % 8) }
+    Shortcut { sequence: "Ctrl+8"; onActivated: win.go(7) }
+    Shortcut { sequence: "Ctrl+,"; onActivated: win.go(8) }
+    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go((win.page + 1) % 9) }
+    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go((win.page + 8) % 9) }
     Shortcut { sequence: "Ctrl+F"; onActivated: { if (!win.inLibrary || gamePage.shown) win.go(0); library.focusSearch() } }
     Shortcut { sequence: "Ctrl+D"; onActivated: if (gamePage.shown) gamePage.toggleFavorite(); else if (win.inLibrary) library.toggleFavorite() }
     Shortcut { sequence: "Ctrl+N"; onActivated: gameDialog.edit("") }
@@ -340,11 +364,12 @@ Window {
         Keys.onPressed: event => {
             event.accepted = true
             if (event.key === Qt.Key_F14) { if (win.inLibrary) library.focusSearch(); else win.go(0) }
-            else if (event.key === Qt.Key_F15) win.go((win.page + 7) % 8)
-            else if (event.key === Qt.Key_F16) win.go((win.page + 1) % 8)
+            else if (event.key === Qt.Key_F15) win.go((win.page + 8) % 9)
+            else if (event.key === Qt.Key_F16) win.go((win.page + 1) % 9)
             else if (event.key === Qt.Key_Escape) {
                 if (win.inLibrary && library.back()) return
                 if (win.collection !== "") win.leaveCollection()
+                else if (win.page === 5 && win.reviewing) win.openReview(false)
                 else if (!win.inLibrary) win.go(0)
                 else library.focusGrid()
             } else if (event.text.length === 1 && event.text > " " && event.text !== "\x7f" && win.inLibrary
@@ -391,7 +416,7 @@ Window {
             SettingsPage {
                 id: settings
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 7
+                visible: win.page === 8
                 picker: files
                 Component.onCompleted: win.connectSettings(this)
             }
@@ -405,8 +430,24 @@ Window {
             StatsPage {
                 id: stats
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 5
+                visible: win.page === 5 && !win.reviewing
                 onOpenGame: id => { win.page = 0; gamePage.show(id) }
+                onReview: win.openReview(true)
+            }
+            YearPage {
+                id: review
+                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                visible: win.page === 5 && win.reviewing
+                onOpenGame: id => { win.page = 0; win.reviewing = false; gamePage.show(id) }
+                onLeave: win.openReview(false)
+                onPicture: data => yearPicture.show(data)
+            }
+            StoragePage {
+                id: storage
+                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                visible: win.page === 7
+                onGameMenu: (id, item) => win.openSpace(id, item)
+                onClean: (paths, size, saves, title) => win.askClean(paths, size, saves, title)
             }
             ProtonPage {
                 id: proton
@@ -470,6 +511,8 @@ Window {
             onScreenshots: (list, i) => viewer.show(list, i)
             onDiscard: id => win.askUninstall(id)
             onSettingsMade: page => { page.picker = files; win.connectSettings(page) }
+            onStorageMade: page => { page.gameMenu.connect((id, item) => win.openSpace(id, item)); page.clean.connect((paths, size, saves, title) => win.askClean(paths, size, saves, title)) }
+            onPicture: data => yearPicture.show(data)
             onProtonMade: page => page.removeBuild.connect(build => win.askRemoveBuild(build))
             onCollectionMenu: (id, item, x, y) => win.collectionMenu(id, item, x, y)
             onNewCollection: collectionDialog.begin("")
@@ -478,14 +521,28 @@ Window {
         }
     }
     ContextMenu {
+        id: spaceMenu
+        property string gameId
+        width: 260
+        onTriggered: action => {
+            const id = gameId
+            if (action === "page") { if (win.couch) couchLoader.item.open(id); else { win.page = 0; gamePage.show(id) } }
+            else if (action === "folder") Library.openFolder(id)
+            else if (action === "move") files.pickFolder(qsTr("Where to move %1").arg(Library.get(id).name), "", p => Library.storage.move(id, p))
+            else if (action === "stop") Library.storage.stopMove(id)
+            else if (action === "uninstall") win.askUninstall(id)
+            else if (action === "steam") Qt.openUrlExternally("steam://uninstall/" + Library.get(id).sourceId)
+        }
+    }
+    ContextMenu {
         id: powerMenu
         width: 260
-        items: [{ text: qsTr("Settings"), icon: Icons.cog, action: "settings" }, { text: qsTr("Proton versions"), icon: Icons.proton, action: "proton" }, { separator: true }, { text: qsTr("Leave couch mode"), icon: Icons.fullscreenExit, action: "leave" }, { text: qsTr("Exit Pelihalli"), icon: Icons.exit, action: "exit" }]
+        items: [{ text: qsTr("Settings"), icon: Icons.cog, action: "settings" }, { text: qsTr("Proton versions"), icon: Icons.proton, action: "proton" }, { text: qsTr("Storage"), icon: Icons.storage, action: "storage" }, { text: qsTr("Year in review"), icon: Icons.yearReview, action: "year" }, { separator: true }, { text: qsTr("Leave couch mode"), icon: Icons.fullscreenExit, action: "leave" }, { text: qsTr("Exit Pelihalli"), icon: Icons.exit, action: "exit" }]
             .concat(power.can.length ? [{ separator: true }] : [],
                     [["Suspend", qsTr("Sleep"), Icons.powerSleep], ["Reboot", qsTr("Restart the computer"), Icons.restart], ["PowerOff", qsTr("Shut down"), Icons.power]]
                         .filter(p => power.can.includes(p[0])).map(p => ({ text: p[1], icon: p[2], action: p[0] })))
         onTriggered: action => {
-            if (action === "settings" || action === "proton") couchLoader.item.openPage(action)
+            if (["settings", "proton", "storage", "year"].includes(action)) couchLoader.item.openPage(action)
             else if (action === "leave") win.couch = false
             else if (action === "exit") Qt.exit(0)
             else if (action === "Suspend") power.ask(action)
@@ -667,7 +724,8 @@ Window {
     SavesDialog { id: savesDialog }
     SavesQuestion { id: savesQuestion }
     BackupsDialog { id: backupsDialog; picker: files }
-    ModsDialog { id: modsDialog; picker: files; onSettings: if (win.couch) couchLoader.item.openPage("settings"); else win.go(7) }
+    YearPicture { id: yearPicture; onSaved: path => snackbar.show(qsTr("Saved as %1").arg(path)); onFailed: snackbar.show(qsTr("The picture couldn't be saved.")) }
+    ModsDialog { id: modsDialog; picker: files; onSettings: if (win.couch) couchLoader.item.openPage("settings"); else win.go(8) }
     Connections {
         target: Library.saves
         function onQuestionChanged() { if (Library.saves.question.id && !win.visible) win.present() }

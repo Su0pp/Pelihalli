@@ -18,8 +18,10 @@ FocusScope {
     signal protonMade(var page)
     signal collectionMenu(string id, Item item, real x, real y)
     signal newCollection()
+    signal storageMade(Item page)
+    signal picture(var data)
     signal surprise()
-    function openPage(which) { sheet.show(which) } // "settings", "proton" or "collections"
+    function openPage(which) { sheet.show(which) } // "settings", "proton", "storage", "year" or "collections"
     function openCollection(id) { details.gameId = ""; sheet.collection = id; sheet.show("collection") }
     // After something was changed about the collections
     function backToCollections() { if (sheet.page === "collections") Qt.callLater(sheet.settle) }
@@ -326,7 +328,7 @@ FocusScope {
         // Collections, downloads, Proton and settings, the same pages as in the window, stopped short of the hints
         FocusScope {
             id: sheet
-            property string page: "" // "collections", "collection", "downloads", "proton" or "settings"
+            property string page: "" // "collections", "collection", "downloads", "proton", "settings", "storage" or "year"
             property string collection
             readonly property bool shown: page !== ""
             readonly property Item list: loader.item
@@ -334,6 +336,7 @@ FocusScope {
                 page = which
                 if (which === "collections") { list.look(); list.currentId = collection }
                 else if (which === "proton") list.look()
+                else if (which === "storage") list.reset()
                 settle()
             }
             // Where it was, on pages that know
@@ -356,9 +359,9 @@ FocusScope {
             }
             Loader {
                 id: loader
-                readonly property real edge: ["settings", "proton"].includes(sheet.page) ? Math.max(couch.side, (sheet.width - 980) / 2) : couch.side // these are a column
+                readonly property real edge: ["settings", "proton", "storage", "year"].includes(sheet.page) ? Math.max(couch.side, (sheet.width - 1100) / 2) : couch.side // these are a column
                 anchors { fill: parent; leftMargin: edge - 6; rightMargin: edge - Theme.edge }
-                sourceComponent: ({ collections: collectionsPage, collection: collectionPage, downloads: downloadsPage, proton: protonPage, settings: settingsPage })[sheet.page] ?? null
+                sourceComponent: ({ collections: collectionsPage, collection: collectionPage, downloads: downloadsPage, proton: protonPage, settings: settingsPage, storage: storagePage, year: yearPage })[sheet.page] ?? null
             }
             Component {
                 id: collectionsPage
@@ -381,6 +384,8 @@ FocusScope {
                     onSort: button => sortMenu.openAt(button, button.width - sortMenu.width, button.height + 8)
                 }
             }
+            Component { id: storagePage; StoragePage { Component.onCompleted: couch.storageMade(this) } }
+            Component { id: yearPage; YearPage { backButton: false; onOpenGame: id => couch.open(id); onPicture: data => couch.picture(data) } }
             Component { id: protonPage; ProtonPage { Component.onCompleted: couch.protonMade(this) } }
             Component { id: downloadsPage; DownloadsPage { onOpenGame: id => couch.open(id); onDiscard: id => couch.discard(id) } }
             Component { id: settingsPage; SettingsPage { Component.onCompleted: couch.settingsMade(this) } }

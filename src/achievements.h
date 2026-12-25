@@ -64,6 +64,10 @@ public:
     Q_INVOKABLE void open(const QString &id);
     Q_INVOKABLE void refresh(const QString &id);
     void afterPlay(const QString &id);
+    // Everything that was earned in a span of time, and the games whose last one was in it
+    struct Earned { QString id; Item item; };
+    QList<Earned> earned(qint64 from, qint64 to) const;
+    QHash<QString, qint64> completed(qint64 from, qint64 to) const; // game → when
     // Over all games: [{ id, game, name, text, icon, when, rarity }] and { done, total, games, complete }
     Q_INVOKABLE QVariantList newest(int count, int revision = 0) const;
     Q_INVOKABLE QVariantMap totals(int revision = 0) const;

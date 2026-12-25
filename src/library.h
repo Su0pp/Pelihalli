@@ -16,6 +16,7 @@
 #include "importer.h"
 #include "launchers.h"
 #include "mods.h"
+#include "storage.h"
 #include "saves.h"
 #include "steam.h"
 #include "stores.h"
@@ -154,6 +155,7 @@ class Library : public QObject
     Q_PROPERTY(Stats *stats READ stats CONSTANT)
     Q_PROPERTY(Achievements *achievements READ achievements CONSTANT)
     Q_PROPERTY(Mods *mods READ mods CONSTANT)
+    Q_PROPERTY(Storage *storage READ storage CONSTANT)
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
@@ -189,6 +191,7 @@ public:
     Stats *stats() { return &m_stats; }
     Achievements *achievements() { return &m_achievements; }
     Mods *mods() { return &m_mods; }
+    Storage *storage() { return &m_storage; }
     // Nothing is running, starting, downloading or having its saves copied
     Q_INVOKABLE bool idle() const;
     // A game that's starting or running, not counting launchers that stay open; "" when there's none
@@ -205,6 +208,7 @@ public:
     // What to paste into a Steam game's launch options
     Q_INVOKABLE QString steamOptions(const QString &id, int revision = 0) const;
     Q_INVOKABLE void copyText(const QString &text) const;
+    Q_INVOKABLE static QString picturesFolder(); // made when it isn't there
     // Where the user is with a game: "next", "playing", "finished", "dropped" or ""
     Q_INVOKABLE void setStatus(const QString &id, const QString &status);
     bool merging() const { return m_model.merging(); }
@@ -351,9 +355,10 @@ private:
     Emulators m_emulators;
     Backups m_backups{ &m_model, &m_online, &m_saves, &m_emulators };
     Shortcuts m_shortcuts{ &m_model };
-    Stats m_stats{ &m_db, &m_model };
+    Stats m_stats{ &m_db, &m_model, &m_achievements, &m_online };
     Achievements m_achievements{ &m_model, &m_online, &m_stores };
     Mods m_mods{ &m_model, &m_online };
+    Storage m_storage{ &m_model, &m_stores };
     Collections m_collections{ &m_db, &m_model, &m_online };
     Compat m_compat{ &m_db, &m_model, &m_online };
     GameMode m_gameMode;

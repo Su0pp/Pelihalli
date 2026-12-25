@@ -33,7 +33,7 @@ Platform.SystemTrayIcon {
         Platform.MenuSeparator { visible: root.recent.length > 0 }
         Platform.MenuItem { text: qsTr("Library"); onTriggered: root.go(0) }
         Platform.MenuItem { text: qsTr("Couch mode"); onTriggered: root.couch() }
-        Platform.MenuItem { text: qsTr("Settings"); onTriggered: root.go(7) }
+        Platform.MenuItem { text: qsTr("Settings"); onTriggered: root.go(8) }
         Platform.MenuSeparator {}
         Platform.MenuItem { text: qsTr("Exit Pelihalli"); onTriggered: Qt.exit(0) }
     }

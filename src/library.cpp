@@ -522,7 +522,13 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(&m_backups, &Backups::failed, this, &Library::failed);
     m_mods.gameFolder = m_backups.gameFolder;
     m_mods.isWindows = [](const Game &g) { return isWindowsGame(g); };
-    m_mods.gameBusy = [this](const QString &id) { return m_stores.busy(id); };
+    m_mods.gameBusy = [this](const QString &id) { return m_stores.busy(id) || m_storage.moves(id); };
+    m_storage.prefixOf = [](const Game &g) { return prefixOf(g); };
+    m_storage.backupsFolder = [this] { return m_backups.folder(); };
+    m_stores.held = [this](const QString &id) { return m_storage.moves(id); };
+    connect(this, &Library::steamChanged, &m_storage, [this] { m_storage.steam = m_steam.root; });
+    connect(&m_storage, &Storage::message, this, &Library::message);
+    connect(&m_storage, &Storage::failed, this, &Library::failed);
     connect(&m_mods, &Mods::message, this, &Library::message);
     connect(&m_mods, &Mods::failed, this, &Library::failed);
     connect(&m_achievements, &Achievements::message, this, &Library::message);
@@ -971,6 +977,7 @@ void Library::rescan()
             Library *me = self;
             me->m_steam = r.install;
             me->m_backups.steam = r.install.root;
+            me->m_storage.steam = r.install.root;
             me->m_user = r.user;
             // Without Steam (say, a drive that isn't mounted) everything stays as it was.
             if (r.install.isValid()) {
@@ -1195,6 +1202,8 @@ QString Library::play(const QString &id)
     const Game g = *found;
     auto fail = [this](const QString &why) { emit failed(why); return u"error"_s; };
 
+    if (m_storage.moves(id))
+        return fail(tr("%1 is being moved.").arg(g.name));
     if (g.installed && m_mods.working(id))
         return fail(tr("The mods of %1 aren't ready yet.").arg(g.name));
 
@@ -1844,6 +1853,13 @@ QString Library::steamOptions(const QString &id, int) const
     return g ? Extras::forSteam(Extras::together(m_extras, Extras::parse(g->extras)), Extras::tools(), screenSize()) : QString();
 }
 
+QString Library::picturesFolder()
+{
+    const QString path = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    QDir().mkpath(path);
+    return path;
+}
+
 void Library::copyText(const QString &text) const
 {
     if (QClipboard *c = QGuiApplication::clipboard())
@@ -2156,7 +2172,7 @@ void Library::openFolder(const QString &id)
 
 bool Library::idle() const
 {
-    return m_sessions.isEmpty() && m_starting.isEmpty() && m_preparing.isEmpty() && !m_saves.busy() && !m_backups.busy() && !m_mods.busy() && m_stores.jobs().isEmpty();
+    return m_sessions.isEmpty() && m_starting.isEmpty() && m_preparing.isEmpty() && !m_saves.busy() && !m_backups.busy() && !m_mods.busy() && !m_storage.busy() && m_stores.jobs().isEmpty();
 }
 
 QString Library::playing(int) const

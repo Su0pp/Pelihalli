@@ -1,11 +1,15 @@
 #include "stats.h"
+#include "achievements.h"
 #include "library.h"
+#include "online.h"
 
 #include <QDateTime>
 #include <QLocale>
 #include <QSet>
 
 #include <algorithm>
+#include <limits>
+#include <tuple>
 
 using namespace Qt::StringLiterals;
 
@@ -145,4 +149,147 @@ QVariantMap Stats::at(const QString &range, int offset, const QDate &today) cons
     return { { u"label"_s, label }, { u"seconds"_s, total }, { u"before"_s, before }, { u"games"_s, byGame.size() }, { u"days"_s, byDay.size() }, { u"streak"_s, streak },
              { u"longest"_s, best }, { u"bars"_s, bars }, { u"top"_s, top }, { u"sources"_s, sources }, { u"since"_s, first },
              { u"first"_s, first == 0 || QDateTime::fromSecsSinceEpoch(first).date() >= from } }; // nothing before this one
+}
+
+QVariantMap Stats::year(int year, int) const { return lookBack(year, QDate::currentDate()); }
+
+QVariantMap Stats::lookBack(int year, const QDate &today) const
+{
+    const QLocale locale;
+    QVariantMap out = at(u"year"_s, year - today.year(), today);
+    const QDate from(year, 1, 1), to = from.addYears(1);
+    const qint64 a = from.startOfDay().toSecsSinceEpoch(), b = to.startOfDay().toSecsSinceEpoch();
+    const auto shown = [this](const QString &id) -> const Game * {
+        const Game *g = m_games->find(id);
+        return g && g->kind == "game"_L1 && !g->isLauncher() && !g->hidden ? g : nullptr;
+    };
+    struct One { qint64 seconds = 0; int achievements = 0; };
+    QHash<QString, One> games;
+    QSet<int> years;
+    QList<qint64> hours(24), weekdays(8);
+    const auto note = [&years](qint64 when) {
+        if (when > 0)
+            years << QDateTime::fromSecsSinceEpoch(when).date().year();
+    };
+
+    for (const Database::Played &s : m_db->played()) {
+        const Game *g = shown(s.gameId);
+        if (!g)
+            continue;
+        note(s.started);
+        for (const auto &[day, seconds] : days(s))
+            if (day >= from && day < to) {
+                games[m_games->lead(g->id)].seconds += seconds;
+                weekdays[day.dayOfWeek()] += seconds;
+            }
+        // By the hour, spread evenly over the time it was open
+        const qint64 end = std::max(s.seen, s.started + 1);
+        for (qint64 t = s.started; t < end;) {
+            const QDateTime now = QDateTime::fromSecsSinceEpoch(t);
+            const qint64 next = std::min(end, t + 3600 - (now.time().minute() * 60 + now.time().second()));
+            if (t >= a && t < b)
+                hours[now.time().hour()] += qint64(double(next - t) / double(end - s.started) * s.seconds);
+            t = next;
+        }
+    }
+    for (const Game &g : m_games->games())
+        if (g.lastPlayed > 0 && shown(g.id)) {
+            note(g.lastPlayed);
+            if (g.lastPlayed >= a && g.lastPlayed < b)
+                games[m_games->lead(g.id)]; // when it was played before that isn't known
+        }
+
+    QList<int> byMonth(13);
+    QVariantMap rarest;
+    double best = 101;
+    int achievements = 0;
+    for (const Achievements::Earned &e : m_achievements->earned(1, std::numeric_limits<qint64>::max())) {
+        const Game *g = shown(e.id);
+        if (!g)
+            continue;
+        note(e.item.when);
+        if (e.item.when < a || e.item.when >= b)
+            continue;
+        ++achievements;
+        ++byMonth[QDateTime::fromSecsSinceEpoch(e.item.when).date().month()];
+        ++games[m_games->lead(e.id)].achievements;
+        if (e.item.rarity > 0 && e.item.rarity < best) {
+            best = e.item.rarity;
+            rarest = { { u"id"_s, m_games->lead(e.id) }, { u"game"_s, g->name }, { u"name"_s, e.item.name }, { u"icon"_s, e.item.icon }, { u"rarity"_s, e.item.rarity }, { u"when"_s, e.item.when } };
+        }
+    }
+    QVariantList complete;
+    const QHash<QString, qint64> all = m_achievements->completed(a, b);
+    for (auto it = all.cbegin(); it != all.cend(); ++it)
+        if (const Game *g = shown(it.key()))
+            complete << QVariantMap{ { u"id"_s, m_games->lead(g->id) }, { u"name"_s, g->name }, { u"when"_s, it.value() } };
+    std::sort(complete.begin(), complete.end(), [](const QVariant &x, const QVariant &y) { return x.toMap().value(u"when"_s).toLongLong() < y.toMap().value(u"when"_s).toLongLong(); });
+
+    QVariantList months;
+    const QVariantList bars = out.value(u"bars"_s).toList();
+    QVariantMap busiest;
+    const bool timed = out.value(u"seconds"_s).toLongLong() > 0;
+    for (int m = 1; m <= 12; ++m) {
+        const QVariantMap month{ { u"label"_s, locale.standaloneMonthName(m, QLocale::ShortFormat) }, { u"name"_s, locale.standaloneMonthName(m) }, { u"seconds"_s, bars.value(m - 1).toMap().value(u"seconds"_s) },
+                                 { u"achievements"_s, byMonth.at(m) }, { u"future"_s, QDate(year, m, 1) > today } };
+        months << month;
+        const QString by = timed ? u"seconds"_s : u"achievements"_s;
+        if (month.value(by).toLongLong() > busiest.value(by).toLongLong())
+            busiest = month;
+    }
+
+    QList<std::pair<QString, One>> order;
+    QHash<QString, double> tags;
+    double weight = 0;
+    for (auto it = games.cbegin(); it != games.cend(); ++it) {
+        order << std::pair{ it.key(), it.value() };
+        // By time where it's known, and otherwise every game counts the same
+        const double w = timed ? double(it->seconds) : 1;
+        const QStringList of = m_online->tags(it.key()).mid(0, 3);
+        for (const QString &t : of)
+            tags[t] += w;
+        if (!of.isEmpty())
+            weight += w;
+    }
+    std::sort(order.begin(), order.end(), [](const auto &x, const auto &y) {
+        return std::tuple(-x.second.seconds, -x.second.achievements, x.first) < std::tuple(-y.second.seconds, -y.second.achievements, y.first);
+    });
+    QVariantList list;
+    for (const auto &[id, one] : std::as_const(order))
+        if (const Game *g = m_games->find(id); g && list.size() < 10)
+            list << QVariantMap{ { u"id"_s, id }, { u"name"_s, g->name }, { u"seconds"_s, one.seconds }, { u"achievements"_s, one.achievements } };
+    QList<std::pair<double, QString>> kinds;
+    for (auto it = tags.cbegin(); it != tags.cend(); ++it)
+        kinds << std::pair{ -it.value(), it.key() };
+    std::sort(kinds.begin(), kinds.end());
+    QVariantList kindList;
+    for (const auto &[w, name] : std::as_const(kinds).first(std::min<qsizetype>(5, kinds.size())))
+        if (weight > 0 && w < 0)
+            kindList << QVariantMap{ { u"name"_s, name }, { u"part"_s, -w / weight } };
+    QVariantList hourList;
+    for (const qint64 h : std::as_const(hours))
+        hourList << h;
+    const auto day = std::max_element(weekdays.cbegin(), weekdays.cend());
+    years << today.year();
+    QList<int> known(years.cbegin(), years.cend());
+    std::sort(known.begin(), known.end());
+    QVariantList yearList;
+    for (const int y : std::as_const(known))
+        yearList << y;
+    const qint64 since = out.value(u"since"_s).toLongLong();
+
+    out.insert(u"year"_s, year);
+    out.insert(u"years"_s, yearList);
+    out.insert(u"played"_s, games.size());
+    out.insert(u"achievements"_s, achievements);
+    out.insert(u"rarest"_s, rarest);
+    out.insert(u"complete"_s, complete);
+    out.insert(u"months"_s, months);
+    out.insert(u"busiest"_s, busiest);
+    out.insert(u"hours"_s, hourList);
+    out.insert(u"weekday"_s, *day > 0 ? locale.standaloneDayName(int(day - weekdays.cbegin())) : QString());
+    out.insert(u"tags"_s, kindList);
+    out.insert(u"games"_s, list);
+    out.insert(u"begin"_s, since > a && since < b ? since : 0);
+    return out;
 }

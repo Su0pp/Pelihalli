@@ -87,6 +87,10 @@ public:
     // Legendary's folder, or gogdl's. False when it can't; `error` says why.
     bool adoptEpic(const QString &id, const QString &config, QString *error);
     bool adoptGog(const QString &id, const QString &folder, const QString &config, const QString &language, bool dlc, QString *error);
+    // Notes that an installed game's folder is somewhere else now. Returns "" or what went wrong;
+    // `later` when it has to be tried again in a moment.
+    QString relocate(const QString &id, const QString &from, const QString &to, bool *later);
+    std::function<bool(const QString &id)> held; // whether a game is being moved
     // Called before a game's folder goes, for the saves that may be in it
     std::function<void(const QString &id)> beforeRemoving;
     bool busy(const QString &id) const;

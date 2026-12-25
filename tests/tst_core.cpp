@@ -4,6 +4,7 @@
 #include "../src/library.h"
 #include "../src/modfiles.h"
 #include "../src/yaml.h"
+#include "../src/storage.h"
 #include "../src/nav.h"
 #include "../src/appinfo.h"
 #include "../src/calibration.h"
@@ -36,6 +37,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QSignalSpy>
+
+#include <unistd.h>
 
 using namespace Qt::StringLiterals;
 
@@ -1329,7 +1332,10 @@ last: 'wrapped
         session(u"b"_s, start.addDays(1).startOfDay().addSecs(-1800), 3600); // over midnight
         session(u"a"_s, start.addDays(-2).startOfDay().addSecs(3600 * 9), 1200, 40000);
         session(u"c"_s, start.startOfDay().addSecs(3600), 999);
-        const Stats stats(&db, &model);
+        Online online(&db, &model);
+        Stores stores(&model);
+        Achievements achievements(&model, &online, &stores);
+        const Stats stats(&db, &model, &achievements, &online);
         QVariantMap w = stats.at(u"week"_s, 0, wednesday);
         QCOMPARE(w[u"seconds"_s].toInt(), 7200);
         QCOMPARE(w[u"before"_s].toInt(), 1200);
@@ -2116,6 +2122,160 @@ last: 'wrapped
         QVERIFY(!QFile::exists(apps + "/common/Portal 2/winhttp.dll"_L1));
         QDir(kept).removeRecursively();
         QFile::remove(apps + "/common/Portal 2/portal2.exe"_L1);
+    }
+
+    void lookingBack()
+    {
+        const auto when = [](int y, int m, int d, int h = 12) { return QDateTime(QDate(y, m, d), QTime(h, 0)).toSecsSinceEpoch(); };
+        Database db;
+        QVERIFY(db.open(u":memory:"_s));
+        GameModel model;
+        for (const char *id : { "own:a", "own:b", "own:c", "own:hidden" }) {
+            Game g;
+            g.id = g.name = g.sourceId = QString::fromLatin1(id);
+            g.source = u"own"_s;
+            g.hidden = g.id == "own:hidden"_L1;
+            if (g.id == "own:c"_L1)
+                g.lastPlayed = when(2025, 5, 5);
+            model.put(g);
+        }
+        const auto session = [&](const QString &token, const QString &id, qint64 from, qint64 seconds) {
+            QVERIFY(db.startSession({ token, id, from, from, 0 }));
+            QVERIFY(db.endSession(token, from + seconds, seconds));
+        };
+        session(u"1"_s, u"own:a"_s, when(2026, 3, 11, 20), 7200); // a Wednesday
+        session(u"2"_s, u"own:b"_s, when(2026, 6, 1, 9), 3600);
+        session(u"3"_s, u"own:hidden"_s, when(2026, 7, 1), 99999);
+        session(u"4"_s, u"own:a"_s, QDate(2027, 1, 1).startOfDay().toSecsSinceEpoch() - 1800, 3600); // over New Year
+        Online online(&db, &model);
+        Stores stores(&model);
+        Achievements achievements(&model, &online, &stores);
+        const Stats stats(&db, &model, &achievements, &online);
+        const QDate today(2027, 1, 2);
+        const QVariantMap y = stats.lookBack(2026, today);
+        QCOMPARE(y[u"seconds"_s].toInt(), 7200 + 3600 + 1800);
+        QCOMPARE(y[u"played"_s].toInt(), 2);
+        QCOMPARE(y[u"games"_s].toList().first().toMap()[u"id"_s].toString(), u"own:a"_s);
+        QCOMPARE(y[u"games"_s].toList().first().toMap()[u"seconds"_s].toInt(), 9000);
+        QCOMPARE(y[u"months"_s].toList().size(), 12);
+        QCOMPARE(y[u"busiest"_s].toMap()[u"seconds"_s].toInt(), 7200);
+        QCOMPARE(y[u"hours"_s].toList().at(20).toInt(), 3600);
+        QCOMPARE(y[u"hours"_s].toList().at(21).toInt(), 3600);
+        QCOMPARE(y[u"hours"_s].toList().at(23).toInt(), 1800);
+        QCOMPARE(y[u"years"_s].toList(), (QVariantList{ 2025, 2026, 2027 }));
+        QVERIFY(y[u"begin"_s].toLongLong() > 0);
+        // Before Pelihalli: only that something was played
+        const QVariantMap before = stats.lookBack(2025, today);
+        QCOMPARE(before[u"seconds"_s].toInt(), 0);
+        QCOMPARE(before[u"played"_s].toInt(), 1);
+        QCOMPARE(stats.lookBack(2024, today)[u"played"_s].toInt(), 0);
+    }
+
+    void storage()
+    {
+        QTemporaryDir dir;
+        const QString root = dir.path() + "/Steam"_L1, apps = root + "/steamapps"_L1, mine = Stores::dataFolder(u"prefixes"_s);
+        // What the games of other tests left behind would be found as well
+        QDir(mine).removeRecursively();
+        QDir(Stores::dataFolder(u"mods"_s)).removeRecursively();
+        const auto app = [&](const QByteArray &id, const QByteArray &folder, const QByteArray &flags) {
+            write(apps + "/appmanifest_"_L1 + QString::fromLatin1(id) + ".acf"_L1, "\"AppState\"\n{\n\"appid\" \"" + id + "\"\n\"name\" \"" + folder + "\"\n\"StateFlags\" \"" + flags + "\"\n\"installdir\" \"" + folder + "\"\n}\n");
+            write(apps + "/common/"_L1 + QString::fromLatin1(folder) + "/data"_L1, QByteArray(50000, 'x'));
+        };
+        app("10", "Ten", "4");
+        app("20", "Twenty", "1026"); // being downloaded, so it's nobody's leftover
+        write(apps + "/common/Old/save.dat"_L1, "x");
+        write(apps + "/common/Steam Controller Configs/1/x.vdf"_L1, "x"); // Steam's own
+        for (const char *id : { "10", "20", "30", "3000000000", "0" })
+            write(apps + "/compatdata/"_L1 + QLatin1String(id) + "/pfx/x"_L1, "x");
+        write(apps + "/shadercache/30/x"_L1, "x");
+        write(apps + "/shadercache/10/x"_L1, "x");
+        // A game added to Steam by hand
+        const auto num = [](quint32 v) { QByteArray b(4, 0); qToLittleEndian(v, b.data()); return b; };
+        write(root + "/userdata/1/config/shortcuts.vdf"_L1, QByteArray("\0shortcuts\0\0" "0\0\2appid\0", 21) + num(3000000000u) + QByteArray("\1AppName\0Mine\0\x8\x8\x8", 17));
+
+        Game ten, own, gone, rom;
+        ten.id = u"steam:10"_s, ten.source = u"steam"_s, ten.sourceId = u"10"_s, ten.name = u"Ten"_s, ten.installed = true;
+        own.id = u"own:here"_s, own.source = u"own"_s, own.name = u"Here"_s, own.installed = true, own.path = dir.path() + "/Here/game.exe"_L1;
+        gone.id = u"epic:Gone"_s, gone.source = u"epic"_s, gone.name = u"Gone"_s;
+        rom.id = u"rom:1"_s, rom.source = u"rom"_s, rom.platform = u"ps1"_s, rom.name = u"Disc"_s, rom.installed = true, rom.path = dir.path() + "/roms/Disc.cue"_L1;
+        write(own.path, QByteArray(9000, 'x'));
+        write(rom.path, "cue");
+        write(dir.path() + "/roms/Disc (Track 1).bin"_L1, QByteArray(9000, 'x'));
+        write(dir.path() + "/roms/Other.bin"_L1, QByteArray(900000, 'x'));
+        for (const char *p : { "here", "epic-Gone", "unknown" })
+            write(mine + u'/' + QLatin1String(p) + "/drive_c/x"_L1, "x");
+        Storage::Input in{ { ten, own, gone, rom }, root, {}, [mine](const Game &g) { return mine + u'/' + (g.id.startsWith("own:"_L1) ? g.id.mid(4) : QString(g.id).replace(u':', u'-')); } };
+        QStringList left, saves;
+        QHash<QString, QStringList> used;
+        for (const Storage::Thing &t : Storage::collect(in)) {
+            if (!t.left.isEmpty())
+                left << t.path;
+            if (!t.left.isEmpty() && t.saves)
+                saves << t.path;
+            if (t.left.isEmpty() && !t.game.isEmpty())
+                used[t.game] << t.kind;
+        }
+        left.sort();
+        saves.sort();
+        QStringList expected{ apps + "/common/Old"_L1, apps + "/compatdata/30"_L1, apps + "/shadercache/30"_L1, mine + "/epic-Gone"_L1, mine + "/unknown"_L1 };
+        expected.sort();
+        QVERIFY2(left == expected, qPrintable(left.join(u'\n')));
+        expected.removeOne(apps + "/shadercache/30"_L1);
+        QCOMPARE(saves, expected);
+        QCOMPARE(used.value(u"steam:10"_s), (QStringList{ u"files"_s, u"windows"_s }));
+        QCOMPARE(used.value(u"own:here"_s), (QStringList{ u"windows"_s, u"files"_s }));
+        for (const Storage::Thing &t : Storage::collect(in))
+            if (t.game == "rom:1"_L1)
+                QCOMPARE(t.files.size(), 2);
+        // A manifest that can't be read: then no folder can be said to be nobody's
+        write(apps + "/appmanifest_40.acf"_L1, "");
+        for (const Storage::Thing &t : Storage::collect(in))
+            QVERIFY(t.path != apps + "/common/Old"_L1 || t.left.isEmpty());
+
+        // Sizes: links aren't followed, one file with two names counts once
+        const QString m = dir.path() + "/m"_L1;
+        write(m + "/a"_L1, QByteArray(1 << 20, 'a'));
+        const qint64 one = Storage::measure(m);
+        QVERIFY(one >= 1 << 20 && one < 3 << 19);
+        QVERIFY(::link(QFile::encodeName(m + "/a"_L1).constData(), QFile::encodeName(m + "/b"_L1).constData()) == 0);
+        QFile::link(root, m + "/away"_L1);
+        QSet<QByteArray> seen;
+        QVERIFY(Storage::measure(m, {}, &seen) < 3 << 19);
+        write(m + "/sub/c"_L1, QByteArray(1 << 20, 'a'));
+        seen.clear();
+        QVERIFY(Storage::measure(m, { m + "/sub"_L1 }, &seen) < 3 << 19);
+        QDir(mine).removeRecursively();
+
+        // Copying keeps what matters
+        const QString from = dir.path() + "/from"_L1, to = dir.path() + "/to"_L1;
+        write(from + "/deep/er/file"_L1, "data");
+        write(from + "/run.sh"_L1, "#!/bin/sh\n");
+        write(from + "/.hidden"_L1, "h");
+        QDir().mkpath(from + "/empty"_L1);
+        QFile::setPermissions(from + "/run.sh"_L1, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QVERIFY(::symlink("run.sh", QFile::encodeName(from + "/relative"_L1).constData()) == 0);
+        QVERIFY(::symlink(QFile::encodeName(from + "/deep"_L1).constData(), QFile::encodeName(from + "/absolute"_L1).constData()) == 0);
+        QVERIFY(::symlink("/nowhere", QFile::encodeName(from + "/broken"_L1).constData()) == 0);
+        {
+            QFile f(from + "/run.sh"_L1);
+            QVERIFY(f.open(QIODevice::ReadWrite) && f.setFileTime(QDateTime::fromSecsSinceEpoch(1600000000), QFileDevice::FileModificationTime));
+        }
+        Storage::Copy state;
+        QCOMPARE(Storage::copyFolder(from, to, state), QString());
+        QCOMPARE(state.done.load(), state.total.load());
+        QCOMPARE(content(to + "/deep/er/file"_L1), QByteArray("data"));
+        QVERIFY(QFileInfo(to + "/empty"_L1).isDir() && QFile::exists(to + "/.hidden"_L1));
+        QVERIFY(QFileInfo(to + "/run.sh"_L1).isExecutable());
+        QCOMPARE(QFileInfo(to + "/run.sh"_L1).lastModified().toSecsSinceEpoch(), 1600000000);
+        QCOMPARE(QFile::symLinkTarget(to + "/absolute"_L1), to + "/deep"_L1);
+        char target[64] = {};
+        QVERIFY(::readlink(QFile::encodeName(to + "/relative"_L1).constData(), target, 63) > 0);
+        QCOMPARE(QByteArray(target), QByteArray("run.sh"));
+        QVERIFY(QFileInfo(to + "/broken"_L1).isSymLink());
+        Storage::Copy stopped;
+        stopped.stop = true;
+        QCOMPARE(Storage::copyFolder(from, dir.path() + "/again"_L1, stopped), u"stopped"_s);
     }
 
     void filter()

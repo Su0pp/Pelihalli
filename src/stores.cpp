@@ -1044,6 +1044,10 @@ void Stores::add(const QString &id, const QString &action, const QStringList &ar
 {
     if (busy(id))
         return;
+    if (held && held(id)) {
+        emit failed(tr("%1 is being moved. Try again after that.").arg(m_games->find(id)->name));
+        return;
+    }
     if (!m_games->state(id).isEmpty()) {
         emit failed(tr("%1 is running. Close it first.").arg(m_games->find(id)->name));
         return;
@@ -1487,6 +1491,35 @@ bool Stores::adoptGog(const QString &id, const QString &folder, const QString &c
     if (signedIn(u"gog"_s))
         gogToken([this](const QByteArray &token, const QString &) { gogUpdates(token); });
     return true;
+}
+
+QString Stores::relocate(const QString &id, const QString &from, const QString &to, bool *later)
+{
+    const Game *g = m_games->find(id);
+    if (!g)
+        return tr("It isn't in the library any more.");
+    if (id.startsWith("epic:"_L1)) {
+        // Legendary holds on to the file while it installs something
+        *later = std::any_of(m_jobs.cbegin(), m_jobs.cend(), [](const auto &j) { return j->id.startsWith("epic:"_L1); });
+        if (*later)
+            return {};
+        const QString path = configFolder(u"epic"_s) + "/installed.json"_L1;
+        QJsonObject all = readJson(path);
+        if (!all.contains(g->sourceId))
+            return tr("The list of installed games couldn't be read.");
+        for (const QString &app : all.keys()) { // with its DLC
+            QJsonObject e = all.value(app).toObject();
+            if (QDir::cleanPath(e.value("install_path"_L1).toString()) == from || app == g->sourceId) {
+                e.insert(u"install_path"_s, to);
+                all.insert(app, e);
+            }
+        }
+        QSaveFile f(path);
+        if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(all).toJson()) <= 0 || !f.commit())
+            return tr("%1 can't be written to.").arg(path);
+    }
+    edit(id, [&to](Game &game) { game.path = to; });
+    return {};
 }
 
 void Stores::importFolder(const QString &id, const QString &chosen)

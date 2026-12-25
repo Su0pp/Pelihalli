@@ -267,9 +267,40 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
         QCOMPARE(failed.count(), 1);
 
+        // To another folder, and to another drive where there is one
+        failed.clear();
+        Storage &storage = *lib.storage();
+        const QString name = QFileInfo(folder).fileName();
+        storage.move(u"epic:Fern"_s, QFileInfo(folder).path()); // where it is
+        QCOMPARE(failed.count(), 1);
+        storage.move(u"epic:Fern"_s, folder); // into itself
+        QCOMPARE(failed.count(), 2);
+        QDir().mkpath(home("/Second/") + name); // something else has that name
+        storage.move(u"epic:Fern"_s, home("/Second"));
+        QCOMPARE(failed.count(), 3);
+        QTemporaryDir memory(u"/dev/shm/pelihalli-XXXXXX"_s);
+        QDir().mkpath(home("/Third"));
+        QString now = folder;
+        for (const QString &to : { memory.isValid() ? memory.path() : home("/Fourth"), home("/Third") }) {
+            QDir().mkpath(to);
+            storage.move(u"epic:Fern"_s, to);
+            QVERIFY(storage.moves(u"epic:Fern"_s));
+            QCOMPARE(lib.play(u"epic:Fern"_s), u"error"_s); // not now
+            QTRY_VERIFY(!storage.moves(u"epic:Fern"_s));
+            QTRY_VERIFY(!QFile::exists(now));
+            now = to + u'/' + name;
+            QCOMPARE(game(lib, "epic:Fern")->path, now);
+            QVERIFY(QFile::exists(now + "/Binaries/Fern.exe"_L1));
+            QVERIFY(QDir(to).entryList({ u"*moving*"_s }).isEmpty());
+            QCOMPARE(QJsonDocument::fromJson(read(config + "/installed.json"_L1)).object().value("Fern"_L1).toObject().value("install_path"_L1).toString(), now);
+        }
+        QCOMPARE(failed.count(), 5);
+        lib.stores()->scan();
+        QVERIFY(game(lib, "epic:Fern")->installed);
+
         s->uninstall(u"epic:Fern"_s);
         QTRY_VERIFY(s->jobs().isEmpty());
-        QVERIFY(!game(lib, "epic:Fern")->installed && !QFile::exists(folder));
+        QVERIFY(!game(lib, "epic:Fern")->installed && !QFile::exists(now));
         QVERIFY(game(lib, "epic:Fern")->playtime >= 2);
 
         // Signed out, the games leave but aren't forgotten

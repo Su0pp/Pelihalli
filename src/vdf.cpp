@@ -119,7 +119,7 @@ void readBinary(const uchar *&p, const uchar *end, Vdf &into, int depth)
 
 } // namespace
 
-const Vdf &Vdf::operator[](QStringView key) const
+const Vdf &Vdf::operator[](QStringView key) const &
 {
     static const Vdf none;
     for (const Vdf &c : children)

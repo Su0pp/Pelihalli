@@ -190,6 +190,36 @@ QVariantList Achievements::newest(int count, int) const
     return out;
 }
 
+QList<Achievements::Earned> Achievements::earned(qint64 from, qint64 to) const
+{
+    const_cast<Achievements *>(this)->gather();
+    QList<Earned> out;
+    for (auto it = m_lists.cbegin(); it != m_lists.cend(); ++it)
+        if (const Game *g = m_games->find(it.key()); g && !g->hidden)
+            for (const Item &i : it->items)
+                if (i.done && i.when > 0 && i.when >= from && i.when < to)
+                    out << Earned{ it.key(), i };
+    std::sort(out.begin(), out.end(), [](const Earned &a, const Earned &b) { return a.item.when < b.item.when; });
+    return out;
+}
+
+QHash<QString, qint64> Achievements::completed(qint64 from, qint64 to) const
+{
+    const_cast<Achievements *>(this)->gather();
+    QHash<QString, qint64> out;
+    for (auto it = m_lists.cbegin(); it != m_lists.cend(); ++it) {
+        const Game *g = m_games->find(it.key());
+        if (!g || g->hidden || it->items.isEmpty() || it->done() != it->items.size())
+            continue;
+        qint64 last = 0;
+        for (const Item &i : it->items)
+            last = std::max(last, i.when);
+        if (last >= from && last < to)
+            out.insert(it.key(), last);
+    }
+    return out;
+}
+
 QVariantMap Achievements::totals(int) const
 {
     const_cast<Achievements *>(this)->gather();

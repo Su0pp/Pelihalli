@@ -4,6 +4,8 @@
 #include <QList>
 #include <QString>
 
+#include <utility>
+
 // Valve's text KeyValues format, used by Steam's .vdf and .acf files.
 // Names are matched without regard to case, because Steam itself isn't consistent
 // ("apps" in one version, "Apps" in another).
@@ -14,7 +16,9 @@ struct Vdf
     QList<Vdf> children;  // empty for a plain value
 
     // The child with this name, or an empty node when there is none, so lookups can be chained.
-    const Vdf &operator[](QStringView key) const;
+    const Vdf &operator[](QStringView key) const &;
+    // Of a temporary, a copy: a reference into it would outlive it, as in `for (… : load(path)[key].children)`
+    Vdf operator[](QStringView key) && { return std::as_const(*this)[key]; }
     bool isNull() const { return name.isEmpty() && children.isEmpty(); }
     qint64 number(QStringView key) const { return (*this)[key].value.toLongLong(); }
     QString text(QStringView key) const { return (*this)[key].value; }
