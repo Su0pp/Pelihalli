@@ -64,7 +64,7 @@ void WindowWatch::event(const QString &line)
             return;
         const int n = ++m_count;
         m_new.insert(address, n);
-        QTimer::singleShot(kind == "steam"_L1 ? dialogDelay : title.contains(setup) ? setupDelay : openDelay, this, [this, address, n, since = m_clock.elapsed()] {
+        QTimer::singleShot(kind == "steam"_L1 ? (m_quick ? 400 : dialogDelay) : title.contains(setup) ? setupDelay : openDelay, this, [this, address, n, since = m_clock.elapsed()] {
             if (m_new.value(address) == n) {
                 m_new.remove(address);
                 add(address, since);
@@ -79,6 +79,6 @@ void WindowWatch::event(const QString &line)
         m_played = m_played || m_clock.elapsed() - *it >= gameAge;
         m_open.erase(it);
         if (m_open.isEmpty())
-            m_gone.start(m_played ? goneDelay : waitDelay);
+            m_gone.start(m_played || m_quick ? goneDelay : waitDelay);
     }
 }

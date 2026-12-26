@@ -180,8 +180,20 @@ Window {
         onAppeared: win.stepAside()
         onGone: played => { if (!played) win.gameSeen = false; win.comeBack() }
     }
+    // Installing a game that isn't Pelihalli's to install: the store's window would be behind couch
+    // mode too. It stays on the game's page until there is one, and is back when that's closed.
+    WindowWatch {
+        id: askWindow
+        property bool seen: false
+        function begin() { end(); watching = true; giveUp.restart() }
+        function end() { seen = false; watching = false; giveUp.stop() }
+        onAppeared: { seen = true; if (win.couch && win.visible && !win.playingNow) { win.aside = true; win.hideWindow() } }
+        onGone: { end(); if (!win.playingNow) win.comeBack() }
+    }
+    Timer { id: giveUp; interval: 60000; onTriggered: if (!askWindow.seen) askWindow.end() }
     onPlayingNowChanged: {
         gameSeen = false
+        if (playingNow) askWindow.end()
         if (couch && !playingNow) backSoon.start()
     }
     Timer { id: backSoon; interval: 300; onTriggered: if (!win.playingNow) win.comeBack() }
@@ -223,9 +235,13 @@ Window {
             else installDialog.ask(id)
             return
         }
+        // Steam and the launchers ask in a window of their own
+        const installing = !g.installed && g.kind === "game"
+        if (installing && couch && visible) { askWindow.quick = g.source === "steam"; askWindow.begin() }
         const problem = Library.play(id)
+        if (problem) askWindow.end()
         if (problem) present() // it may have been started from the tray
-        else if (couch && visible && g.kind === "game") couchLoader.item.launched()
+        else if (couch && visible && g.kind === "game" && !installing) couchLoader.item.launched()
         if (problem !== "notExecutable") return
         confirm.icon = Icons.shield
         confirm.accent = Theme.yellow
@@ -665,7 +681,7 @@ Window {
             else if (action === "merge") pickGames.mergeFor(id)
             else if (action === "separate" || action.startsWith("prefer:")) {
                 if (action === "separate") Library.separate(id); else Library.prefer(id, action.slice(7))
-                if (gamePage.shown) gamePage.gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() }
+                if (win.couch) couchLoader.item.follow(id); else if (gamePage.shown) gamePage.gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() }
             } else if (action.startsWith("shortcut:")) {
                 const where = action.slice(9)
                 Library.shortcuts.set(menu.gameId, where, !Library.shortcuts.state(menu.gameId)[where])
@@ -702,7 +718,7 @@ Window {
         // One made on its page opens; one made from a game's menu only gets the game
         onMade: id => { if (game === "") { win.openCollection(id); if (!auto) pickGames.fill(id) } else snackbar.show(qsTr("Added to %1").arg(Library.collections.list.find(c => c.id === id).name)) }
     }
-    PickGamesDialog { id: pickGames; onMerged: id => { if (gamePage.shown) gamePage.gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() } } }
+    PickGamesDialog { id: pickGames; onMerged: id => { if (win.couch) couchLoader.item.follow(id); else if (gamePage.shown) gamePage.gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() } } }
     ComponentsDialog { id: components }
     ArtDialog { id: artDialog; picker: files; onChooseGame: id => gridGames.ask(id) }
     GridGameDialog { id: gridGames; onChosen: artDialog.reload() }

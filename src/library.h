@@ -320,8 +320,8 @@ signals:
 private:
     struct Session : Database::Session { qint64 seconds = 0; bool seenOnce = false; bool resumed = false; bool fromHere = false; };
     // A Steam game that was asked for, until it shows up
-    struct Waiting { Steam::LogTail games, console; qint64 done = 0; };
-    void watchSteam(const QSet<QString> &up, qint64 now);
+    struct Waiting { Steam::LogTail games, console; qint64 done = 0; bool script = false; };
+    void watchSteam(const QSet<QString> &up, const QSet<QString> &settingUp, qint64 now);
     QHash<QString, Waiting> m_waiting;
     // umu-run with a game's prefix and Proton set in `env`; empty (after failed()) when it can't
     QString prepareWindows(const Game &game, QProcessEnvironment &env);

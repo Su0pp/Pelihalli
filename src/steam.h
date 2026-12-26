@@ -38,6 +38,7 @@ private:
 // How a start is coming along, as Steam's logs tell it
 struct Progress
 {
+    bool script = false; // it runs an install script first, which isn't the game
     bool active = false; // Steam is doing something for it: syncing saves, shaders…
     bool done = false;   // it's Steam's turn no more: the game should be there
     bool ended = false;  // the game was there and has closed

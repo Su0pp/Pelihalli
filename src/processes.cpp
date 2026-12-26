@@ -4,6 +4,8 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include <algorithm>
+
 using namespace Qt::StringLiterals;
 
 // Where a Windows program is here. Without a drive it's in the folder it runs in.
@@ -45,10 +47,17 @@ Processes::Running Processes::scan(const QString &proc)
         QFile cmd(base + "/cmdline"_L1);
         QString program;
         if (cmd.open(QIODevice::ReadOnly)) {
-            const QList<QByteArray> args = cmd.read(4096).split('\0');
+            const QList<QByteArray> args = cmd.read(16384).split('\0');
             const qsizetype at = args.indexOf("SteamLaunch");
-            if (at > 0 && at + 1 < args.size() && args[at + 1].startsWith("AppId="))
-                out.steam[QString::fromLatin1(args[at + 1].mid(6))] << pid;
+            if (at > 0 && at + 1 < args.size() && args[at + 1].startsWith("AppId=")) {
+                const QString id = QString::fromLatin1(args[at + 1].mid(6));
+                const bool helper = std::any_of(args.begin() + at, args.end(), [](const QByteArray &a) { return a.toLower().endsWith("iscriptevaluator.exe"); })
+                                    || args.value(at + 2).toLower().contains("install=");
+                if (helper)
+                    out.settingUp << id;
+                else
+                    out.steam[id] << pid;
+            }
             // Wine shows a program under its Windows name
             if (args.first().toLower().endsWith(".exe") && !args.first().startsWith('/'))
                 program = QString::fromUtf8(args.first()).replace(u'\\', u'/');

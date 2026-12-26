@@ -61,6 +61,7 @@ Steam::Progress Steam::progress(const QList<QByteArray> &lines, const QString &a
         else if (line.contains("GameAction [AppID " + id + ",")) {
             out.active = true;
             out.done = line.contains("changed task to Completed");
+            out.script = out.script || line.contains("ProcessingInstallScript");
             out.failed = line.contains("LaunchApp failed");
         }
     }

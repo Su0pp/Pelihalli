@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -11,7 +12,8 @@
 // a game starts inherits it, so launchers that hand over to another process are still
 // followed, and a game is recognised again after Pelihalli itself has been restarted.
 // Steam runs every game under `reaper SteamLaunch AppId=<id> -- …`, which shows games
-// started from Steam as well.
+// started from Steam as well. Its helper for install scripts, which it needs before a first start and
+// when uninstalling, runs the same way: `reaper SteamLaunch AppId=<id> Install=1 -- … iscriptevaluator.exe …`.
 namespace Processes {
 
 // A Windows program, seen from here
@@ -25,6 +27,7 @@ struct Running
 {
     QHash<QString, QList<qint64>> tokens; // session token → process ids
     QHash<QString, QList<qint64>> steam;  // app id → process ids
+    QSet<QString> settingUp;              // app ids Steam runs its install script for, which isn't the game
     QList<Program> programs;
 
     // The programs in a folder, without the helpers EA's games are installed with

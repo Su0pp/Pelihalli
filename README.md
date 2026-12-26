@@ -43,7 +43,7 @@ controller, a keyboard or a mouse.
 **Outside its window**
 - Games start from the system's app menu, the desktop, the tray or a command
 - Copies of saves after playing, with the last few of each game to go back to
-- Stats of what you played by week, month and year, and a year in review that can be saved as a picture
+- Stats of what you played by day, week, month and year, and a year in review that can be saved as a picture
 - What games, their Proton folders, mods and backups take up on each drive, what removed games left behind, and
   moving Epic and GOG games to another folder or drive
 
@@ -222,6 +222,10 @@ that only show up for a moment, as Proton's do the first time a game runs, don't
 desktops put the game in front themselves. If nothing has come up there after ten seconds, Pelihalli leaves full
 screen, in case the game's window is behind it.
 
+A game that's in several stores has *Play from* on its page, to choose which one is used. Games from Steam and the other
+launchers are installed in their own window: couch mode makes way when it opens, and is back when it's closed. That
+needs Hyprland; elsewhere the desktop decides which window is in front.
+
 ### Mods
 
 *Mods…* in an installed game's menu has the ones it has and a page for each site.
@@ -311,6 +315,9 @@ where its saves are and the backups to go back to; the saves of that moment are 
 
 Weeks, months and years are made from the sessions Pelihalli has seen, so they start when you first used it.
 *All time* uses the games' own playtimes, which for Steam's go back further. Hidden games aren't counted.
+
+Choosing a bar opens the day or month it stands for. A week or month also lists its days with the games of each, and a
+day shows its hours and when each game was played.
 
 ### Year in review
 

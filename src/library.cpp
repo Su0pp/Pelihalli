@@ -1620,7 +1620,7 @@ void Library::poll()
 
 // Whether Steam games that are being started still are. Steam writes down when one closes again, also
 // when that was too quick to be seen running, and when it gives up.
-void Library::watchSteam(const QSet<QString> &up, qint64 now)
+void Library::watchSteam(const QSet<QString> &up, const QSet<QString> &settingUp, qint64 now)
 {
     for (auto it = m_waiting.begin(); it != m_waiting.end();) {
         const QString id = it.key();
@@ -1629,12 +1629,15 @@ void Library::watchSteam(const QSet<QString> &up, qint64 now)
             continue;
         }
         const Steam::Progress p = Steam::progress(it->games.lines() + it->console.lines(), id.mid(6));
-        if (p.active) {
+        // An install script comes before the game, can take minutes and ends like a game does
+        const bool script = settingUp.contains(id.mid(6));
+        it->script = it->script || script || p.script;
+        if (p.active || script) {
             m_starting[id] = now;
-            it->done = p.done ? now : 0;
+            it->done = p.done && !script ? now : 0;
         }
         const bool missed = it->done && now - it->done >= doneGrace;
-        if (!p.ended && !p.failed && !missed) {
+        if (!(p.ended && !it->script) && !p.failed && !missed) {
             ++it;
             continue;
         }
@@ -1678,7 +1681,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         m_achievements.open(id); // to know afterwards what's new
     }
 
-    watchSteam(up, now);
+    watchSteam(up, running.settingUp, now);
     for (auto it = m_sessions.begin(); it != m_sessions.end();) {
         Session &s = *it;
         const QString id = it.key();

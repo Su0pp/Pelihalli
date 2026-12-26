@@ -72,6 +72,8 @@ FocusScope {
 
     function begin() { search.text = ""; details.gameId = ""; sheet.page = ""; shelfList.currentIndex = 0; shelfList.forceActiveFocus() }
     function open(id) { details.show(id) }
+    // Another copy of the game was chosen
+    function follow(id) { if (details.shown) details.gameId = Library.leadOf(id) }
     function askMenu(id, item) { if (id !== "") couch.menu(id, item, item.width / 2, item.height / 3) }
 
     Component.onCompleted: { shelves = wanted; begin() }
@@ -404,6 +406,7 @@ FocusScope {
             readonly property string state_: game.state ?? ""
             readonly property bool steam: game.source === "steam"
             function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
+            function choose(id) { Library.prefer(gameId, id); gameId = id; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id) }
             function close() { gameId = ""; if (sheet.shown) sheet.settle(); else shelfList.forceActiveFocus() }
             readonly property real scrolled: scroller.contentY
             onGameChanged: if (shown && game.id === undefined) close()
@@ -490,6 +493,25 @@ FocusScope {
                                 spacing: 2
                                 Text { text: modelData[0]; color: Theme.textMuted; font { family: Theme.font; pixelSize: Theme.textSmall; weight: Font.Medium } }
                                 Text { text: modelData[1]; color: Theme.text; font { family: Theme.font; pixelSize: Theme.textTitle } }
+                            }
+                        }
+                    }
+                    Row {
+                        id: stores
+                        readonly property var copies: details.game.copies ?? []
+                        visible: copies.length > 1
+                        spacing: 10
+                        Text { height: 40; rightPadding: 4; verticalAlignment: Text.AlignVCenter; text: qsTr("Play from"); color: Theme.textMuted; font { family: Theme.font; pixelSize: Theme.textBody } }
+                        Repeater {
+                            model: stores.copies.length
+                            Chip {
+                                required property int index
+                                readonly property var copy: stores.copies[index] ?? ({})
+                                icon: Theme.sourceIcon(copy.source ?? "")
+                                text: Theme.sourceName(copy.source === "rom" ? "rom:" + copy.platform : copy.source ?? "")
+                                note: copy.installed ? qsTr("installed") : ""
+                                checked: copy.id === details.gameId
+                                onClicked: if (!checked) details.choose(copy.id)
                             }
                         }
                     }

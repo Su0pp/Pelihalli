@@ -242,12 +242,43 @@ private slots:
         lib.stop(u"steam:620"_s);
         QCOMPARE(lib.get(u"steam:620"_s).value(u"state"_s).toString(), QString());
 
+        // Steam's helper, as when uninstalling, isn't the game; the game is
+        for (const bool helper : { true, false }) {
+            QProcess p;
+            p.start(u"sh"_s, QStringList{ u"-c"_s, u"sleep 20; :"_s, u"reaper"_s, u"SteamLaunch"_s, u"AppId=620"_s } + (helper ? QStringList{ u"Install=1"_s, u"--"_s, u"/s/legacycompat/iscriptevaluator.exe"_s } : QStringList{ u"--"_s, u"/games/portal2"_s }));
+            QVERIFY(p.waitForStarted());
+            if (helper) {
+                lib.rescan();
+                QTest::qWait(6000); // longer than it looks again
+                QCOMPARE(lib.get(u"steam:620"_s).value(u"state"_s).toString(), QString());
+            } else {
+                QTRY_COMPARE_WITH_TIMEOUT(lib.get(u"steam:620"_s).value(u"state"_s).toString(), u"running"_s, 12000);
+            }
+            p.kill();
+            p.waitForFinished();
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(lib.get(u"steam:620"_s).value(u"state"_s).toString(), QString(), 12000);
+
         // While Steam is at work it goes on being waited for
         const auto busy = Steam::progress({ "[t] GameAction [AppID 620, ActionID 1] : LaunchApp changed task to ProcessingShaderCache with \"\"" }, u"620"_s);
         QVERIFY(busy.active && !busy.done && !busy.ended && !busy.failed);
         QVERIFY(Steam::progress({ "[t] GameAction [AppID 620, ActionID 1] : LaunchApp changed task to Completed with \"\"" }, u"620"_s).done);
         QDir(logs).removeRecursively();
         qputenv("PATH", path);
+    }
+
+    // Steam's own helper runs like a game, before a first start and when uninstalling
+    void installScripts()
+    {
+        QTemporaryDir proc;
+        const auto put = [&](const char *pid, QByteArray args) { write(proc.path() + u'/' + QLatin1String(pid) + "/cmdline"_L1, args.replace('|', '\0')); };
+        put("10", "/s/ubuntu12_32/reaper|SteamLaunch|AppId=620|Install=1|--|/s/proton|run|/s/legacycompat/iscriptevaluator.exe|legacycompat\\evaluatorscript_620.vdf|");
+        put("11", "/s/ubuntu12_32/reaper|SteamLaunch|AppId=400|--|/s/proton|waitforexitandrun|/s/legacycompat/iscriptevaluator.exe|--uninstall|");
+        put("12", "/s/ubuntu12_32/reaper|SteamLaunch|AppId=70|--|/s/proton|waitforexitandrun|/games/hl.exe|-install=x|");
+        const Processes::Running r = Processes::scan(proc.path());
+        QCOMPARE(r.steam.keys(), QStringList{ u"70"_s });
+        QCOMPARE(r.settingUp, (QSet<QString>{ u"620"_s, u"400"_s }));
+        QVERIFY(Steam::progress({ "[t] GameAction [AppID 620, ActionID 1] : LaunchApp changed task to ProcessingInstallScript with \"\"" }, u"620"_s).script);
     }
 
     void ownedJson()
@@ -1351,6 +1382,27 @@ last: 'wrapped
         QVERIFY(w[u"first"_s].toBool());
         QCOMPARE(stats.at(u"month"_s, 0, wednesday)[u"bars"_s].toList().size(), 31);
         QCOMPARE(stats.at(u"year"_s, 0, wednesday)[u"bars"_s].toList().at(2).toMap()[u"seconds"_s].toInt(), 8400);
+        // A day of its own, also reached from the week's list and the bars
+        w = stats.at(u"week"_s, 0, wednesday);
+        const QVariantList dayList = w[u"dayList"_s].toList();
+        QCOMPARE(dayList.size(), 2);
+        QCOMPARE(dayList.last().toMap()[u"seconds"_s].toInt(), 5400); // the latest first
+        QCOMPARE(dayList.last().toMap()[u"games"_s].toList().size(), 2);
+        const int back = int(wednesday.daysTo(start));
+        QCOMPARE(dayList.last().toMap()[u"offset"_s].toInt(), back);
+        QCOMPARE(w[u"bars"_s].toList().first().toMap()[u"offset"_s].toInt(), back);
+        const QVariantMap d = stats.at(u"day"_s, back, wednesday);
+        QCOMPARE(d[u"seconds"_s].toInt(), 5400);
+        QCOMPARE(d[u"bars"_s].toList().size(), 24);
+        QCOMPARE(d[u"bars"_s].toList().at(10).toMap()[u"seconds"_s].toInt(), 3600);
+        QCOMPARE(d[u"bars"_s].toList().at(23).toMap()[u"seconds"_s].toInt(), 1800);
+        const QVariantList sessions = d[u"sessions"_s].toList();
+        QCOMPARE(sessions.size(), 2);
+        QCOMPARE(sessions.first().toMap()[u"id"_s].toString(), u"a"_s);
+        QCOMPARE(sessions.last().toMap()[u"to"_s].toLongLong(), start.addDays(1).startOfDay().toSecsSinceEpoch()); // goes on the next day
+        QCOMPARE(stats.at(u"day"_s, back + 1, wednesday)[u"before"_s].toInt(), 5400);
+        QVERIFY(stats.at(u"day"_s, 1000, wednesday)[u"sessions"_s].toList().isEmpty());
+        QCOMPARE(stats.at(u"year"_s, 0, wednesday)[u"bars"_s].toList().at(1).toMap()[u"offset"_s].toInt(), -1);
         const QVariantMap all = stats.at(u"all"_s, 0, wednesday);
         QCOMPARE(all[u"seconds"_s].toInt(), 95000);
         QCOMPARE(all[u"top"_s].toList().first().toMap()[u"id"_s].toString(), u"a"_s);
@@ -1637,6 +1689,21 @@ last: 'wrapped
         say("closewindow>>5\n");
         QTRY_COMPARE(gone.count(), 1);
         QVERIFY(gone.first().first().toBool()); // open long enough to be the game
+        // A question of Steam's that was asked for counts at once, and is over once it's closed
+        w.setWatching(false);
+        w.dialogDelay = w.waitDelay = 60000;
+        appeared.clear();
+        gone.clear();
+        w.setProperty("quick", true);
+        w.setWatching(true);
+        QTRY_VERIFY(w.works() && server.hasPendingConnections());
+        s = server.nextPendingConnection();
+        say("openwindow>>7,1,steam,Install\n");
+        QTRY_COMPARE(appeared.count(), 1);
+        say("closewindow>>7\n");
+        QTRY_COMPARE(gone.count(), 1);
+        w.setProperty("quick", false);
+        w.dialogDelay = 150;
         // A first start: windows that come and go, and Wine's own, aren't the game
         w.setWatching(false);
         w.setWatching(true);

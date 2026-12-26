@@ -14,6 +14,7 @@ class WindowWatch : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(bool watching READ watching WRITE setWatching NOTIFY watchingChanged)
+    Q_PROPERTY(bool quick MEMBER m_quick) // for a question of Steam's that was asked for
     Q_PROPERTY(bool works READ works NOTIFY worksChanged)
 public:
     explicit WindowWatch(QObject *parent = nullptr);
@@ -49,5 +50,5 @@ private:
     QElapsedTimer m_clock;
     bool m_played = false;
     int m_count = 0;
-    bool m_watching = false, m_works = false;
+    bool m_watching = false, m_works = false, m_quick = false;
 };

@@ -21,9 +21,11 @@ public:
     Stats(const Database *db, const GameModel *games, const Achievements *achievements, const Online *online, QObject *parent = nullptr)
         : QObject(parent), m_db(db), m_games(games), m_achievements(achievements), m_online(online) {}
 
-    // `range` is "week", "month", "year" or "all"; `offset` 0 is the current one, -1 the one before.
+    // `range` is "day", "week", "month", "year" or "all"; `offset` 0 is the current one, -1 the one before.
     // { label, seconds, before, games, days, streak, longest: { id, name, seconds, when }, since, first,
-    //   bars: [{ label, tip, seconds, now }], top: [{ id, name, seconds }], sources: [{ source, seconds }] }
+    //   bars: [{ label, tip, seconds, now, to, offset }], where the bar's own day or month is at(to, offset),
+    //   dayList: [{ offset, label, seconds, games: [{ id, name, seconds }] }] of a week or month, the latest first,
+    //   sessions: [{ id, name, from, to, seconds }] of a day, top: [{ id, name, seconds }], sources: [{ source, seconds }] }
     Q_INVOKABLE QVariantMap of(const QString &range, int offset, int revision = 0) const;
 
     // A year to look back on. Hours only go back to when Pelihalli came along, but achievements know
