@@ -57,6 +57,8 @@ controller, a keyboard or a mouse.
 - Mods from Thunderstore, GameBanana and mod.io, found, installed and updated for games on this computer, with
   the other mods they need
 - Each can be turned off, or all of them at once, and the game's own files come back
+- Profiles with their own mods, versions and settings, shared with r2modman's codes
+- Mods from a file on this computer, and updates for all games on the *Downloads* page
 - What's installed from the Steam Workshop is listed
 
 **Couch mode**
@@ -226,13 +228,25 @@ screen, in case the game's window is behind it.
 
 - **[Thunderstore](https://thunderstore.io)** says itself which games it has and how their mods are put together, so
   everything goes where it belongs, along with the mod loader and other mods that are needed. Games that use BepInEx or
-  MelonLoader work; that's most of them. For the others, the page says so.
+  MelonLoader work; that's most of them. So do the ones with shimloader (Unreal Engine), Lovely, Return of Modding,
+  GDWeave, GDPatch, Godot Mod Loader, Unity Mod Manager, Rivet or MIO's. For the others, the page says so.
 - **[GameBanana](https://gamebanana.com)** has games of all kinds. The game is found by its name; the pencil
   chooses another one. Where the files go is worked out when they have a folder that the game has as well, or are for
   Unreal Engine. Otherwise you're asked, and the mod's page usually has the answer.
 - **[mod.io](https://mod.io)** works the same, with a key of your own; see [Optional keys](#optional-keys).
 - **Steam Workshop:** what Steam has downloaded for a game. Steam looks after these, so its own pages open for
   adding or removing some.
+- ***Add a file…*** takes a mod you've downloaded yourself: an archive or a single file. When it's a package from
+  Thunderstore, it's treated as one, and updated from there if it still has its name (`Author-Mod-1.2.3.zip`).
+
+The button with the profile's name has the **profiles**. Each has its own mods, versions and settings, and
+one of them is in the game's folder at a time. *Import a code…* sets up a profile that somebody shared from
+r2modman, the Thunderstore app or Pelihalli, next to yours. *Share this profile…* makes such a code: it puts the list
+of the profile's mods from Thunderstore, and their settings if you like, on Thunderstore's server. Profiles saved to a
+file by r2modman (`.r2z`) can be imported too. Of what comes with a profile, only settings are used, never programs.
+
+Newer versions are looked for half a minute after Pelihalli starts, and listed under *Mods* on the *Downloads*
+page. Only the profiles that are in use count.
 
 Mods change the game's folder. A file that a mod replaces is kept, and comes back when the mod is turned off or
 removed. *Play with mods* takes all of them out at once and puts them back. Settings of a mod that you've changed
@@ -246,6 +260,10 @@ Steam games it notes it in the game's Proton folder, which exists after the game
 says when that hasn't happened yet, with a line for the launch options that does the same. Mod loaders from
 Thunderstore are for the Windows version of a game, so a game that runs as a Linux one needs a Proton version chosen
 in Steam's properties.
+
+Some mod loaders (shimloader, Lovely, Return of Modding, GDWeave, GDPatch, Godot Mod Loader, Unity Mod Manager, Rivet and
+MIO's) have to be told where the mods are when the game starts. Pelihalli does that when you start the game there. To
+start it from Steam itself, copy the line that the window of the mods shows into the game's launch options.
 
 ### Achievements
 
@@ -561,8 +579,9 @@ have.
 Achievements come from Steam (by the game's number, and with your key also your profile's), Epic Games and GOG for
 games there, and RetroAchievements when you've added its key; it gets your user name and which game it's about.
 
-When you open a game's mods, Thunderstore's list of games is downloaded whole, once a week, and mods you have are
-checked for updates. GameBanana and mod.io only hear of a game, by its name, when you open their page there. Steam is
+When you open a game's mods, Thunderstore's list of games is downloaded whole, once a week. Mods you have are
+checked for updates then, and once after Pelihalli starts. A profile is only uploaded to Thunderstore when you make a
+code for it. GameBanana and mod.io only hear of a game, by its name, when you open their page there. Steam is
 asked for the names of Workshop items.
 
 Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and

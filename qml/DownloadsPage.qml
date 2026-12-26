@@ -18,6 +18,7 @@ Flickable {
     readonly property var game: Library.get(current, Library.revision)
     readonly property var protons: Object.keys(Proton.jobs)
     readonly property var updates: Library.withUpdates(Library.revision).filter(id => !stores.jobs[id])
+    readonly property var modded: Library.mods.updates(Library.mods.revision)
     readonly property var unfinished: Library.unfinished(Library.revision).filter(id => !stores.jobs[id])
 
     readonly property string about: !job ? "" : ({ install: qsTr("Installing"), update: qsTr("Updating"), repair: qsTr("Checking files"), uninstall: qsTr("Uninstalling"), "import": qsTr("Looking at the files") })[job.action] + qsTr(", from %1").arg(Theme.sourceName(game.source))
@@ -283,6 +284,23 @@ Flickable {
                 gameId: id
                 about: entry.state ? qsTr("Close the game to update it") : Theme.sourceName(entry.source)
                 Button { icon: Icons.update; text: qsTr("Update"); enabled: !entry.state; onClicked: page.stores.update(id) }
+            }
+        }
+
+        Heading {
+            visible: page.modded.length > 0
+            text: qsTr("Mods")
+            count: page.modded.reduce((sum, g) => sum + g.count, 0)
+            Button { visible: page.modded.length > 1; icon: Icons.update; text: qsTr("Update all"); onClicked: Library.mods.updateAll() }
+        }
+        Repeater {
+            model: page.modded.length
+            Line {
+                required property int index
+                readonly property var one: page.modded[index] ?? ({ id: "", names: [], working: false })
+                gameId: one.id
+                about: one.working ? qsTr("Updating…") : entry.state ? qsTr("Close the game to update its mods") : one.names.join(", ")
+                Button { icon: Icons.update; text: qsTr("Update"); opacity: one.working || entry.state ? 0.38 : 1; onClicked: if (!one.working && !entry.state) Library.mods.updateAll(one.id) }
             }
         }
 

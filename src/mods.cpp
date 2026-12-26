@@ -4,6 +4,7 @@
 #include "secrets.h"
 #include "stores.h"
 #include "vdf.h"
+#include "yaml.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -21,12 +22,15 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTemporaryDir>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrlQuery>
+#include <QUuid>
 #include <QVersionNumber>
 
 #include <algorithm>
+#include <filesystem>
 
 using namespace Qt::StringLiterals;
 
@@ -113,7 +117,38 @@ Mods::~Mods()
 // ---- What's kept
 
 QString Mods::folderOf(const QString &id) const { return Stores::dataFolder("mods/"_L1 + plainFile(id)); }
-QString Mods::filesOf(const QString &id, const QString &key) const { return folderOf(id) + "/files/"_L1 + plainFile(key); }
+QString Mods::folderOf(const QString &id, const QString &profile) const { return profile.isEmpty() ? folderOf(id) : folderOf(id) + "/profiles/"_L1 + profile; }
+QString Mods::filesOf(const TaskPtr &t, const QString &key) const { return folderOf(t->game, t->profile) + "/files/"_L1 + plainFile(key); }
+
+QString Mods::packageName(const Mod &m) { return m.site == "thunderstore"_L1 ? m.key.mid(3) : "Local-"_L1 + plainFile(m.name); }
+bool Mods::isLoader(const Mod &m) const { return m.site == "thunderstore"_L1 && m_loaders.contains(m.key.mid(3).toLower()); }
+
+QList<Mods::Mod> Mods::readMods(const QJsonArray &json)
+{
+    QList<Mod> out;
+    for (const QJsonValue &v : json) {
+        const QJsonObject m = v.toObject();
+        const auto text = [&m](QLatin1StringView key) { return m.value(key).toString(); };
+        Mod mod{ text("key"_L1), text("site"_L1), text("name"_L1), text("by"_L1), text("version"_L1), text("stamp"_L1), text("icon"_L1), text("page"_L1),
+                 text("newest"_L1), {}, text("strip"_L1), text("to"_L1), m.value("on"_L1).toBool(true), m.value("automatic"_L1).toBool(), m.value("packed"_L1).toBool() };
+        for (const QJsonValue &n : m.value("needs"_L1).toArray())
+            mod.needs << n.toString();
+        if (!mod.key.isEmpty())
+            out << mod;
+    }
+    return out;
+}
+
+QJsonArray Mods::writeMods(const QList<Mod> &mods)
+{
+    QJsonArray out;
+    for (const Mod &m : mods)
+        out << QJsonObject{ { u"key"_s, m.key }, { u"site"_s, m.site }, { u"name"_s, m.name }, { u"by"_s, m.by }, { u"version"_s, m.version },
+                            { u"stamp"_s, m.stamp }, { u"icon"_s, m.icon }, { u"page"_s, m.page }, { u"newest"_s, m.newest },
+                            { u"needs"_s, QJsonArray::fromStringList(m.needs) }, { u"strip"_s, m.strip }, { u"to"_s, m.to },
+                            { u"on"_s, m.on }, { u"automatic"_s, m.automatic }, { u"packed"_s, m.packed } };
+    return out;
+}
 
 Mods::Shelf &Mods::shelf(const QString &id)
 {
@@ -128,17 +163,19 @@ Mods::Shelf &Mods::shelf(const QString &id)
         const QJsonObject links = o.value("links"_L1).toObject();
         for (auto it = links.begin(); it != links.end(); ++it)
             s.links.insert(it.key(), { it->toObject().value("id"_L1).toString(), it->toObject().value("name"_L1).toString() });
-        for (const QJsonValue &v : o.value("mods"_L1).toArray()) {
-            const QJsonObject m = v.toObject();
-            const auto text = [&m](QLatin1StringView key) { return m.value(key).toString(); };
-            Mod mod{ text("key"_L1), text("site"_L1), text("name"_L1), text("by"_L1), text("version"_L1), text("stamp"_L1), text("icon"_L1), text("page"_L1),
-                     text("newest"_L1), {}, text("strip"_L1), text("to"_L1), m.value("on"_L1).toBool(true), m.value("automatic"_L1).toBool() };
-            for (const QJsonValue &n : m.value("needs"_L1).toArray())
-                mod.needs << n.toString();
-            if (!mod.key.isEmpty())
-                s.mods << mod;
+        s.mods = readMods(o.value("mods"_L1).toArray());
+        s.profile = o.value("profile"_L1).toString();
+        s.name = o.value("name"_L1).toString();
+        s.base = o.value("base"_L1).toString();
+        for (const QJsonValue &v : o.value("start"_L1).toArray())
+            s.start << v.toString();
+        for (const QJsonValue &v : o.value("others"_L1).toArray()) {
+            const QJsonObject p = v.toObject();
+            s.others << Profile{ p.value("id"_L1).toString(), p.value("name"_L1).toString(), readMods(p.value("mods"_L1).toArray()) };
         }
     }
+    if (s.name.isEmpty())
+        s.name = tr("Default");
     return *m_shelves.insert(id, s);
 }
 
@@ -152,20 +189,21 @@ const Mods::Shelf *Mods::known(const QString &id) const
 void Mods::save(const QString &id)
 {
     const Shelf &s = shelf(id);
-    QJsonArray mods;
-    for (const Mod &m : s.mods)
-        mods << QJsonObject{ { u"key"_s, m.key }, { u"site"_s, m.site }, { u"name"_s, m.name }, { u"by"_s, m.by }, { u"version"_s, m.version },
-                             { u"stamp"_s, m.stamp }, { u"icon"_s, m.icon }, { u"page"_s, m.page }, { u"newest"_s, m.newest },
-                             { u"needs"_s, QJsonArray::fromStringList(m.needs) }, { u"strip"_s, m.strip }, { u"to"_s, m.to },
-                             { u"on"_s, m.on }, { u"automatic"_s, m.automatic } };
+    QJsonArray others;
+    for (const Profile &p : s.others)
+        others << QJsonObject{ { u"id"_s, p.id }, { u"name"_s, p.name }, { u"mods"_s, writeMods(p.mods) } };
     QJsonObject links;
     for (auto it = s.links.begin(); it != s.links.end(); ++it)
         links.insert(it.key(), QJsonObject{ { u"id"_s, it->id }, { u"name"_s, it->name } });
     QDir().mkpath(folderOf(id));
     QSaveFile f(folderOf(id) + "/mods.json"_L1);
     if (!f.open(QIODevice::WriteOnly)
-        || f.write(QJsonDocument(QJsonObject{ { u"on"_s, s.on }, { u"last"_s, s.last }, { u"links"_s, links }, { u"mods"_s, mods } }).toJson()) < 0 || !f.commit())
+        || f.write(QJsonDocument(QJsonObject{ { u"on"_s, s.on }, { u"last"_s, s.last }, { u"links"_s, links }, { u"mods"_s, writeMods(s.mods) },
+                                                 { u"profile"_s, s.profile }, { u"name"_s, s.name }, { u"others"_s, others }, { u"base"_s, s.base },
+                                                 { u"start"_s, QJsonArray::fromStringList(s.start) } }).toJson()) < 0 || !f.commit())
         emit failed(tr("The list of mods couldn't be saved."));
+    if (m_listed && !m_withMods.contains(id))
+        m_withMods << id;
 }
 
 // ---- For the interface
@@ -214,8 +252,8 @@ QVariantMap Mods::state(const QString &id, int) const
         count += m.on;
         const bool update = !m.newest.isEmpty() && m.newest != m.stamp;
         updates += update;
-        thunder |= m.site == "thunderstore"_L1 && m.on;
-        loader |= m.on && m_loaders.contains(m.key.mid(3).toLower());
+        thunder |= packed(m) && m.on;
+        loader |= m.on && isLoader(m);
         mods << QVariantMap{ { u"key"_s, m.key }, { u"site"_s, m.site }, { u"name"_s, m.name }, { u"by"_s, m.by }, { u"version"_s, m.version },
                              { u"update"_s, update }, { u"icon"_s, m.icon }, { u"page"_s, m.page }, { u"on"_s, m.on }, { u"automatic"_s, m.automatic },
                              { u"to"_s, m.to }, { u"neededBy"_s, needed.value(m.key) } };
@@ -225,7 +263,7 @@ QVariantMap Mods::state(const QString &id, int) const
         const Community *c = communityOf(id);
         if (!m_loaders.isEmpty() && !loader)
             note = tr("There's no mod loader yet, so these won't do anything. Look for it on Thunderstore: it's usually the most downloaded one.");
-        else if (c && gameFolder && g->source == "steam"_L1) {
+        else if (c && ModFiles::windowsOnly(c->loader) && gameFolder && g->source == "steam"_L1) {
             if (!m_wine.contains(id))
                 m_wine.insert(id, hasProgram(gameFolder(*g)));
             if (!m_wine.value(id))
@@ -235,6 +273,19 @@ QVariantMap Mods::state(const QString &id, int) const
     QVariantMap out{ { u"on"_s, s.on }, { u"count"_s, count }, { u"updates"_s, updates }, { u"mods"_s, mods }, { u"note"_s, note },
                      { u"folder"_s, gameFolder ? gameFolder(*g) : QString() }, { u"options"_s, steamOptions(id) }, { u"missing"_s, m_missing.contains(id) },
                      { u"workshop"_s, m_workshop.value(id) }, { u"steam"_s, g->source == "steam"_L1 ? g->sourceId : QString() } };
+    QVariantList profiles{ QVariantMap{ { u"id"_s, s.profile }, { u"name"_s, s.name }, { u"count"_s, s.mods.size() }, { u"active"_s, true } } };
+    for (const Profile &p : s.others)
+        profiles << QVariantMap{ { u"id"_s, p.id }, { u"name"_s, p.name }, { u"count"_s, p.mods.size() }, { u"active"_s, false } };
+    // So that the list stays the same whichever is chosen
+    std::sort(profiles.begin(), profiles.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value(u"name"_s).toString().localeAwareCompare(b.toMap().value(u"name"_s).toString()) < 0;
+    });
+    out.insert(u"profiles"_s, profiles);
+    out.insert(u"profile"_s, s.name);
+    out.insert(u"next"_s, s.others.isEmpty() ? QString() : s.others.first().name); // when this one is removed
+    out.insert(u"starts"_s, !arguments(id).isEmpty());
+    out.insert(u"sharing"_s, m_sharing.contains(id));
+    out.insert(u"code"_s, m_codes.value(id));
     if (const TaskPtr t = m_tasks.value(id)) {
         out.insert(u"step"_s, t->step);
         out.insert(u"progress"_s, t->progress);
@@ -312,15 +363,19 @@ void Mods::openFolder(const QString &id) const
 
 // ---- Thunderstore's own list of games
 
-void Mods::json(const QUrl &url, const std::function<void(int, const QJsonDocument &)> &done)
+void Mods::json(const QUrl &url, const std::function<void(int, const QJsonDocument &)> &done, int tries)
 {
     if (!Online::enabled()) {
         QMetaObject::invokeMethod(this, [done] { done(0, {}); }, Qt::QueuedConnection);
         return;
     }
     QPointer<Mods> me(this);
-    m_online->get(url, [me, done](int status, const QByteArray &body) {
-        if (me)
+    m_online->get(url, [me, url, done, tries](int status, const QByteArray &body) {
+        if (!me)
+            return;
+        if (status == 429 && tries > 1) // a profile with many mods asks a lot at once
+            QTimer::singleShot(5000, me, [me, url, done, tries] { me->json(url, done, tries - 1); });
+        else
             done(status, status == 200 ? QJsonDocument::fromJson(body) : QJsonDocument());
     });
 }
@@ -397,6 +452,11 @@ void Mods::readSchema(const QByteArray &data)
                 continue;
             c.loader = r.value("packageLoader"_L1).toString();
             c.rules = ModFiles::rules(r.value("installRules"_L1).toArray());
+            if (c.rules.isEmpty())
+                c.rules = ModFiles::ownRules(c.loader);
+            c.data = r.value("dataFolderName"_L1).toString();
+            // Some games are in a folder of their folder, like "Hades II/Ship"
+            c.base = r.value("steamFolderName"_L1).toString().replace(u'\\', u'/').section(u'/', 1);
             for (const QJsonValue &e : r.value("relativeFileExclusions"_L1).toArray())
                 c.leftOut << e.toString();
             apps(r.value("distributions"_L1));
@@ -522,7 +582,9 @@ void Mods::chooseSite(const QString &id, const QString &site, const QString &the
     }
     SiteState st{ u"ready"_s, {}, {} };
     if (site == "thunderstore"_L1)
-        if (const Community *c = communityOf(id); c && !ModFiles::knows(c->loader))
+        if (const Community *c = communityOf(id); c && c->loader.isEmpty())
+            st = { u"other"_s, tr("Thunderstore doesn't say how mods for %1 are put together. Their pages may, and Installed can add a file.").arg(c->name), {} };
+        else if (c && !ModFiles::knows(c->loader))
             st = { u"other"_s, tr("Mods for %1 use a mod loader that Pelihalli can't set up. r2modman can.").arg(c->name), {} };
     m_sites.insert(at, st);
     touch();
@@ -788,7 +850,7 @@ void Mods::check(const QString &id)
                 }
                 found(key, at);
             });
-        } else if (hasModio()) {
+        } else if (m.site == "modio"_L1 && hasModio()) {
             json(modio("/games/"_L1 + s.links.value(u"modio"_s).id + "/mods/"_L1 + key.mid(3)), [found, key](int, const QJsonDocument &doc) {
                 if (const qint64 n = doc.object().value("modfile"_L1).toObject().value("id"_L1).toInteger())
                     found(key, QString::number(n));
@@ -804,7 +866,9 @@ Mods::TaskPtr Mods::begin(const QString &id, const QString &title)
     auto t = std::make_shared<Task>();
     t->game = id;
     t->title = title;
+    t->profile = shelf(id).profile;
     m_tasks.insert(id, t);
+    m_codes.remove(id); // it's for the profile as it was
     touch();
     return t;
 }
@@ -822,7 +886,7 @@ void Mods::end(const TaskPtr &t, const QString &error)
         t->process->waitForFinished(1000);
     }
     // What was unpacked for nothing
-    for (const QFileInfo &f : QDir(folderOf(t->game) + "/files"_L1).entryInfoList({ u"*.new"_s }, QDir::Dirs | QDir::NoDotAndDotDot))
+    for (const QFileInfo &f : QDir(folderOf(t->game, t->profile) + "/files"_L1).entryInfoList({ u"*.new"_s }, QDir::Dirs | QDir::NoDotAndDotDot))
         QDir(f.filePath()).removeRecursively();
     QDir(folderOf(t->game) + "/download"_L1).removeRecursively();
     if (!error.isEmpty())
@@ -830,6 +894,8 @@ void Mods::end(const TaskPtr &t, const QString &error)
     else if (!t->said.isEmpty())
         emit message(t->said);
     touch();
+    if (!m_queue.isEmpty())
+        QMetaObject::invokeMethod(this, &Mods::nextUpdate, Qt::QueuedConnection);
 }
 
 void Mods::cancel(const QString &id)
@@ -901,11 +967,13 @@ void Mods::look(const TaskPtr &t, const QString &key, bool automatic)
 void Mods::lookThunderstore(const TaskPtr &t, const QString &key, bool automatic)
 {
     const QString full = key.mid(3);
-    json(QUrl(Online::address(u"thunderstore"_s, "/api/experimental/package/"_L1 + owner(full) + u'/' + full.section(u'-', -1) + u'/')),
+    json(QUrl(Online::address(u"thunderstore"_s, "/api/experimental/package/"_L1 + owner(full) + u'/' + full.section(u'-', -1) + u'/'
+              + (t->versions.contains(key) ? t->versions.value(key) + u'/' : QString()))),
          [this, t, key, full, automatic](int, const QJsonDocument &doc) {
         if (t->cancelled)
             return;
-        const QJsonObject latest = doc.object().value("latest"_L1).toObject();
+        // One version is answered as it is
+        const QJsonObject latest = t->versions.contains(key) ? doc.object() : doc.object().value("latest"_L1).toObject();
         const QUrl url(latest.value("download_url"_L1).toString());
         if (!trusted(url)) {
             t->missing << full;
@@ -916,6 +984,7 @@ void Mods::lookThunderstore(const TaskPtr &t, const QString &key, bool automatic
         f.mod = { key, u"thunderstore"_s, titled(full.section(u'-', -1)), owner(full), latest.value("version_number"_L1).toString(), {}, latest.value("icon"_L1).toString(),
                   u"https://thunderstore.io/c/%1/p/%2/%3/"_s.arg(shelf(t->game).links.value(u"thunderstore"_s).id, owner(full), full.section(u'-', -1)), {}, {}, {}, {}, true, automatic };
         f.mod.stamp = f.mod.newest = f.mod.version;
+        f.mod.on = !t->off.contains(key);
         f.url = url;
         f.file = full + ".zip"_L1;
         for (const QJsonValue &v : latest.value("dependencies"_L1).toArray()) {
@@ -925,6 +994,8 @@ void Mods::lookThunderstore(const TaskPtr &t, const QString &key, bool automatic
                 continue;
             const QString k = "ts:"_L1 + package;
             f.mod.needs << k;
+            if (t->import) // everything is in the list already
+                continue;
             const Shelf &s = shelf(t->game);
             const auto have = std::find_if(s.mods.begin(), s.mods.end(), [&k](const Mod &m) { return m.key == k; });
             if (have == s.mods.end() || newer(version, have->version))
@@ -981,11 +1052,11 @@ void Mods::lookGameBanana(const TaskPtr &t, const QString &key)
                 t->missing << f.mod.name;
             } else if (options.size() == 1) {
                 t->list << options.first().fetch;
-            } else if (t->kind.isEmpty()) {
+            } else if (t->kind.isEmpty() && !t->quiet) {
                 choose(t, u"file"_s, options); // goes on in answer()
                 return;
             } else { // of several updates, only one can ask
-                t->missing << f.mod.name;
+                t->unsure << f.mod.name;
             }
             done(t);
         });
@@ -1085,21 +1156,31 @@ void Mods::answerFolder(const QString &id, const QString &folder)
 
 void Mods::looked(const TaskPtr &t)
 {
+    if (t->list.isEmpty() && !t->done.isEmpty()) { // a file of the user's, which is unpacked already
+        if (!t->missing.isEmpty())
+            emit failed(tr("%1 couldn't be found, but other mods need it.").arg(t->missing.join(u", "_s)));
+        next(t);
+        return;
+    }
+    if (!t->unsure.isEmpty() && !t->list.isEmpty())
+        emit failed(tr("%1 has several files now. Update it by itself to choose one.").arg(t->unsure.join(u", "_s)));
     if (t->list.isEmpty()) {
-        end(t, t->missing.isEmpty() ? tr("There's nothing to download for %1.").arg(t->title) : tr("%1 couldn't be downloaded. Look at its page for what's wrong.").arg(t->missing.join(u", "_s)));
+        end(t, !t->unsure.isEmpty() ? tr("%1 has several files now. Update it by itself to choose one.").arg(t->unsure.join(u", "_s))
+               : t->missing.isEmpty() ? tr("There's nothing to download for %1.").arg(t->title) : tr("%1 couldn't be downloaded. Look at its page for what's wrong.").arg(t->missing.join(u", "_s)));
         return;
     }
     if (!t->missing.isEmpty())
-        emit failed(tr("%1 couldn't be found, but other mods need it.").arg(t->missing.join(u", "_s)));
+        emit failed(t->import ? tr("%1 isn't on Thunderstore any more, so it's left out.").arg(t->missing.join(u", "_s)) : tr("%1 couldn't be found, but other mods need it.").arg(t->missing.join(u", "_s)));
     qint64 all = 0;
     for (const Fetch &f : std::as_const(t->list))
         all += f.size;
-    QDir().mkpath(folderOf(t->game) + "/files"_L1);
+    QDir().mkpath(folderOf(t->game, t->profile) + "/files"_L1);
     if (all * 3 > QStorageInfo(folderOf(t->game)).bytesAvailable()) { // as downloaded, unpacked and in the game
         end(t, tr("There isn't enough space for %1.").arg(t->title));
         return;
     }
-    t->said = t->list.size() > 1 ? tr("%1 is installed, with %n other(s) that it needs", nullptr, int(t->list.size()) - 1).arg(t->title) : tr("%1 is installed").arg(t->title);
+    if (t->said.isEmpty())
+        t->said = t->list.size() > 1 ? tr("%1 is installed, with %n other(s) that it needs", nullptr, int(t->list.size()) - 1).arg(t->title) : tr("%1 is installed").arg(t->title);
     next(t);
 }
 
@@ -1118,6 +1199,22 @@ void Mods::next(const TaskPtr &t)
     touch();
     const QString folder = folderOf(t->game) + "/download"_L1, path = folder + u'/' + plainFile(f.file.isEmpty() ? u"mod.zip"_s : f.file);
     QDir().mkpath(folder);
+    if (f.url.isLocalFile()) { // the user's own, which stays as it is
+        QPointer<Mods> me(this);
+        QThreadPool::globalInstance()->start([me, t, path, from = f.url.toLocalFile()] {
+            QFile::remove(path);
+            const bool copied = QFile::copy(from, path);
+            QMetaObject::invokeMethod(qApp, [me, t, path, from, copied] {
+                if (!me || t->cancelled)
+                    return;
+                if (copied)
+                    me->unpack(t, path);
+                else
+                    me->end(t, tr("%1 couldn't be read.").arg(from));
+            }, Qt::QueuedConnection);
+        });
+        return;
+    }
     auto file = std::make_shared<QFile>(path);
     if (!file->open(QIODevice::WriteOnly)) {
         end(t, tr("%1 can't be written to.").arg(folder));
@@ -1165,12 +1262,14 @@ void Mods::next(const TaskPtr &t)
 void Mods::unpack(const TaskPtr &t, const QString &path)
 {
     const Fetch f = t->list.first();
-    const QString to = filesOf(t->game, f.mod.key) + ".new"_L1;
+    const QString to = filesOf(t, f.mod.key) + ".new"_L1;
     QDir(to).removeRecursively();
     QDir().mkpath(to);
     t->step = u"unpacking"_s;
     touch();
-    if (!archive(path)) { // a single file that goes as it is
+    const Community *c = communityOf(t->game);
+    const bool whole = c && ModFiles::zipped(c->loader) && f.mod.site == "thunderstore"_L1 && !isLoader(f.mod);
+    if (!archive(path) || whole) { // a single file that goes as it is
         if (!QFile::rename(path, to + u'/' + QFileInfo(path).fileName())) {
             end(t, tr("%1 can't be written to.").arg(to));
             return;
@@ -1183,29 +1282,37 @@ void Mods::unpack(const TaskPtr &t, const QString &path)
         end(t, tr("There's no program here to unpack %1. Install bsdtar (libarchive).").arg(QFileInfo(path).fileName()));
         return;
     }
+    run(t, command, [this, t, path](bool worked) {
+        QFile::remove(path);
+        if (worked)
+            unpacked(t);
+        else
+            end(t, tr("%1 couldn't be unpacked.").arg(t->list.first().mod.name));
+    });
+}
+
+// `done` isn't called when the task was stopped
+void Mods::run(const TaskPtr &t, const QStringList &command, const std::function<void(bool)> &done)
+{
     auto *p = new QProcess(this);
     t->process = p;
     p->setStandardInputFile(QProcess::nullDevice());
     p->setStandardOutputFile(QProcess::nullDevice());
     p->setStandardErrorFile(QProcess::nullDevice());
-    connect(p, &QProcess::finished, this, [this, t, p, path, to](int code, QProcess::ExitStatus how) {
+    connect(p, &QProcess::finished, this, [t, p, done](int code, QProcess::ExitStatus how) {
         p->deleteLater();
         if (t->cancelled)
             return;
         t->process = nullptr;
-        QFile::remove(path);
-        // Some archives have small faults that are only worth a warning
-        if (how != QProcess::NormalExit || (code != 0 && QDir(to).isEmpty()) || code > 1) {
-            end(t, tr("%1 couldn't be unpacked.").arg(t->list.first().mod.name));
-            return;
-        }
-        unpacked(t);
+        // 1 is for small faults that are only worth a warning
+        done(how == QProcess::NormalExit && (code == 0 || code == 1));
     });
-    connect(p, &QProcess::errorOccurred, this, [this, t, p](QProcess::ProcessError e) {
-        if (e == QProcess::FailedToStart && !t->cancelled) {
-            p->deleteLater();
-            end(t, tr("%1 couldn't be unpacked.").arg(t->list.first().mod.name));
-        }
+    connect(p, &QProcess::errorOccurred, this, [t, p, done](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart || t->cancelled)
+            return;
+        p->deleteLater();
+        t->process = nullptr;
+        done(false);
     });
     p->start(command.first(), command.mid(1));
 }
@@ -1213,9 +1320,34 @@ void Mods::unpack(const TaskPtr &t, const QString &path)
 void Mods::unpacked(const TaskPtr &t)
 {
     Fetch &f = t->list.first();
-    const QString folder = filesOf(t->game, f.mod.key) + ".new"_L1;
+    const QString folder = filesOf(t, f.mod.key) + ".new"_L1;
     ModFiles::straighten(folder);
-    if (f.mod.site != "thunderstore"_L1) {
+    if (QDir(folder).isEmpty()) {
+        end(t, tr("There are no files in %1.").arg(f.mod.name));
+        return;
+    }
+    // A package made for Thunderstore says so itself, also when it came as a file
+    QStringList needs;
+    if (f.url.isLocalFile()) {
+        QFile file(folder + "/manifest.json"_L1);
+        if (const Community *c = communityOf(t->game); c && ModFiles::knows(c->loader) && !ModFiles::zipped(c->loader) && file.open(QIODevice::ReadOnly)) {
+            QByteArray text = file.readAll();
+            if (text.startsWith("\xEF\xBB\xBF"))
+                text = text.mid(3);
+            const QJsonObject m = QJsonDocument::fromJson(text).object();
+            if (!m.value("name"_L1).toString().isEmpty() && !m.value("version_number"_L1).toString().isEmpty()) {
+                f.mod.packed = true;
+                f.mod.version = m.value("version_number"_L1).toString();
+                if (f.mod.site != "thunderstore"_L1)
+                    f.mod.name = titled(m.value("name"_L1).toString());
+                for (const QJsonValue &v : m.value("dependencies"_L1).toArray())
+                    if (const QString d = v.toString().section(u'-', 0, -2); d.contains(u'-') && d.compare("ebkr-r2modman"_L1, Qt::CaseInsensitive) != 0)
+                        needs << "ts:"_L1 + d;
+                f.mod.needs = needs;
+            }
+        }
+    }
+    if (!packed(f.mod)) {
         const Game *g = m_games->find(t->game);
         const Shelf &s = shelf(t->game);
         const auto have = std::find_if(s.mods.begin(), s.mods.end(), [&f](const Mod &m) { return m.key == f.mod.key; });
@@ -1227,6 +1359,10 @@ void Mods::unpacked(const TaskPtr &t)
             const QList<ModFiles::Place> places = g ? ModFiles::places(folder, gameFolder(*g), plainFile(f.mod.name), s.last) : QList<ModFiles::Place>();
             if (places.isEmpty() || ModFiles::asIs(folder, {}, {}).isEmpty()) {
                 end(t, tr("There are no files in %1.").arg(f.mod.name));
+                return;
+            }
+            if (!places.first().sure && t->quiet) {
+                end(t, tr("%1 has to be updated by itself: it isn't clear where its files go.").arg(f.mod.name));
                 return;
             }
             if (!places.first().sure) {
@@ -1245,7 +1381,17 @@ void Mods::unpacked(const TaskPtr &t)
         }
     }
     t->done << t->list.takeFirst();
-    next(t);
+    const QList<Mod> &have = shelf(t->game).mods;
+    needs.removeIf([&have](const QString &k) { return std::any_of(have.begin(), have.end(), [&k](const Mod &m) { return m.key == k; }); });
+    if (needs.isEmpty() || !Online::enabled()) {
+        next(t);
+        return;
+    }
+    t->step = u"looking"_s;
+    ++t->pending;
+    for (const QString &k : std::as_const(needs))
+        look(t, k, true);
+    done(t);
 }
 
 // ---- Into the game
@@ -1253,16 +1399,24 @@ void Mods::unpacked(const TaskPtr &t)
 void Mods::settle(const TaskPtr &t)
 {
     Shelf &s = shelf(t->game);
+    Profile fresh{ t->profile, t->name, {} };
     for (const Fetch &f : std::as_const(t->done)) {
-        const QString folder = filesOf(t->game, f.mod.key);
+        const QString folder = filesOf(t, f.mod.key);
         QDir(folder).removeRecursively();
         if (!QDir().rename(folder + ".new"_L1, folder)) {
             end(t, tr("%1 can't be written to.").arg(folder));
             return;
         }
+        if (t->import) {
+            if (isLoader(f.mod))
+                fresh.mods.prepend(f.mod);
+            else
+                fresh.mods << f.mod;
+            continue;
+        }
         const auto have = std::find_if(s.mods.begin(), s.mods.end(), [&f](const Mod &m) { return m.key == f.mod.key; });
         if (have == s.mods.end()) {
-            if (m_loaders.contains(f.mod.key.mid(3).toLower()))
+            if (isLoader(f.mod))
                 s.mods.prepend(f.mod);
             else
                 s.mods << f.mod;
@@ -1271,6 +1425,20 @@ void Mods::settle(const TaskPtr &t)
             *have = f.mod;
             have->automatic = automatic;
         }
+    }
+    if (t->import) {
+        // They're written as seen from where the mod loader goes
+        const Community *c = communityOf(t->game);
+        const Game *g = m_games->find(t->game);
+        const QString kept = folderOf(t->game, t->profile) + "/settings"_L1;
+        const QString to = c && g && !c->base.isEmpty() && QFileInfo(gameFolder(*g) + u'/' + c->base).isDir() ? kept + u'/' + c->base : kept;
+        QDir().mkpath(QFileInfo(to).path());
+        QDir().rename(t->settings, to);
+        QDir(folderOf(t->game) + "/download"_L1).removeRecursively();
+        s.others << fresh;
+        s.on = true;
+        change(t, fresh.id);
+        return;
     }
     // What a new mod needs has to be on
     QStringList needs;
@@ -1296,44 +1464,514 @@ void Mods::apply(const TaskPtr &t)
     const QString id = t->game;
     withSchema([this, t, id] {
         const Game *g = m_games->find(id);
-        const Shelf &s = shelf(id);
+        Shelf &s = shelf(id);
         const Community *c = communityOf(id);
         const Community community = c ? *c : Community();
-        struct Job { Mod mod; QString folder; bool loader = false; Loader how; };
+        struct Job { Mod mod; QString folder; bool loader = false; QString root; };
         QList<Job> jobs;
+        bool loader = false;
         if (s.on)
             for (const Mod &m : s.mods)
                 if (m.on) {
-                    const auto l = m_loaders.constFind(m.key.mid(3).toLower());
-                    const bool loader = m.site == "thunderstore"_L1 && l != m_loaders.constEnd();
-                    if (m.site == "thunderstore"_L1 && !c) {
+                    if (packed(m) && !c) {
                         end(t, tr("Thunderstore couldn't be asked how this game's mods are put together. Try again later."));
                         return;
                     }
-                    jobs << Job{ m, filesOf(id, m.key), loader, loader ? *l : Loader() };
+                    jobs << Job{ m, filesOf(t, m.key), isLoader(m), isLoader(m) ? m_loaders.value(m.key.mid(3).toLower()).root : QString() };
+                    loader |= isLoader(m);
                 }
-        const QString folder = g && gameFolder ? gameFolder(*g) : QString(), keep = folderOf(id) + "/placed"_L1;
+        const QString folder = g && gameFolder ? gameFolder(*g) : QString(), keep = folderOf(id) + "/placed"_L1, profile = t->profile;
+        const QString base = !community.base.isEmpty() && QFileInfo(folder + u'/' + community.base).isDir() ? community.base : QString();
         const bool windows = !folder.isEmpty() && ((isWindows && isWindows(*g)) || hasProgram(folder));
+        const QStringList start = loader ? ModFiles::startArguments(community.loader) : QStringList();
+        if (s.start != start || s.base != base) {
+            s.start = start;
+            s.base = base;
+            save(id);
+        }
+        const auto below = [base](const QString &path) { return base.isEmpty() ? path : path.isEmpty() ? base : base + u'/' + path; };
+        QStringList wanted, own;
+        for (const QString &f : ModFiles::folders(community.loader))
+            wanted << below(f);
+        for (const QString &f : ModFiles::settingsFolders(community.loader))
+            own << below(f);
+        // For changing the profile
+        const bool change = t->change;
+        const QString before = folderOf(id, t->before), now = folderOf(id, profile), copyFrom = t->copyFrom.isNull() ? QString() : folderOf(id, t->copyFrom);
         QPointer<Mods> me(this);
-        QThreadPool::globalInstance()->start([me, t, id, jobs, community, folder, keep, windows] {
+        QThreadPool::globalInstance()->start([me, t, id, jobs, community, folder, keep, windows, profile, below, wanted, own, change, before, now, copyFrom, loader] {
+            QString error = folder.isEmpty() ? u"The game's folder isn't there."_s : QString();
+            if (change && error.isEmpty()) {
+                // The settings of the old profile's mods go back to it, then what appeared while playing
+                error = ModFiles::apply(folder, keep, {}, windows);
+                if (error.isEmpty())
+                    ModFiles::stash(folder, own, before + "/settings"_L1);
+                if (error.isEmpty() && !copyFrom.isEmpty()) {
+                    namespace fs = std::filesystem;
+                    std::error_code failed;
+                    const auto path = [](const QString &p) { return fs::path(QFile::encodeName(p).toStdString()); };
+                    QDir().mkpath(now);
+                    // The same files under a second name take no space. They're never written into, only replaced.
+                    if (QFileInfo::exists(copyFrom + "/files"_L1))
+                        fs::copy(path(copyFrom + "/files"_L1), path(now + "/files"_L1), fs::copy_options::recursive | fs::copy_options::create_hard_links, failed);
+                    if (!failed && QFileInfo::exists(copyFrom + "/settings"_L1))
+                        fs::copy(path(copyFrom + "/settings"_L1), path(now + "/settings"_L1), fs::copy_options::recursive, failed);
+                    if (failed)
+                        error = tr("The profile couldn't be copied. Is the disk full?");
+                }
+            }
             QList<ModFiles::Layer> layers;
             for (const Job &j : jobs) {
-                ModFiles::Layer l{ j.mod.key, j.folder, {} };
-                l.files = j.loader ? ModFiles::loaderPackage(j.folder, community.loader, j.how.root) // one MelonLoader is in the list for both kinds
-                        : j.mod.site == "thunderstore"_L1 ? ModFiles::package(j.folder, community.loader, community.rules, community.leftOut, j.mod.key.mid(3))
-                                                          : ModFiles::asIs(j.folder, j.mod.strip, j.mod.to);
+                // Two profiles may have the same mod, but not the same settings of it
+                ModFiles::Layer l{ profile.isEmpty() ? j.mod.key : profile + u'/' + j.mod.key, j.folder, {}, j.mod.stamp.isEmpty() ? j.mod.version : j.mod.stamp };
+                l.files = j.loader ? ModFiles::loaderPackage(j.folder, community.loader, j.root, community.data)
+                        : packed(j.mod) ? ModFiles::package(j.folder, community.loader, community.rules, community.leftOut, packageName(j.mod))
+                                        : ModFiles::asIs(j.folder, j.mod.strip, j.mod.to);
+                if (packed(j.mod))
+                    for (ModFiles::File &f : l.files)
+                        f.to = below(f.to);
                 layers << l;
             }
-            const QString error = folder.isEmpty() ? u"The game's folder isn't there."_s : ModFiles::apply(folder, keep, layers, windows);
+            if (error.isEmpty())
+                error = ModFiles::apply(folder, keep, layers, windows);
+            if (error.isEmpty() && change)
+                ModFiles::unstash(folder, now + "/settings"_L1);
+            if (!folder.isEmpty())
+                for (const QString &f : wanted) {
+                    if (loader) {
+                        QDir().mkpath(folder + u'/' + f);
+                    } else if (QDir().rmdir(folder + u'/' + f)) { // only when it's empty
+                        QDir().rmdir(folder + u'/' + f.section(u'/', 0, -2));
+                    }
+                }
             QMetaObject::invokeMethod(qApp, [me, t, id, error] {
                 if (!me)
                     return;
+                if (error.isEmpty() && !t->drop.isNull()) {
+                    me->shelf(id).others.removeIf([&t](const Profile &p) { return p.id == t->drop; });
+                    me->save(id);
+                    const QString gone = me->folderOf(id, t->drop);
+                    if (t->drop.isEmpty()) {
+                        QDir(gone + "/files"_L1).removeRecursively();
+                        QDir(gone + "/settings"_L1).removeRecursively();
+                    } else {
+                        QDir(gone).removeRecursively();
+                    }
+                }
                 me->m_missing.remove(id);
                 me->tellWine(id);
                 me->end(t, error);
             }, Qt::QueuedConnection);
         });
     });
+}
+
+// ---- Profiles
+
+void Mods::change(const TaskPtr &t, const QString &to)
+{
+    Shelf &s = shelf(t->game);
+    const auto at = std::find_if(s.others.begin(), s.others.end(), [&to](const Profile &p) { return p.id == to; });
+    if (at == s.others.end()) {
+        end(t, tr("That profile isn't there any more."));
+        return;
+    }
+    const Profile next = *at;
+    *at = { s.profile, s.name, s.mods };
+    t->change = true;
+    t->before = s.profile;
+    t->profile = s.profile = next.id;
+    s.name = next.name;
+    s.mods = next.mods;
+    m_checked.remove(t->game);
+    save(t->game);
+    apply(t);
+}
+
+QString Mods::freeName(const QString &id, const QString &name) const
+{
+    const Shelf &s = *known(id);
+    const auto taken = [&s](const QString &n) {
+        return s.name.compare(n, Qt::CaseInsensitive) == 0 || std::any_of(s.others.begin(), s.others.end(), [&n](const Profile &p) { return p.name.compare(n, Qt::CaseInsensitive) == 0; });
+    };
+    const QString plain = name.simplified().left(60).isEmpty() ? tr("Profile") : name.simplified().left(60);
+    QString out = plain;
+    for (int n = 2; taken(out); ++n)
+        out = plain + u' ' + QString::number(n);
+    return out;
+}
+
+void Mods::switchProfile(const QString &id, const QString &profile)
+{
+    if (shelf(id).profile == profile || !usable(id))
+        return;
+    const TaskPtr t = begin(id, {});
+    change(t, profile);
+}
+
+void Mods::addProfile(const QString &id, const QString &name, bool copy)
+{
+    if (!usable(id))
+        return;
+    Shelf &s = shelf(id);
+    const TaskPtr t = begin(id, {});
+    const Profile fresh{ QUuid::createUuid().toString(QUuid::Id128).left(12), freeName(id, name), copy ? s.mods : QList<Mod>() };
+    if (copy)
+        t->copyFrom = s.profile.isNull() ? u""_s : s.profile;
+    s.others << fresh;
+    change(t, fresh.id);
+}
+
+void Mods::renameProfile(const QString &id, const QString &name)
+{
+    Shelf &s = shelf(id);
+    if (name.simplified().isEmpty() || name.simplified() == s.name)
+        return;
+    s.name.clear();
+    s.name = freeName(id, name);
+    m_codes.remove(id);
+    save(id);
+    touch();
+}
+
+void Mods::removeProfile(const QString &id)
+{
+    Shelf &s = shelf(id);
+    if (s.others.isEmpty() || !usable(id))
+        return;
+    const TaskPtr t = begin(id, {});
+    t->drop = s.profile.isNull() ? u""_s : s.profile;
+    t->said = tr("The profile %1 is removed").arg(s.name);
+    change(t, s.others.first().id);
+}
+
+// ---- r2modman's profiles
+//
+// A zip with export.r2x, which lists the mods, and settings: BepInEx's in config/, others where they
+// are in the game's folder. A code stands for one of those that was uploaded, as Base64.
+
+QVariantMap Mods::readExport(const QString &yaml)
+{
+    const QVariantMap all = Yaml::parse(yaml);
+    static const QRegularExpression full(u"^[A-Za-z0-9_]+(-[A-Za-z0-9_]+)+$"_s), number(u"^[0-9]{1,9}$"_s);
+    QVariantList mods;
+    for (const QVariant &v : all.value(u"mods"_s).toList()) {
+        const QVariantMap m = v.toMap(), version = m.value(u"version"_s).toMap();
+        const QStringList parts{ version.value(u"major"_s).toString(), version.value(u"minor"_s).toString(), version.value(u"patch"_s).toString() };
+        const QString name = m.value(u"name"_s).toString();
+        if (full.match(name).hasMatch() && std::all_of(parts.begin(), parts.end(), [](const QString &p) { return number.match(p).hasMatch(); }))
+            mods << QVariantMap{ { u"name"_s, name }, { u"version"_s, parts.join(u'.') }, { u"on"_s, m.value(u"enabled"_s).toString() != "false"_L1 } };
+    }
+    return { { u"name"_s, all.value(u"profileName"_s).toString() }, { u"mods"_s, mods } };
+}
+
+QByteArray Mods::writeExport(const QVariantMap &profile)
+{
+    // JSON's way to write text is also YAML's
+    const auto quoted = [](const QString &t) { return QJsonDocument(QJsonArray{ t }).toJson(QJsonDocument::Compact).chopped(1).mid(1); };
+    QByteArray out = "profileName: " + quoted(profile.value(u"name"_s).toString()) + "\nmods:";
+    const QVariantList mods = profile.value(u"mods"_s).toList();
+    if (mods.isEmpty())
+        out += " []";
+    out += '\n';
+    for (const QVariant &v : mods) {
+        const QVariantMap m = v.toMap();
+        const QStringList parts = m.value(u"version"_s).toString().split(u'.');
+        out += "  - name: " + m.value(u"name"_s).toString().toUtf8() + "\n    version:\n      major: " + parts.value(0, u"0"_s).toUtf8() + "\n      minor: " + parts.value(1, u"0"_s).toUtf8()
+             + "\n      patch: " + parts.value(2, u"0"_s).toUtf8() + "\n    enabled: " + (m.value(u"on"_s).toBool() ? "true" : "false") + '\n';
+    }
+    return out;
+}
+
+void Mods::importCode(const QString &id, const QString &typed)
+{
+    static const QRegularExpression code(u"^[0-9a-fA-F-]{8,64}$"_s);
+    const QString c = typed.trimmed();
+    if (!code.match(c).hasMatch()) {
+        emit failed(tr("A code looks like 01234567-89ab-cdef-0123-456789abcdef."));
+        return;
+    }
+    if (!Online::enabled()) {
+        emit failed(tr("“Look games up online” is turned off in Settings."));
+        return;
+    }
+    if (!usable(id))
+        return;
+    const TaskPtr t = begin(id, tr("the profile"));
+    QPointer<Mods> me(this);
+    m_online->get(QUrl(Online::address(u"thunderstore"_s, "/api/experimental/legacyprofile/get/"_L1 + c + u'/')), [this, me, t](int status, const QByteArray &body) {
+        if (!me || t->cancelled)
+            return;
+        const QByteArray head = "#r2modman";
+        if (status != 200 || !body.startsWith(head)) {
+            end(t, status == 404 ? tr("Thunderstore doesn't know that code. They expire after a while.") : tr("The profile couldn't be downloaded."));
+            return;
+        }
+        const QString folder = folderOf(t->game) + "/download"_L1, path = folder + "/profile.zip"_L1;
+        QDir().mkpath(folder);
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly) || f.write(QByteArray::fromBase64(body.mid(head.size()).trimmed())) <= 0) {
+            end(t, tr("The profile couldn't be read."));
+            return;
+        }
+        f.close();
+        readImport(t, path);
+    });
+}
+
+void Mods::importFile(const QString &id, const QString &path)
+{
+    if (!usable(id))
+        return;
+    const TaskPtr t = begin(id, tr("the profile"));
+    const QString folder = folderOf(id) + "/download"_L1, to = folder + "/profile.zip"_L1;
+    QDir().mkpath(folder);
+    QFile::remove(to);
+    if (QFileInfo(path).size() > 200000000 || !QFile::copy(path, to)) {
+        end(t, tr("%1 couldn't be read.").arg(path));
+        return;
+    }
+    readImport(t, to);
+}
+
+void Mods::readImport(const TaskPtr &t, const QString &path)
+{
+    const QString to = path.chopped(4);
+    QDir(to).removeRecursively();
+    QDir().mkpath(to);
+    const QStringList command = unpacker(path, to);
+    if (command.isEmpty()) {
+        end(t, tr("There's no program here to unpack %1. Install bsdtar (libarchive).").arg(QFileInfo(path).fileName()));
+        return;
+    }
+    run(t, command, [this, t, to](bool worked) {
+        QVariantMap profile;
+        ModFiles::straighten(to);
+        if (QFile f(to + "/export.r2x"_L1); worked && f.open(QIODevice::ReadOnly))
+            profile = readExport(QString::fromUtf8(f.read(4000000)));
+        const QVariantList mods = profile.value(u"mods"_s).toList();
+        if (mods.isEmpty()) {
+            end(t, tr("There's no list of mods in it that Pelihalli can read."));
+            return;
+        }
+        // BepInEx's settings are written without its folder
+        if (QFileInfo(to + "/config"_L1).isDir()) {
+            QDir().mkpath(to + "/BepInEx"_L1);
+            QDir().rename(to + "/config"_L1, to + "/BepInEx/config"_L1);
+        }
+        ModFiles::onlySettings(to);
+        withSchema([this, t, to, mods, profile] {
+            const Community *c = communityOf(t->game);
+            if (!c || !ModFiles::knows(c->loader)) {
+                end(t, tr("Pelihalli can't set up mods from Thunderstore for this game."));
+                return;
+            }
+            t->import = true;
+            t->settings = to;
+            t->name = freeName(t->game, profile.value(u"name"_s).toString());
+            t->profile = QUuid::createUuid().toString(QUuid::Id128).left(12);
+            t->said = tr("The profile %1 is ready").arg(t->name);
+            ++t->pending;
+            for (const QVariant &v : mods) {
+                const QVariantMap m = v.toMap();
+                const QString key = "ts:"_L1 + m.value(u"name"_s).toString();
+                t->versions.insert(key, m.value(u"version"_s).toString());
+                if (!m.value(u"on"_s).toBool())
+                    t->off << key;
+            }
+            for (const QVariant &v : mods)
+                look(t, "ts:"_L1 + v.toMap().value(u"name"_s).toString(), false);
+            done(t);
+        });
+    });
+}
+
+void Mods::share(const QString &id, bool withSettings)
+{
+    const Game *g = m_games->find(id);
+    const Shelf &s = shelf(id);
+    if (!g || m_sharing.contains(id) || m_tasks.contains(id))
+        return;
+    QVariantList mods;
+    int others = 0;
+    for (const Mod &m : s.mods) {
+        if (m.site == "thunderstore"_L1)
+            mods << QVariantMap{ { u"name"_s, m.key.mid(3) }, { u"version"_s, m.version }, { u"on"_s, m.on } };
+        else
+            ++others;
+    }
+    if (mods.isEmpty() || !Online::enabled()) {
+        emit failed(mods.isEmpty() ? tr("Only mods from Thunderstore can be in a code, and there are none.") : tr("“Look games up online” is turned off in Settings."));
+        return;
+    }
+    const QString tar = QStandardPaths::findExecutable(u"bsdtar"_s), zip = QStandardPaths::findExecutable(u"zip"_s);
+    if (tar.isEmpty() && zip.isEmpty()) {
+        emit failed(tr("There's no program here to make a zip file. Install bsdtar (libarchive)."));
+        return;
+    }
+    m_sharing << id;
+    m_codes.remove(id);
+    touch();
+    const Community *c = communityOf(id);
+    QStringList own;
+    for (const QString &f : c && withSettings && s.on ? ModFiles::settingsFolders(c->loader) : QStringList())
+        own << f;
+    const QString from = gameFolder ? gameFolder(*g) + (s.base.isEmpty() ? QString() : u'/' + s.base) : QString();
+    const QByteArray list = writeExport({ { u"name"_s, s.name }, { u"mods"_s, mods } });
+    QPointer<Mods> me(this);
+    QThreadPool::globalInstance()->start([me, id, own, from, list, tar, zip, others] {
+        QTemporaryDir box;
+        const QString in = box.path() + "/in"_L1, out = box.path() + "/profile.zip"_L1;
+        QDir().mkpath(in);
+        for (const QString &f : own) {
+            std::error_code failed;
+            QDir().mkpath(QFileInfo(in + u'/' + f).path());
+            std::filesystem::copy(QFile::encodeName(from + u'/' + f).toStdString(), QFile::encodeName(in + u'/' + f).toStdString(),
+                                  std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_symlinks, failed);
+        }
+        ModFiles::onlySettings(in);
+        if (QFileInfo(in + "/BepInEx/config"_L1).isDir()) {
+            QDir().rename(in + "/BepInEx/config"_L1, in + "/config"_L1);
+            QDir().rmdir(in + "/BepInEx"_L1);
+        }
+        QByteArray data;
+        QStringList names{ u"export.r2x"_s };
+        for (const QString &d : QDir(in).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            names << d;
+        if (QFile f(in + "/export.r2x"_L1); f.open(QIODevice::WriteOnly) && f.write(list) == list.size()) {
+            f.close();
+            QProcess p;
+            p.setWorkingDirectory(in);
+            p.start(tar.isEmpty() ? zip : tar, (tar.isEmpty() ? QStringList{ u"-qr"_s, out } : QStringList{ u"--format"_s, u"zip"_s, u"-cf"_s, out }) + names);
+            if (QFile made(out); p.waitForFinished(60000) && p.exitCode() == 0 && made.open(QIODevice::ReadOnly))
+                data = "#r2modman\n" + made.readAll().toBase64();
+        }
+        QMetaObject::invokeMethod(qApp, [me, id, data, others] {
+            if (!me)
+                return;
+            const auto finish = [me, id](const QString &code, const QString &error) {
+                me->m_sharing.remove(id);
+                if (error.isEmpty())
+                    me->m_codes.insert(id, code);
+                else
+                    emit me->failed(error);
+                me->touch();
+            };
+            if (data.isEmpty()) {
+                finish({}, tr("The profile couldn't be packed."));
+                return;
+            }
+            QNetworkRequest r{ QUrl(Online::address(u"thunderstore"_s, u"/api/experimental/legacyprofile/create/"_s)) };
+            r.setHeader(QNetworkRequest::ContentTypeHeader, u"application/octet-stream"_s);
+            r.setHeader(QNetworkRequest::UserAgentHeader, u"Pelihalli"_s);
+            r.setTransferTimeout(60000);
+            QNetworkReply *reply = me->m_net.post(r, data);
+            connect(reply, &QNetworkReply::finished, me, [me, reply, finish, others] {
+                reply->deleteLater();
+                const QString code = QJsonDocument::fromJson(reply->readAll()).object().value("key"_L1).toString();
+                finish(code, code.isEmpty() ? tr("Thunderstore didn't take the profile. Try again later.") : QString());
+                if (!code.isEmpty() && others)
+                    emit me->message(tr("%n mod(s) from other places can't be in a code", nullptr, others));
+            });
+        }, Qt::QueuedConnection);
+    });
+}
+
+// ---- Files of the user's own
+
+void Mods::installFile(const QString &id, const QString &path)
+{
+    if (!usable(id))
+        return;
+    const QFileInfo file(path);
+    if (!file.isFile()) {
+        emit failed(tr("%1 couldn't be read.").arg(path));
+        return;
+    }
+    static const QRegularExpression full(u"^([A-Za-z0-9_]+)-([A-Za-z0-9_]+)-([0-9]+\\.[0-9]+\\.[0-9]+)$"_s);
+    const QRegularExpressionMatch m = full.match(file.completeBaseName());
+    const Community *c = communityOf(id);
+    Fetch f;
+    f.url = QUrl::fromLocalFile(file.absoluteFilePath());
+    f.file = file.fileName();
+    if (c && ModFiles::knows(c->loader) && m.hasMatch() && file.suffix().compare("zip"_L1, Qt::CaseInsensitive) == 0) {
+        // As Thunderstore names them, so it can be updated from there
+        const QString name = m.captured(1) + u'-' + m.captured(2);
+        f.mod = { "ts:"_L1 + name, u"thunderstore"_s, titled(m.captured(2)), m.captured(1), m.captured(3), {}, {},
+                  u"https:"_s + "//thunderstore.io/c/"_L1 + c->label + "/p/"_L1 + m.captured(1) + u'/' + m.captured(2) + u'/', {}, {}, {}, {}, true, false, true };
+        f.mod.stamp = f.mod.newest = f.mod.version;
+    } else {
+        const QString name = file.completeBaseName();
+        f.mod = { "file:"_L1 + plainFile(name), u"file"_s, titled(name), {}, {}, {}, {}, {}, {}, {}, {}, {}, true, false, false };
+        f.mod.version = QLocale().toString(QDate::currentDate(), QLocale::ShortFormat);
+    }
+    const TaskPtr t = begin(id, f.mod.name);
+    t->seen << f.mod.key;
+    t->list << f;
+    t->said = tr("%1 is installed").arg(f.mod.name);
+    QDir().mkpath(folderOf(id, t->profile) + "/files"_L1);
+    withSchema([this, t] { next(t); });
+}
+
+// ---- All games at once
+
+const QStringList &Mods::withMods() const
+{
+    if (!m_listed) {
+        m_listed = true;
+        for (const Game &g : m_games->games())
+            if (QFile::exists(folderOf(g.id) + "/mods.json"_L1))
+                m_withMods << g.id;
+    }
+    return m_withMods;
+}
+
+QVariantList Mods::updates(int) const
+{
+    QVariantList out;
+    for (const QString &id : withMods()) {
+        const Game *g = m_games->find(id);
+        if (!g || !g->installed)
+            continue;
+        QStringList names;
+        for (const Mod &m : known(id)->mods)
+            if (!m.newest.isEmpty() && m.newest != m.stamp)
+                names << m.name;
+        if (!names.isEmpty())
+            out << QVariantMap{ { u"id"_s, id }, { u"count"_s, names.size() }, { u"names"_s, names }, { u"working"_s, m_tasks.contains(id) || m_queue.contains(id) } };
+    }
+    return out;
+}
+
+void Mods::checkAll()
+{
+    if (!Online::enabled())
+        return;
+    const QStringList all = withMods();
+    for (const QString &id : all)
+        if (const Game *g = m_games->find(id); g && g->installed)
+            check(id);
+}
+
+void Mods::updateAll(const QString &only)
+{
+    for (const QVariant &v : updates())
+        if (const QString id = v.toMap().value(u"id"_s).toString(); (only.isEmpty() || id == only) && !m_queue.contains(id) && !m_tasks.contains(id))
+            m_queue << id;
+    touch();
+    nextUpdate();
+}
+
+// One game after the other
+void Mods::nextUpdate()
+{
+    while (m_tasks.isEmpty() && !m_queue.isEmpty()) {
+        const QString id = m_queue.takeFirst();
+        update(id);
+        if (const TaskPtr t = m_tasks.value(id))
+            t->quiet = true;
+    }
+    touch();
 }
 
 void Mods::remove(const QString &id, const QString &key)
@@ -1362,7 +2000,7 @@ void Mods::remove(const QString &id, const QString &key)
     }
     save(id);
     for (const QString &k : std::as_const(gone)) // what's in the game comes out in apply()
-        QDir(filesOf(id, k)).removeRecursively();
+        QDir(filesOf(t, k)).removeRecursively();
     apply(t);
 }
 
@@ -1403,6 +2041,21 @@ void Mods::repair(const QString &id)
 QStringList Mods::overrides(const QString &id) const
 {
     return ModFiles::overrides(ModFiles::placed(folderOf(id) + "/placed"_L1));
+}
+
+QStringList Mods::arguments(const QString &id) const
+{
+    const Game *g = m_games->find(id);
+    const Shelf &s = *known(id);
+    if (!g || !g->installed || !gameFolder || !s.on || s.start.isEmpty())
+        return {};
+    const QString folder = gameFolder(*g) + (s.base.isEmpty() ? QString() : u'/' + s.base);
+    if (!m_wine.contains(id))
+        m_wine.insert(id, (isWindows && isWindows(*g)) || hasProgram(gameFolder(*g)));
+    QStringList out;
+    for (QString a : s.start)
+        out << a.replace(u'@', (m_wine.value(id) ? u"Z:"_s : QString()) + folder); // Wine's name for the whole disk
+    return out;
 }
 
 QString Mods::registryOf(const Game &g) const
@@ -1454,10 +2107,14 @@ QString Mods::steamOptions(const QString &id) const
     QString &out = m_options[id];
     const Game *g = m_games->find(id);
     const QStringList libraries = g && g->source == "steam"_L1 ? overrides(id) : QStringList();
-    if (libraries.isEmpty())
+    QFile f(g ? registryOf(*g) : QString());
+    const bool told = libraries.isEmpty() || (f.open(QIODevice::ReadOnly) && toldIn(f.readAll(), libraries));
+    const QStringList start = g && g->source == "steam"_L1 ? arguments(id) : QStringList();
+    if (told && start.isEmpty())
         return out;
-    QFile f(registryOf(*g));
-    if (f.open(QIODevice::ReadOnly) && toldIn(f.readAll(), libraries))
-        return out;
-    return out = "WINEDLLOVERRIDES=\""_L1 + libraries.join(u',') + "=n,b\" %command%"_L1;
+    // Pelihalli says the rest itself, but Steam doesn't know it when the game is started there
+    out = told ? u"%command%"_s : "WINEDLLOVERRIDES=\""_L1 + libraries.join(u',') + "=n,b\" %command%"_L1;
+    for (const QString &a : start)
+        out += a.contains(u' ') ? " \""_L1 + a + u'"' : u' ' + a;
+    return out;
 }

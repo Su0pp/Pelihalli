@@ -33,7 +33,8 @@ Item {
             portal.ask(title, true, at, "", [])
         }
     }
-    function pick(title, extensions, start, callback) {
+    function pick(title, extensions, start, callback, label) {
+        const about = label ?? qsTr("Pictures")
         done = callback
         folders = false
         kinds = extensions
@@ -46,11 +47,11 @@ Item {
             instead = () => {
                 system.title = title
                 system.nameFilters = extensions.length
-                    ? [qsTr("Pictures (%1)").arg(extensions.map(e => "*." + e).join(" "))] : [qsTr("All files (*)")]
+                    ? ["%1 (%2)".arg(about).arg(extensions.map(e => "*." + e).join(" "))] : [qsTr("All files (*)")]
                 system.currentFolder = "file://" + encodeURI(at)
                 system.open()
             }
-            portal.ask(title, false, at, qsTr("Pictures"), extensions)
+            portal.ask(title, false, at, about, extensions)
         }
     }
     function go(path) {

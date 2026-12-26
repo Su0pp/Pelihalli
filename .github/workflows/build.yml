@@ -9,7 +9,9 @@ jobs:
   arch:
     name: Arch Linux (latest Qt)
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container:
+      image: archlinux:latest
+      options: --shm-size=1g # the tests use it as another drive
     steps:
       - name: Install dependencies
         run: |

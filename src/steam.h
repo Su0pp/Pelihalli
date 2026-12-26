@@ -72,5 +72,7 @@ QList<Game> parseOwned(const QByteArray &json, bool *ok);
 
 // The command that makes Steam run or install an app.
 QStringList command(const Install &install, const QString &verb, const QString &appId);
+// Starts a game and tells it something. Without questions, unlike a steam: address with arguments.
+QStringList launch(const Install &install, const QString &appId, const QStringList &arguments);
 
 } // namespace Steam

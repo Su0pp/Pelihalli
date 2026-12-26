@@ -274,6 +274,12 @@ QList<Game> Steam::parseOwned(const QByteArray &json, bool *ok)
     return games;
 }
 
+QStringList Steam::launch(const Install &install, const QString &appId, const QStringList &arguments)
+{
+    const QStringList start = install.flatpak ? QStringList{ u"flatpak"_s, u"run"_s, u"com.valvesoftware.Steam"_s } : QStringList{ u"steam"_s };
+    return start + QStringList{ u"-applaunch"_s, appId } + arguments;
+}
+
 QStringList Steam::command(const Install &install, const QString &verb, const QString &appId)
 {
     const QString url = "steam://"_L1 + verb + u'/' + appId;

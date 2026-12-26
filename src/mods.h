@@ -43,7 +43,7 @@ public:
     int revision() const { return m_revision; }
     bool hasModio() const { return !m_modioKey.isEmpty(); }
     bool modioChecking() const { return m_modioChecking; }
-    bool busy() const { return !m_tasks.isEmpty(); }
+    bool busy() const { return !m_tasks.isEmpty() || !m_sharing.isEmpty(); }
     bool working(const QString &id) const { return m_tasks.contains(id); }
 
     // Whether a game can have any
@@ -51,7 +51,8 @@ public:
     // { on, count, updates, step, progress, folder, options: what Steam has to be told, note,
     //   mods: [{ key, site, name, by, version, newest, icon, page, on, automatic, neededBy: [name] }],
     //   question: { kind: "file" | "place", title, options: [{ label, about }] },
-    //   workshop: [{ name, icon, size, when, page }] }
+    //   workshop: [{ name, icon, size, when, page }], profile, profiles: [{ id, name, count, active }],
+    //   starts: whether Steam has to be told more than once, sharing, code: the last one made }
     Q_INVOKABLE QVariantMap state(const QString &id, int revision = 0) const;
     // A game's place on a site: { state: "" | "loading" | "ready" | "none" | "failed" | "key",
     //   id, name, note, page, candidates: [{ id, name }] }
@@ -70,6 +71,24 @@ public:
     Q_INVOKABLE void remove(const QString &id, const QString &key);
     Q_INVOKABLE void setOn(const QString &id, const QString &key, bool on);
     Q_INVOKABLE void setAllOn(const QString &id, bool on); // off plays the game as it came
+    // An archive or a single file of the user's own
+    Q_INVOKABLE void installFile(const QString &id, const QString &path);
+
+    // Each profile has its own mods, their versions and their settings. One is in the game at a time.
+    Q_INVOKABLE void switchProfile(const QString &id, const QString &profile);
+    Q_INVOKABLE void addProfile(const QString &id, const QString &name, bool copy); // and switches to it
+    Q_INVOKABLE void renameProfile(const QString &id, const QString &name);         // the active one
+    Q_INVOKABLE void removeProfile(const QString &id);                              // the same; another one takes over
+    // r2modman's codes and files. Importing makes a new profile.
+    Q_INVOKABLE void importCode(const QString &id, const QString &code);
+    Q_INVOKABLE void importFile(const QString &id, const QString &path);
+    Q_INVOKABLE void share(const QString &id, bool withSettings);
+
+    // Newer versions for all games: [{ id, count, names }]
+    Q_INVOKABLE QVariantList updates(int revision = 0) const;
+    Q_INVOKABLE void checkAll();
+    Q_INVOKABLE void updateAll(const QString &only = {});
+
     Q_INVOKABLE void answer(const QString &id, int option);
     Q_INVOKABLE void answerFolder(const QString &id, const QString &folder);
     Q_INVOKABLE void cancel(const QString &id);
@@ -81,6 +100,11 @@ public:
     void afterPlay(const QString &id);
     // Libraries a game that Pelihalli starts with Proton has to be told about
     QStringList overrides(const QString &id) const;
+    // What the mod loader has to be told when the game starts
+    QStringList arguments(const QString &id) const;
+    // For the tests: { name, mods: [{ name, version, on }] } of a r2modman profile
+    static QVariantMap readExport(const QString &yaml);
+    static QByteArray writeExport(const QVariantMap &profile);
     static QUrl modioAddress(const QString &typed); // what's typed or pasted, or invalid
     // What Steam has to be told, when that couldn't be set in the game's Windows folder
     QString steamOptions(const QString &id) const;
@@ -102,14 +126,25 @@ private:
         QString key, site, name, by, version, stamp, icon, page, newest;
         QStringList needs;  // keys
         QString strip, to;  // for files without instructions
-        bool on = true, automatic = false;
+        bool on = true, automatic = false, packed = false; // packed: put in place by the mod loader's rules
     };
+    struct Profile { QString id, name; QList<Mod> mods; };
     struct Link { QString id, name; };
-    struct Shelf { QList<Mod> mods; QHash<QString, Link> links; QString last; bool on = true; };
+    struct Shelf
+    {
+        QList<Mod> mods; // of the active profile
+        QHash<QString, Link> links;
+        QString last;
+        bool on = true;
+        QString profile, name; // the active one; the first one's id is ""
+        QList<Profile> others;
+        QStringList start;     // what the mod loader that's in the game has to be told
+        QString base;          // where in the game's folder it is
+    };
     struct SiteState { QString state, note; QList<Link> candidates; };
     struct Item { QString key, name, by, about, icon, page; qint64 downloads = -1, likes = -1, when = 0; };
     struct Results { QString state, text, sort; QList<Item> items; int page = 0; bool more = false; int asked = 0; };
-    struct Community { QString label, name, loader; QList<ModFiles::Rule> rules; QStringList leftOut, steam; };
+    struct Community { QString label, name, loader; QList<ModFiles::Rule> rules; QStringList leftOut, steam; QString base, data; };
     struct Loader { QString loader, root; };
     struct Fetch { Mod mod; QUrl url; QString file, md5; qint64 size = 0; bool fresh = true; };
     struct Option { QString label, about; Fetch fetch; ModFiles::Place place; };
@@ -129,11 +164,28 @@ private:
         QPointer<QProcess> process;
         bool cancelled = false;
         QString said;          // for the message at the end
+        QString profile;       // whose mods these are
+        bool quiet = false;    // nobody's there to be asked
+        QStringList unsure;    // mods somebody would have to be asked about
+        // For a profile that's being imported
+        bool import = false;
+        QString name, settings;
+        QHash<QString, QString> versions;
+        QSet<QString> off;
+        // For changing to another profile
+        bool change = false;
+        QString before, copyFrom, drop;
     };
     using TaskPtr = std::shared_ptr<Task>;
 
     QString folderOf(const QString &id) const; // where a game's mods are kept
-    QString filesOf(const QString &id, const QString &key) const;
+    QString folderOf(const QString &id, const QString &profile) const;
+    QString filesOf(const TaskPtr &task, const QString &key) const;
+    static QList<Mod> readMods(const QJsonArray &json);
+    static QJsonArray writeMods(const QList<Mod> &mods);
+    static bool packed(const Mod &m) { return m.packed || m.site == QLatin1String("thunderstore"); }
+    static QString packageName(const Mod &m); // "Author-Mod"
+    bool isLoader(const Mod &m) const;
     Shelf &shelf(const QString &id);
     const Shelf *known(const QString &id) const;
     void save(const QString &id);
@@ -143,7 +195,7 @@ private:
     void withSchema(const std::function<void()> &done);
     void readSchema(const QByteArray &json);
     const Community *communityOf(const QString &id) const;
-    void json(const QUrl &url, const std::function<void(int, const QJsonDocument &)> &done);
+    void json(const QUrl &url, const std::function<void(int, const QJsonDocument &)> &done, int tries = 4);
     QUrl modio(const QString &path, QList<std::pair<QString, QString>> query = {}) const;
     void readWorkshop(const QString &id);
     void check(const QString &id); // for newer versions
@@ -162,6 +214,12 @@ private:
     void unpacked(const TaskPtr &task);
     void settle(const TaskPtr &task); // into the shelf and the game
     void apply(const TaskPtr &task);
+    void change(const TaskPtr &task, const QString &to); // of the profile
+    void readImport(const TaskPtr &task, const QString &archive);
+    void run(const TaskPtr &task, const QStringList &command, const std::function<void(bool)> &done);
+    QString freeName(const QString &id, const QString &name) const;
+    const QStringList &withMods() const;
+    void nextUpdate();
     void end(const TaskPtr &task, const QString &error);
     void tellWine(const QString &id);
     QString registryOf(const Game &game) const;
@@ -174,6 +232,11 @@ private:
     QHash<QString, QVariantList> m_workshop;
     QHash<QString, TaskPtr> m_tasks;
     QHash<QString, qint64> m_checked;
+    mutable QStringList m_withMods;     // games that have some, once looked up
+    mutable bool m_listed = false;
+    QStringList m_queue;                // games whose mods are to be updated
+    QSet<QString> m_sharing;
+    QHash<QString, QString> m_codes;
     QSet<QString> m_missing;            // games that lost files of their mods
     // Worked out once, as the interface asks often. Cleared when a game's mods open or change.
     mutable QHash<QString, bool> m_wine;

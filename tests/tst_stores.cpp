@@ -12,6 +12,7 @@
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -278,16 +279,18 @@ private slots:
         QDir().mkpath(home("/Second/") + name); // something else has that name
         storage.move(u"epic:Fern"_s, home("/Second"));
         QCOMPARE(failed.count(), 3);
+        // Containers often have only 64 MB there, and a move wants 256 MB to spare
         QTemporaryDir memory(u"/dev/shm/pelihalli-XXXXXX"_s);
+        const bool roomy = memory.isValid() && QStorageInfo(memory.path()).bytesAvailable() > 300000000;
         QDir().mkpath(home("/Third"));
         QString now = folder;
-        for (const QString &to : { memory.isValid() ? memory.path() : home("/Fourth"), home("/Third") }) {
+        for (const QString &to : { roomy ? memory.path() : home("/Fourth"), home("/Third") }) {
             QDir().mkpath(to);
             storage.move(u"epic:Fern"_s, to);
             QVERIFY(storage.moves(u"epic:Fern"_s));
             QCOMPARE(lib.play(u"epic:Fern"_s), u"error"_s); // not now
             QTRY_VERIFY(!storage.moves(u"epic:Fern"_s));
-            QTRY_VERIFY(!QFile::exists(now));
+            QTRY_VERIFY2(!QFile::exists(now), qPrintable(text(failed)));
             now = to + u'/' + name;
             QCOMPARE(game(lib, "epic:Fern")->path, now);
             QVERIFY(QFile::exists(now + "/Binaries/Fern.exe"_L1));

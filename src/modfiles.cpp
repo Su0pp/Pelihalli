@@ -77,7 +77,86 @@ void ModFiles::straighten(const QString &folder)
 
 bool ModFiles::knows(const QString &loader)
 {
-    return loader == "bepinex"_L1 || loader == "melonloader"_L1 || loader == "recursive-melonloader"_L1;
+    static const QStringList known{ u"bepinex"_s, u"melonloader"_s, u"recursive-melonloader"_s, u"shimloader"_s, u"lovely"_s, u"return-of-modding"_s,
+                                    u"gdweave"_s, u"gdpatch"_s, u"godotml"_s, u"umm"_s, u"mio"_s, u"rivet"_s, u"none"_s };
+    return known.contains(loader);
+}
+
+QStringList ModFiles::startArguments(const QString &loader)
+{
+    if (loader == "shimloader"_L1)
+        return { u"--mod-dir"_s, u"@/shimloader/mod"_s, u"--pak-dir"_s, u"@/shimloader/pak"_s, u"--cfg-dir"_s, u"@/shimloader/cfg"_s, u"--overlay-dir"_s, u"@/shimloader/overlay"_s };
+    if (loader == "lovely"_L1)
+        return { u"--mod-dir"_s, u"@/mods"_s };
+    if (loader == "return-of-modding"_L1)
+        return { u"--rom_modding_root_folder"_s, u"@"_s };
+    if (loader == "gdweave"_L1)
+        return { u"--gdweave-folder-override=@/GDWeave"_s };
+    if (loader == "gdpatch"_L1)
+        return { u"--gdpatch-root-directory=@/GDPatch"_s };
+    if (loader == "godotml"_L1)
+        return { u"--script"_s, u"res:"_s + "//addons/mod_loader/mod_loader_setup.gd"_L1, u"--enable-mods"_s, u"--mods-path"_s, u"@/mods"_s };
+    if (loader == "mio"_L1)
+        return { u"--mods-path"_s, u"@/mods"_s, u"--mods-config-path"_s, u"@/modconfig"_s };
+    if (loader == "umm"_L1) // the names of both versions of its helper; each only looks at its own
+        return { u"--doorstop-enabled"_s, u"true"_s, u"--doorstop-target-assembly"_s, u"@/UMM/Core/UnityModManager.dll"_s,
+                 u"--doorstop-enable"_s, u"true"_s, u"--doorstop-target"_s, u"@/UMM/Core/UnityModManager.dll"_s };
+    if (loader == "rivet"_L1)
+        return { u"-rivetEnable"_s, u"true"_s, u"-rivetTarget"_s, u"@/Rivet/Loader.dll"_s, u"-rivetDirectory"_s, u"@/Rivet/Mods"_s };
+    return {};
+}
+
+bool ModFiles::zipped(const QString &loader) { return loader == "godotml"_L1; }
+bool ModFiles::windowsOnly(const QString &loader) { return loader != "godotml"_L1 && loader != "gdpatch"_L1; }
+
+QList<ModFiles::Rule> ModFiles::ownRules(const QString &loader)
+{
+    if (loader != "return-of-modding"_L1)
+        return {};
+    return { { u"ReturnOfModding/plugins"_s, u"subdir-no-flatten"_s, {}, true }, { u"ReturnOfModding/plugins_data"_s, u"subdir-no-flatten"_s, {}, false },
+             { u"ReturnOfModding/config"_s, u"subdir-no-flatten"_s, {}, false } };
+}
+
+QStringList ModFiles::folders(const QString &loader)
+{
+    if (loader == "shimloader"_L1)
+        return { u"shimloader/mod"_s, u"shimloader/pak"_s, u"shimloader/cfg"_s, u"shimloader/overlay"_s };
+    if (loader == "mio"_L1)
+        return { u"mods"_s, u"modconfig"_s };
+    return {};
+}
+
+QStringList ModFiles::settingsFolders(const QString &loader)
+{
+    if (loader == "bepinex"_L1)
+        return { u"BepInEx/config"_s };
+    if (loader.endsWith("melonloader"_L1))
+        return { u"UserData"_s };
+    if (loader == "shimloader"_L1)
+        return { u"shimloader/cfg"_s };
+    if (loader == "return-of-modding"_L1)
+        return { u"ReturnOfModding/config"_s };
+    if (loader == "gdweave"_L1)
+        return { u"GDWeave/configs"_s };
+    if (loader == "mio"_L1)
+        return { u"modconfig"_s };
+    return {};
+}
+
+// The folder nearest to the top that has a file called `mark`, not looking at the top itself unless
+// `top`. "-" when there is none.
+static QString holding(const QStringList &files, const QString &mark, bool top)
+{
+    QString found = u"-"_s;
+    qsizetype depth = -1;
+    for (const QString &f : files) {
+        const qsizetype deep = f.count(u'/');
+        if (base(f) == mark && (top || deep > 0) && (depth < 0 || deep < depth)) {
+            depth = deep;
+            found = f.section(u'/', 0, -2);
+        }
+    }
+    return found;
 }
 
 // Folders called like the end of a route go there with what's in them. Other folders are only
@@ -91,11 +170,31 @@ QList<ModFiles::File> ModFiles::package(const QString &folder, const QString &lo
             out << File{ f, f.startsWith("UserData/"_L1) ? "UserData/"_L1 + name + f.mid(8) : "Mods/"_L1 + name + u'/' + f };
         return out;
     }
-    const auto put = [&](const QString &from, const Rule &r, const QString &inside) {
+    if (zipped(loader)) {
+        for (const QString &f : files)
+            out << File{ f, "mods/"_L1 + name + ".ts.zip"_L1 };
+        return out;
+    }
+    // These want the mod's own folder, which is somewhere in the package
+    if (loader == "gdweave"_L1 || loader == "gdpatch"_L1 || loader == "mio"_L1) {
+        const QString at = loader == "gdweave"_L1 ? holding(files, u"manifest.json"_s, false) : holding(files, loader == "mio"_L1 ? u"mod.json"_s : u"gdpatch_mod.toml"_s, true);
+        const QString to = (loader == "gdweave"_L1 ? "GDWeave/mods/"_L1 : loader == "mio"_L1 ? "mods/"_L1 : "GDPatch/mods/"_L1) + name;
+        if (at != "-"_L1)
+            for (const QString &f : files)
+                if (at.isEmpty() || f.startsWith(at + u'/'))
+                    out << File{ f, join(to, at.isEmpty() ? f : f.mid(at.size() + 1)) };
+        return out;
+    }
+    if (loader == "lovely"_L1 || loader == "none"_L1 || loader == "rivet"_L1) {
+        for (const QString &f : files)
+            out << File{ f, (loader != "rivet"_L1 ? "mods/"_L1 : "Rivet/Mods/"_L1) + name + u'/' + f };
+        return out;
+    }
+    const auto put = [&](const QString &from, const Rule &r, const QString &inside, bool named) {
         const bool sub = r.tracking.startsWith("subdir"_L1);
         if (!sub && leftOut.contains(inside, Qt::CaseInsensitive))
             return;
-        out << File{ from, join(join(r.route, sub ? name : QString()), r.tracking == "subdir-no-flatten"_L1 ? from : inside) };
+        out << File{ from, join(join(r.route, sub ? name : QString()), r.tracking == "subdir-no-flatten"_L1 && !named ? from : inside) };
     };
     for (const QString &f : files) {
         const QStringList parts = f.split(u'/');
@@ -115,7 +214,7 @@ QList<ModFiles::File> ModFiles::package(const QString &folder, const QString &lo
             }
         }
         if (found) {
-            put(f, *found, parts.mid(at).join(u'/'));
+            put(f, *found, parts.mid(at).join(u'/'), true);
             continue;
         }
         qsizetype longest = 0;
@@ -129,12 +228,12 @@ QList<ModFiles::File> ModFiles::package(const QString &folder, const QString &lo
             if (!found && r.fallback)
                 found = &r;
         if (found)
-            put(f, *found, parts.last());
+            put(f, *found, parts.last(), false);
     }
     return out;
 }
 
-QList<ModFiles::File> ModFiles::loaderPackage(const QString &folder, const QString &loader, const QString &root)
+QList<ModFiles::File> ModFiles::loaderPackage(const QString &folder, const QString &loader, const QString &root, const QString &data)
 {
     static const QStringList about{ u"manifest.json"_s, u"readme.md"_s, u"icon.png"_s, u"changelog.md"_s };
     QList<File> out;
@@ -144,7 +243,38 @@ QList<ModFiles::File> ModFiles::loaderPackage(const QString &folder, const QStri
             continue;
         if (loader == "recursive-melonloader"_L1 && !inside.startsWith("MelonLoader/"_L1) && inside != "version.dll"_L1 && inside != "winhttp.dll"_L1)
             continue;
-        out << File{ f, inside };
+        const auto starts = [&inside](std::initializer_list<QLatin1StringView> any) {
+            return std::any_of(any.begin(), any.end(), [&inside](QLatin1StringView a) { return inside.startsWith(a, Qt::CaseInsensitive); });
+        };
+        QString to = inside;
+        if (loader == "shimloader"_L1) {
+            const QString program = join(data, u"Binaries/Win64/"_s);
+            if (same(inside, u"dwmapi.dll"_s))
+                to = program + "dwmapi.dll"_L1;
+            else if (same(inside, u"UE4SS/ue4ss.dll"_s))
+                to = program + "ue4ss.dll"_L1;
+            else if (same(inside, u"UE4SS/UE4SS-settings.ini"_s))
+                to = program + "UE4SS-settings.ini"_L1;
+            else if (starts({ "UE4SS/Mods/"_L1 }))
+                to = "shimloader/mod/"_L1 + inside.mid(11);
+            else
+                continue;
+        } else if (loader == "lovely"_L1) {
+            if (starts({ "lovely/"_L1 }))
+                to = "mods/"_L1 + inside;
+            else if (!same(inside, u"version.dll"_s) && !same(inside, u"winmm.dll"_s))
+                continue;
+        } else if (loader == "rivet"_L1) {
+            if (same(inside, u"version.dll"_s))
+                to = u"Release/version.dll"_s;
+            else if (!starts({ "Rivet/"_L1, "Rivet.ini"_L1 }))
+                continue;
+        } else if ((loader == "gdweave"_L1 && !starts({ "winmm.dll"_L1, "GDWeave/"_L1 })) || (loader == "gdpatch"_L1 && !starts({ "winmm.dll"_L1, "libgdpatch_loader.so"_L1 }))
+                   || (loader == "godotml"_L1 && !starts({ "addons/"_L1 })) || (loader == "mio"_L1 && !starts({ "winhttp.dll"_L1, "mio-mod-loader/"_L1 }))
+                   || (loader == "umm"_L1 && !starts({ "UMM/Core/"_L1, "doorstop_config.ini"_L1, "winhttp.dll"_L1, ".doorstop_version"_L1 }))) {
+            continue;
+        }
+        out << File{ f, to };
     }
     return out;
 }
@@ -229,9 +359,10 @@ struct Entry
     QString key, from;      // which mod, and its file
     qint64 size = -1, when = 0;         // what was put there; -1 when that was cut short
     qint64 fromSize = 0, fromWhen = 0;  // and the mod's file then
+    QString version;                    // of the mod: files of two versions can have the same size and date
 };
 
-struct Want { QString to, key, from; };
+struct Want { QString to, key, from, version; };
 
 qint64 whenOf(const QFileInfo &f) { return f.lastModified().toMSecsSinceEpoch(); }
 
@@ -251,7 +382,7 @@ QHash<QString, Entry> load(const QString &keep)
     for (auto it = all.begin(); it != all.end(); ++it) {
         const QJsonObject o = it->toObject();
         out.insert(it.key(), { o.value("key"_L1).toString(), o.value("from"_L1).toString(), o.value("size"_L1).toInteger(-1), o.value("when"_L1).toInteger(),
-                               o.value("fromSize"_L1).toInteger(), o.value("fromWhen"_L1).toInteger() });
+                               o.value("fromSize"_L1).toInteger(), o.value("fromWhen"_L1).toInteger(), o.value("version"_L1).toString() });
     }
     return out;
 }
@@ -261,7 +392,7 @@ bool store(const QString &keep, const QHash<QString, Entry> &entries)
     QJsonObject all;
     for (auto it = entries.begin(); it != entries.end(); ++it)
         all.insert(it.key(), QJsonObject{ { u"key"_s, it->key }, { u"from"_s, it->from }, { u"size"_s, it->size }, { u"when"_s, it->when },
-                                          { u"fromSize"_s, it->fromSize }, { u"fromWhen"_s, it->fromWhen } });
+                                          { u"fromSize"_s, it->fromSize }, { u"fromWhen"_s, it->fromWhen }, { u"version"_s, it->version } });
     QDir().mkpath(keep);
     QSaveFile f(keep + "/placed.json"_L1);
     return f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(all).toJson(QJsonDocument::Compact)) > 0 && f.commit();
@@ -340,7 +471,7 @@ QString ModFiles::apply(const QString &game, const QString &keep, const QList<La
             if (!harmless(f.to) || !harmless(f.from))
                 return u"“%1” wants to put a file outside of the game's folder."_s.arg(l.key.section(u':', 1));
             const QString to = spell(f.to);
-            wanted.insert(to, { to, l.key, l.folder + u'/' + f.from });
+            wanted.insert(to, { to, l.key, l.folder + u'/' + f.from, l.version });
         }
 
     // Out with what isn't wanted any more, or is there in another version
@@ -352,11 +483,12 @@ QString ModFiles::apply(const QString &game, const QString &keep, const QList<La
         const bool changed = now.exists() && e.size >= 0 && (now.size() != e.size || whenOf(now) != e.when);
         if (w != wanted.constEnd() && w->key == e.key && now.exists() && e.size >= 0) {
             const QFileInfo next(w->from);
-            const bool sameSource = next.size() == e.fromSize && whenOf(next) == e.fromWhen;
+            const bool sameSource = next.size() == e.fromSize && whenOf(next) == e.fromWhen && (e.version.isEmpty() || e.version == w->version);
             // The game's own update came over it when there's an original, so that is the new original
             if ((sameSource && !changed) || (changed && settings(to) && !QFile::exists(original))) {
                 Entry kept = e; // still with its first size, to know that it was changed
                 kept.from = w->from;
+                kept.version = w->version;
                 kept.fromSize = next.size();
                 kept.fromWhen = whenOf(next);
                 entries.insert(to, kept);
@@ -391,7 +523,7 @@ QString ModFiles::apply(const QString &game, const QString &keep, const QList<La
 
     // Noted before anything is put there, in case that's cut short
     for (const Want &w : std::as_const(wanted))
-        entries.insert(w.to, { w.key, w.from, -1, 0, 0, 0 });
+        entries.insert(w.to, { w.key, w.from, -1, 0, 0, 0, w.version });
     if (!store(keep, entries))
         return u"%1 can't be written to."_s.arg(keep);
     QString error;
@@ -420,25 +552,90 @@ QString ModFiles::apply(const QString &game, const QString &keep, const QList<La
             break;
         }
         const QFileInfo now(path), source(w.from);
-        entries.insert(w.to, { w.key, w.from, now.size(), whenOf(now), source.size(), whenOf(source) });
+        entries.insert(w.to, { w.key, w.from, now.size(), whenOf(now), source.size(), whenOf(source), w.version });
     }
     if (!store(keep, entries) && error.isEmpty())
         error = u"%1 can't be written to."_s.arg(keep);
     return error;
 }
 
+// ---- Settings of a profile
+
+void ModFiles::stash(const QString &game, const QStringList &folders, const QString &to)
+{
+    for (const QString &folder : folders) {
+        const QString from = game + u'/' + folder;
+        if (QFileInfo(from).isSymLink())
+            continue;
+        for (const QString &f : filesIn(from)) {
+            const QString target = to + u'/' + folder + u'/' + f;
+            QDir().mkpath(target.section(u'/', 0, -2));
+            if (copyOver(from + u'/' + f, target))
+                QFile::remove(from + u'/' + f);
+        }
+        // Folders that are empty now, the deepest first
+        QStringList dirs{ from };
+        QDirIterator it(from, QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks | QDir::Hidden, QDirIterator::Subdirectories);
+        while (it.hasNext())
+            dirs << it.next();
+        std::sort(dirs.begin(), dirs.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
+        for (const QString &d : std::as_const(dirs))
+            QDir().rmdir(d);
+        for (QString above = from.section(u'/', 0, -2); above.size() > game.size() && QDir().rmdir(above);)
+            above = above.section(u'/', 0, -2);
+    }
+}
+
+void ModFiles::unstash(const QString &game, const QString &from)
+{
+    const QString root = QFileInfo(game).canonicalFilePath();
+    Speller spell(root, true);
+    for (const QString &f : filesIn(from)) {
+        const QString to = root + u'/' + spell(f), above = to.section(u'/', 0, -2);
+        QDir().mkpath(above);
+        const QString real = QFileInfo(above).canonicalFilePath();
+        if (root.isEmpty() || !harmless(f) || !(real == root || real.startsWith(root + u'/')) || QFileInfo(to).isDir())
+            continue;
+        if (copyOver(from + u'/' + f, to))
+            QFile::remove(from + u'/' + f);
+    }
+}
+
+void ModFiles::onlySettings(const QString &folder)
+{
+    static const QStringList places{ u"bepinex"_s, u"userdata"_s, u"gdweave"_s, u"shimloader"_s, u"returnofmodding"_s, u"modconfig"_s, u"mods"_s, u"umm"_s, u"rivet"_s, u"gdpatch"_s };
+    for (const QString &f : filesIn(folder)) {
+        if (harmless(f) && f.contains(u'/') && settings(f) && places.contains(f.section(u'/', 0, 0).toLower()))
+            continue;
+        QFile::remove(folder + u'/' + f);
+    }
+    // Links aren't among the files, but could be written through
+    QDirIterator it(folder, QDir::AllEntries | QDir::System | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    QStringList links;
+    while (it.hasNext())
+        if (const QFileInfo i = it.nextFileInfo(); i.isSymLink())
+            links << i.filePath();
+    for (const QString &l : std::as_const(links))
+        QFile::remove(l);
+}
+
 // ---- Wine
 
 QStringList ModFiles::overrides(const QStringList &placed)
 {
-    static const QStringList known{ u"winhttp"_s, u"version"_s, u"winmm"_s, u"dinput8"_s, u"dxgi"_s, u"d3d11"_s, u"d3d9"_s, u"dsound"_s, u"xinput1_3"_s, u"dwmapi"_s };
+    static const QStringList known{ u"winhttp"_s, u"version"_s, u"winmm"_s, u"dinput8"_s, u"dxgi"_s, u"d3d11"_s, u"d3d9"_s, u"dsound"_s, u"xinput1_3"_s, u"dwmapi"_s, u"d3d12"_s };
+    // Not from a mod loader's own folders
+    static const QStringList inner{ u"bepinex"_s, u"melonloader"_s, u"mods"_s, u"shimloader"_s, u"returnofmodding"_s, u"gdweave"_s, u"umm"_s, u"rivet"_s };
     QStringList out;
-    for (const QString &path : placed)
+    for (const QString &path : placed) {
+        QStringList above = path.toLower().split(u'/');
+        above.removeLast();
+        if (std::any_of(above.begin(), above.end(), [](const QString &a) { return inner.contains(a); }))
+            continue;
         for (const QString &k : known)
-            // Not from a mod loader's own folders
-            if (same(base(path), k + ".dll"_L1) && !path.startsWith("BepInEx/"_L1, Qt::CaseInsensitive) && !path.startsWith("MelonLoader/"_L1, Qt::CaseInsensitive)
-                && !path.startsWith("Mods/"_L1, Qt::CaseInsensitive) && !out.contains(k))
+            if (same(base(path), k + ".dll"_L1) && !out.contains(k))
                 out << k;
+    }
     out.sort();
     return out;
 }

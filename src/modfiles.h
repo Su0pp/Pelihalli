@@ -28,7 +28,20 @@ bool knows(const QString &loader);
 // A package from Thunderstore. `name` is "Author-Mod".
 QList<File> package(const QString &folder, const QString &loader, const QList<Rule> &rules, const QStringList &leftOut, const QString &name);
 // The package that is the loader itself. Its files are in `root` inside it.
-QList<File> loaderPackage(const QString &folder, const QString &loader, const QString &root);
+// `data` is the game's own folder for Unreal's games ("Pal").
+QList<File> loaderPackage(const QString &folder, const QString &loader, const QString &root, const QString &data = {});
+// What this loader has to be told when the game starts, with "@" for the game's folder
+QStringList startArguments(const QString &loader);
+// Whether its packages stay zipped
+bool zipped(const QString &loader);
+// Whether it's made for the Windows version of a game
+bool windowsOnly(const QString &loader);
+// Rules for loaders whose rules aren't in Thunderstore's list
+QList<Rule> ownRules(const QString &loader);
+// Folders it wants to find, also when they're empty
+QStringList folders(const QString &loader);
+// Where settings appear while playing
+QStringList settingsFolders(const QString &loader);
 // Everything below `strip` in the folder, to `to` in the game's
 QList<File> asIs(const QString &folder, const QString &strip, const QString &to);
 
@@ -37,10 +50,16 @@ struct Place { QString strip, to; bool sure = false; bool operator==(const Place
 QList<Place> places(const QString &folder, const QString &game, const QString &name, const QString &last);
 
 // One mod that's on: its folder and what goes where. Later ones win.
-struct Layer { QString key, folder; QList<File> files; };
+struct Layer { QString key, folder; QList<File> files; QString version; };
 // Makes the game's folder hold exactly these. What a mod replaces is kept in `keep` and comes back;
 // settings that were changed are kept with the mod. Returns "" or what went wrong.
 QString apply(const QString &game, const QString &keep, const QList<Layer> &layers, bool windows);
+// Settings that were made while playing belong to a profile of mods. `stash` moves what's left in these
+// folders of the game to `to`; `unstash` puts everything from there back, over what's there.
+void stash(const QString &game, const QStringList &folders, const QString &to);
+void unstash(const QString &game, const QString &from);
+// Of somebody else's settings only what are settings, and only where mods look for them
+void onlySettings(const QString &folder);
 // The files that are there from mods now
 QStringList placed(const QString &keep);
 

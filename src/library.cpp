@@ -529,6 +529,7 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(this, &Library::steamChanged, &m_storage, [this] { m_storage.steam = m_steam.root; });
     connect(&m_storage, &Storage::message, this, &Library::message);
     connect(&m_storage, &Storage::failed, this, &Library::failed);
+    QTimer::singleShot(30000, &m_mods, &Mods::checkAll); // after everything that's more urgent
     connect(&m_mods, &Mods::message, this, &Library::message);
     connect(&m_mods, &Mods::failed, this, &Library::failed);
     connect(&m_achievements, &Achievements::message, this, &Library::message);
@@ -1210,7 +1211,8 @@ QString Library::play(const QString &id)
     if (g.source == "steam"_L1) {
         if (!m_steam.isValid())
             return fail(tr("Steam wasn't found on this computer."));
-        const QStringList cmd = Steam::command(m_steam, g.installed ? u"rungameid"_s : u"install"_s, g.sourceId);
+        const QStringList loader = g.installed ? m_mods.arguments(id) : QStringList();
+        const QStringList cmd = !loader.isEmpty() ? Steam::launch(m_steam, g.sourceId, loader) : Steam::command(m_steam, g.installed ? u"rungameid"_s : u"install"_s, g.sourceId);
         if (QStandardPaths::findExecutable(cmd.first()).isEmpty())
             return fail(tr("The “%1” command wasn't found.").arg(cmd.first()));
         QProcess p;
@@ -1295,7 +1297,7 @@ QString Library::play(const QString &id)
     } else if (!file.isExecutable()) {
         return u"notExecutable"_s;
     }
-    cmd << file.absoluteFilePath();
+    cmd << file.absoluteFilePath() << m_mods.arguments(id);
     return start(g, token, cmd, g.workdir.isEmpty() ? file.absolutePath() : g.workdir, env) ? QString() : u"error"_s;
 }
 
