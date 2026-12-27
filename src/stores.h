@@ -1,5 +1,6 @@
 #pragma once
 
+#include "direct.h"
 #include "game.h"
 
 #include <QDateTime>
@@ -19,9 +20,10 @@
 
 class GameModel;
 
-// Epic Games and GOG: signing in, listing what you own, installing, updating and starting.
+// The stores: signing in, listing what you own, installing, updating and starting. For Epic Games
+// and GOG that's here; itch.io and Humble Bundle only give out files, which direct.h takes care of.
 //
-// Two programs do the talking to the stores: Legendary for Epic and gogdl for GOG, both
+// Two programs do the talking to the first two: Legendary for Epic and gogdl for GOG, both
 // from the people around the Heroic launcher. Pelihalli fetches them from their releases the
 // first time a store is used and checks them against the published checksum. You sign in on
 // the store's own page in your browser and bring back a one-time code, so Pelihalli never
@@ -68,7 +70,14 @@ public:
     // What's on disk, without asking the stores.
     void scan();
 
-    // Sizes and choices for the install window, into `offer`.
+    // What can be started in an installed game's folder, best first, for the stores that don't say:
+    // [{ label, value }], and which one it is ("" for the first)
+    Q_INVOKABLE QVariantList programs(const QString &id) const;
+    Q_INVOKABLE QString program(const QString &id) const;
+    Q_INVOKABLE void setProgram(const QString &id, const QString &value);
+
+    // Sizes and choices for the install window, into `offer`. For itch.io and Humble Bundle the
+    // languages are the files there are to choose from.
     Q_INVOKABLE void ask(const QString &id, const QString &platform, const QString &language = {});
     Q_INVOKABLE void install(const QString &id, const QString &folder, const QString &platform, const QString &language, bool dlc);
     Q_INVOKABLE void resume(const QString &id); // an unfinished download, the way it was chosen
@@ -106,12 +115,14 @@ public:
         QHash<QString, QString> env;
         QList<Step> setup;   // Windows programs to run once in a new prefix, before the first start
         QString setupKey;    // changes when the setup has to run again
+        bool again = false;  // the set-up brings the game, so what to start is looked up after it
         QDateTime made = QDateTime::currentDateTime(); // Epic's pass for starting only lasts minutes
     };
     void prepare(const QString &id, const std::function<void(const Launch &launch, const QString &error)> &done);
 
     // Public for the tests
     struct Progress { double part = -1, speed = -1; int left = -1; double disk = -1, done = -1, total = -1; }; // speeds in MiB/s, sizes in MiB
+    static QString nameOf(const QString &store);
     static QString codeIn(const QString &store, const QString &text, bool strict = false);
     static QList<Game> parseEpic(const QByteArray &json, bool *ok);
     static void applyEpicInstalled(QList<Game> &games, const QByteArray &installedJson);
@@ -121,6 +132,7 @@ public:
     static Launch gogLaunch(const Game &game, const QByteArray &manifest, const QByteArray &redist, const QString &redistDir, const QString &supportDir, QString *error);
     static QString findPath(const QString &base, QString relative); // Windows paths don't mind upper and lower case
     static QString dataFolder(const QString &name);
+    static QString configFolder(const QString &store); // only its owner may look inside
     static QString gogBuild(const QString &folder, const QString &app); // which version is in a folder
     static bool safeToDelete(const QString &path);
     static QStringList splitArguments(const QString &line);
@@ -151,12 +163,12 @@ private:
         int left = -1;
         QPointer<QProcess> process;
         bool cancelled = false;
+        Direct::File file; // what was installed
     };
     using Lines = std::function<void(const QString &)>;
     using Done = std::function<void(const Result &)>;
     using Json = std::function<void(int status, const QByteArray &body)>;
 
-    static QString configFolder(const QString &store);
     static QString address(const QString &service, const QString &path);
     bool signedIn(const QString &store) const { return !m_accounts.value(store).name.isEmpty(); }
     void readAccounts();
@@ -183,6 +195,11 @@ private:
         std::function<void(const QList<Game> &found, int missing)> done;
     };
     void gogDetails(const std::shared_ptr<Lookup> &lookup);
+    void listDirect(const QString &store, bool quiet);
+    void directUpdate(const QString &id, bool adopt);
+    void askDirect(const Game &game, const QString &platform, const QString &file, const std::function<void(const QVariantMap &)> &answer);
+    void installDirect(const std::shared_ptr<Job> &job, const Game &game);
+    Launch directLaunch(const Game &game, QString *error) const;
     void gogUpdates(const QByteArray &token);
     void umuId(const QString &id);
 
@@ -197,6 +214,7 @@ private:
 
     const GameModel *m_games;
     QNetworkAccessManager m_net;
+    Direct m_direct;
     QHash<QString, Account> m_accounts;
     QHash<QString, QList<std::function<void(const QString &)>>> m_wanted; // waiting for a program to arrive
     QList<QPointer<QProcess>> m_running;

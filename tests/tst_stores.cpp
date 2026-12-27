@@ -41,6 +41,8 @@ class TestStores : public QObject
     QTcpServer m_server;
     QHash<QByteArray, QByteArray> m_pages; // path → body; what's missing is a 404
     QByteArrayList m_asked;
+    QHash<QByteArray, QByteArray> m_moved, m_last; // path → where it is instead, and → the last request for it
+    int m_cut = 0; // bytes after which the connection of a file breaks, once
 
     QString home(const char *rest = "") const { return m_home.path() + QLatin1String(rest); }
     void write(const QString &path, const QByteArray &data)
@@ -58,6 +60,34 @@ class TestStores : public QObject
     static const Game *game(Library &l, const char *id) { return l.games()->find(QLatin1String(id)); }
     static QString step(Library &l, const char *id) { return l.stores()->jobs()[QLatin1String(id)].toMap()[u"step"_s].toString(); }
     static QString text(const QSignalSpy &spy) { return spy.isEmpty() ? QString() : spy.last().first().toString(); }
+
+#ifndef Q_MOC_RUN
+    // An archive of files with these names and contents
+    QByteArray packed(const QList<std::pair<QString, QByteArray>> &files, const QByteArray &before = {}, const QString &kind = u"zip"_s)
+    {
+        const QString at = home("/pack"), out = home("/pack.") + kind;
+        QDir(at).removeRecursively();
+        QFile::remove(out);
+        for (const auto &f : files)
+            write(at + u'/' + f.first, f.second);
+        if (QProcess::execute(u"bsdtar"_s, { u"-a"_s, u"-c"_s, u"-f"_s, out, u"-C"_s, at, u"."_s }) != 0)
+            return {};
+        return before + read(out);
+    }
+    static QByteArray program(char kind = 62) { return QByteArray("\x7f""ELF\2\1\1", 7) + QByteArray(9, '\0') + QByteArray("\2\0", 2) + kind + QByteArray(100, '\0'); }
+    static QByteArray md5(const QByteArray &data) { return QCryptographicHash::hash(data, QCryptographicHash::Md5).toHex(); }
+    // A page the way Humble makes them
+    static QByteArray humblePage(const QByteArray &json)
+    {
+        const QByteArray flight = "1:\"$Sreact.fragment\"\n2:T7,a\n\xc3\xa4:\"b3:I[1,[],\"x\"]\n4:[\"$\",\"$L3\",null," + QByteArray(json).replace('\n', ' ') + "]\n"; // one line
+        const auto script = [](const QByteArray &part) {
+            const QByteArray text = QJsonDocument(QJsonArray{ QString::fromUtf8(part) }).toJson(QJsonDocument::Compact);
+            return "<script>self.__next_f.push([1," + text.sliced(1, text.size() - 2) + "])</script>";
+        };
+        const qsizetype half = flight.indexOf("null,") + 9; // cut anywhere
+        return "<html><script src=\"/_next/static/chunks/app/main-1a.js\"></script><script src=\"/_next/static/chunks/two%20b.js\"></script>" + script(flight.first(half)) + script(flight.sliced(half)) + "</html>";
+    }
+#endif
 
 private slots:
     void initTestCase()
@@ -78,7 +108,28 @@ private slots:
         connect(&m_server, &QTcpServer::newConnection, this, [this] {
             QTcpSocket *s = m_server.nextPendingConnection();
             connect(s, &QTcpSocket::readyRead, s, [this, s] {
-                const QByteArray got = s->readAll(), path = got.split(' ').value(1);
+                // Forms may come in two pieces
+                const QByteArray got = s->property("got").toByteArray() + s->readAll();
+                s->setProperty("got", got);
+                const qsizetype end = got.indexOf("\r\n\r\n"), length = got.toLower().indexOf("content-length: ");
+                if (end < 0 || (length >= 0 && length < end && got.size() < end + 4 + got.sliced(length + 16, got.indexOf('\r', length) - length - 16).toLongLong()))
+                    return;
+                const QByteArray path = (got.startsWith("POST") ? "POST " : "") + got.split(' ').value(1);
+                m_last[path] = got;
+                if (m_moved.contains(path)) {
+                    s->write("HTTP/1.1 302 Found\r\nConnection: close\r\nContent-Length: 0\r\nLocation: " + m_moved.value(path) + "\r\n\r\n");
+                    s->disconnectFromHost();
+                    return;
+                }
+                if (const qsizetype range = got.indexOf("Range: bytes="); path.startsWith("/files/") && (range > 0 || m_cut)) {
+                    const QByteArray all = m_pages.value(path);
+                    const qint64 from = range > 0 ? got.sliced(range + 13, got.indexOf('-', range) - range - 13).toLongLong() : 0;
+                    s->write(QByteArray(from ? "HTTP/1.1 206 Part" : "HTTP/1.1 200 OK") + "\r\nConnection: close\r\nContent-Length: " + QByteArray::number(all.size() - from) + "\r\n\r\n"
+                             + all.sliced(from, m_cut ? m_cut : all.size() - from));
+                    m_cut = 0;
+                    s->disconnectFromHost();
+                    return;
+                }
                 m_asked << path + (got.contains("Bearer gog-token") ? " +token" : got.contains("Bearer token-of-s3cret") ? " +game token" : "");
                 const bool found = m_pages.contains(path);
                 const QByteArray out = m_pages.value(path);
@@ -1218,6 +1269,9 @@ sleep 60
         QCOMPARE(Launchers::localPath(p, u"C:\\Nowhere\\"_s), p + "/drive_c/Nowhere"_L1);
     }
 
+    void directParts();
+    void itch();
+    void humble();
     void fetchesPrograms()
     {
         if (QStandardPaths::findExecutable(u"python3"_s).isEmpty())
@@ -1256,6 +1310,321 @@ sleep 60
         QVERIFY(!QFile::exists(home("/.local/share/pelihalli/tools/legendary-0.1")));
     }
 };
+
+#ifndef Q_MOC_RUN // which stumbles over some of the pages in here
+void TestStores::directParts()
+{
+    // Only what can be a key or a session gets sent anywhere
+    QCOMPARE(Direct::secretIn(u"itch"_s, u"  \"AbCdEf0123456789abcdefXYZ\" "_s), u"AbCdEf0123456789abcdefXYZ"_s);
+    QVERIFY(Direct::secretIn(u"itch"_s, u"my password is long enough"_s).isEmpty());
+    QCOMPARE(Direct::secretIn(u"humble"_s, u"curl 'https://www.humblebundle.com/home/library' -H 'Cookie: csrf=1; ory_session_sad9=MTc2Nzg5fERYOEVBUW|x==; other=2'"_s), u"ory_session_sad9=MTc2Nzg5fERYOEVBUW|x=="_s);
+    QVERIFY(Direct::secretIn(u"humble"_s, u"MTc2Nzg5fERYOEVBUWMTc2Nzg5fERYOEVBUW"_s).isEmpty());
+    QVERIFY(Stores::codeIn(u"itch"_s, u"AbCdEf0123456789abcdefXYZ"_s, true).isEmpty()); // never picked up by itself
+
+    const QByteArray uploads = R"({"uploads":[
+        {"id":1,"filename":"game-win-32.zip","size":10,"traits":["p_windows"],"type":"default","md5_hash":"AA"},
+        {"id":2,"filename":"game-win-64.zip","size":12,"traits":["p_windows"],"type":"default","updated_at":"2026-01-02"},
+        {"id":3,"filename":"game-linux.zip","traits":["p_linux"],"type":"default","build_id":77},
+        {"id":4,"filename":"ost.zip","traits":["p_windows"],"type":"soundtrack"},
+        {"id":5,"filename":"demo-win64.zip","traits":["p_windows","demo"],"type":"default"},
+        {"id":6,"filename":"game-win64.zip","traits":["p_windows"],"type":"default","storage":"external"}]})";
+    const QList<Direct::File> w = Direct::parseUploads(uploads, u"windows"_s), l = Direct::parseUploads(uploads, u"linux"_s);
+    QCOMPARE(w.size(), 3);
+    QCOMPARE(w[0].id, u"2"_s);
+    QCOMPARE(w[2].id, u"5"_s);
+    QCOMPARE(w[1].version, u"aa"_s);
+    QCOMPARE(l.size(), 1);
+    QCOMPARE(l[0].version, u"b77"_s);
+    QCOMPARE(Direct::same(w, u"5"_s).id, u"5"_s);
+    QCOMPARE(Direct::same(w, u"gone"_s).id, u"2"_s);
+    // Nothing said about the system: the name tells
+    const QByteArray untold = R"({"uploads":[{"id":1,"filename":"Thing_Mac.zip","traits":[]},{"id":2,"filename":"Thing_Windows.zip","traits":[]},{"id":3,"filename":"Thing.x86_64","traits":[]}]})";
+    QCOMPARE(Direct::parseUploads(untold, u"windows"_s).value(0).id, u"2"_s);
+    QCOMPARE(Direct::parseUploads(untold, u"windows"_s).size(), 1);
+    QCOMPARE(Direct::parseUploads(untold, u"linux"_s).value(0).id, u"3"_s);
+
+    QCOMPARE(Direct::bundleOf(humblePage(R"({"userLibraryItem":{"title":"$undefined","n":"\"ö]"}})")).value(u"n"_s).toString(), u"\"ö]"_s);
+    QVERIFY(Direct::bundleOf("<html>self.__next_f.push([1,\"abc").isEmpty());
+    QVERIFY(Direct::rowsOf("1:Tffffffffffffffff,x\n2:T-5,x\n3:T9,").isEmpty());
+
+    // What to start
+    const QString at = home("/what");
+    write(at + "/Moss Garden.x86_64"_L1, program());
+    write(at + "/Moss Garden.x86"_L1, program(3));
+    write(at + "/UnityPlayer.so"_L1, program());
+    write(at + "/Moss Garden_Data/tool"_L1, program());
+    write(at + "/arm"_L1, program(char(183)));
+    write(at + "/readme.txt"_L1, "hello");
+    write(at + "/windows/UnityCrashHandler64.exe"_L1, "MZ");
+    write(at + "/windows/moss.exe"_L1, "MZ");
+    write(at + "/windows/setup.exe"_L1, "MZ");
+    QCOMPARE(Direct::programs(at, false, u"Moss Garden"_s), QStringList({ at + "/Moss Garden.x86_64"_L1, at + "/Moss Garden.x86"_L1 }));
+    QCOMPARE(Direct::programs(at, true, u"Moss Garden"_s), QStringList(at + "/windows/moss.exe"_L1));
+    write(at + "/.itch.toml"_L1, "[[actions]]\nname = \"play\"\npath = \"Moss Garden.x86\"\n");
+    QCOMPARE(Direct::programs(at, false, u"Moss Garden"_s).first(), at + "/Moss Garden.x86"_L1);
+    write(at + "/a.exe"_L1, "MZ .... Inno Setup Setup Data");
+    QCOMPARE(Direct::installerCommand(at + "/a.exe"_L1, u"/x y"_s).last(), u"/DIR=Z:\\x y"_s);
+    QCOMPARE(Direct::installerIn(at), at + "/a.exe"_L1);
+    write(home("/parts/dotNetFx40_setup.exe"), "MZ");
+    QVERIFY(Direct::installerIn(home("/parts")).isEmpty());
+    write(at + "/b.exe"_L1, "MZ .... NullsoftInst");
+    QCOMPARE(Direct::installerCommand(at + "/b.exe"_L1, u"/x y"_s), QStringList({ at + "/b.exe"_L1, u"/S"_s, u"/D=Z:\\x y"_s }));
+
+    // A link in an archive can't lead what comes after it somewhere else
+    QVERIFY(QDir().mkpath(home("/outside")));
+    QDir().mkpath(home("/linked/.pelihalli-new/save"));
+    QFile::link(home("/outside"), home("/linked/save"));
+    write(home("/linked/.pelihalli-new/save/x"), "x");
+    write(home("/linked/.pelihalli-new/y"), "y");
+    QVERIFY(Direct::put(home("/linked/.pelihalli-new"), home("/linked")));
+    QVERIFY(QFile::exists(home("/linked/save/x")) && !QFile::exists(home("/outside/x")));
+}
+
+void TestStores::itch()
+{
+    const QByteArray at = qgetenv("PELIHALLI_STORES_API");
+    m_pages["/itch/profile"] = R"({"user":{"id":5,"username":"mossy","display_name":"Mossy"}})";
+    m_pages["/itch/profile/owned-keys?page=1"] = R"({"owned_keys":[{"id":900,"game_id":11,"game":{"id":11,"title":"Moss Garden","classification":"game","traits":["p_linux","p_windows","can_be_bought"],"min_price":500,"short_text":"Grow it."}},
+        {"id":901,"game":{"id":12,"title":"Tile Pack","classification":"assets","traits":[]}},{"id":902,"game":{"id":13,"title":"Browser Thing","classification":"game","type":"html","traits":[]}}]})";
+    m_pages["/itch/profile/owned-keys?page=2"] = R"({"owned_keys":{}})";
+    m_pages["/itch/profile/collections"] = R"({"collections":[{"id":7,"title":"Free"}]})";
+    m_pages["/itch/collections/7/collection-games?page=1"] = R"({"collection_games":[{"game":{"id":21,"title":"Free Frog","classification":"game","min_price":0,"traits":["p_windows"]}},
+        {"game":{"id":22,"title":"Wanted","classification":"game","min_price":300,"traits":["p_windows"]}}]})";
+    m_pages["/itch/collections/7/collection-games?page=2"] = R"({"collection_games":[]})";
+    const QByteArray big(300000, 'g');
+    QByteArray noise(400000, '\0');
+    for (qsizetype i = 0; i < noise.size(); ++i)
+        noise[i] = char((i * 7919 + i / 251 * 31) ^ (i >> 7)); // doesn't get small
+    const QByteArray one = packed({ { u"moss-1.0/Moss Garden.x86_64"_s, "#!/bin/sh\nprintf '%s' \"$PWD\" > \"$HOME/moss.log\"\n" }, { u"moss-1.0/data/old.pak"_s, big }, { u"moss-1.0/data/both.pak"_s, noise } });
+    const QByteArray two = packed({ { u"moss-1.1/Moss Garden.x86_64"_s, "#!/bin/sh\n" }, { u"moss-1.1/data/both.pak"_s, "new" } });
+    QVERIFY(!one.isEmpty() && !two.isEmpty());
+    const auto uploads = [](const QByteArray &hash, qsizetype size) {
+        return R"({"uploads":[{"id":501,"filename":"moss-linux.zip","type":"default","traits":["p_linux"],"md5_hash":")" + hash + R"(","size":)" + QByteArray::number(size) + "}]}";
+    };
+    m_pages["/itch/games/11/uploads?download_key_id=900"] = uploads(md5(one), one.size());
+    m_moved["/itch/uploads/501/download?download_key_id=900"] = at + "/files/moss?sig=1";
+    m_pages["/files/moss?sig=1"] = one;
+
+    Library lib;
+    QTRY_VERIFY(lib.ready());
+    Stores *s = lib.stores();
+    QSignalSpy failed(&lib, &Library::failed);
+    QVERIFY(!s->signIn(u"itch"_s, u"not a key"_s));
+    const QString key = u"KeyOfMossy0123456789abcdef"_s;
+    QVERIFY(s->signIn(u"itch"_s, key));
+    QTRY_VERIFY(game(lib, "itch:11") && game(lib, "itch:21"));
+    QVERIFY(!game(lib, "itch:12") && !game(lib, "itch:13") && !game(lib, "itch:22"));
+    QCOMPARE(s->accounts()[u"itch"_s].toMap()[u"name"_s].toString(), u"Mossy"_s);
+    QVERIFY(m_last["/itch/profile"].contains("Bearer " + key.toLatin1()));
+    const QString session = home("/.config/pelihalli/itch/session.json");
+    QVERIFY(!(QFile::permissions(session) & (QFile::ReadGroup | QFile::ReadOther)));
+
+    s->ask(u"itch:11"_s, u"linux"_s);
+    QTRY_COMPARE(s->offer()[u"state"_s].toString(), u"ready"_s);
+    QCOMPARE(s->offer()[u"download"_s].toDouble(), double(one.size()));
+    QCOMPARE(s->offer()[u"folder"_s].toString(), u"Moss Garden"_s);
+    m_cut = 100000; // the connection breaks once
+    s->install(u"itch:11"_s, home("/Games"), u"linux"_s, s->offer()[u"language"_s].toString(), false);
+    QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 15000);
+    QVERIFY2(failed.isEmpty(), qPrintable(text(failed)));
+    QVERIFY(m_last["/files/moss?sig=1"].contains("Range: bytes=")); // it went on from there
+    QVERIFY(!m_last["/files/moss?sig=1"].contains(key.toLatin1())); // and the key stayed with the store
+    const QString folder = home("/Games/Moss Garden");
+    QVERIFY(game(lib, "itch:11")->installed);
+    QCOMPARE(game(lib, "itch:11")->path, folder);
+    QCOMPARE(read(folder + "/data/both.pak"_L1), noise);
+    QCOMPARE(QDir(folder).entryList({ u".pelihalli-*"_s }, QDir::AllEntries | QDir::Hidden), QStringList(u".pelihalli-files.json"_s));
+    QCOMPARE(s->programs(u"itch:11"_s).size(), 1);
+    lib.play(u"itch:11"_s);
+    QTRY_COMPARE_WITH_TIMEOUT(QString::fromUtf8(read(home("/moss.log"))), folder, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"itch:11"_s), QString(), 10000);
+    failed.clear(); // it closed right away, which it says
+
+    // An update takes out what's gone and leaves what the game wrote
+    write(folder + "/data/save.dat"_L1, "mine");
+    m_pages["/itch/games/11/uploads?download_key_id=900"] = uploads(md5(two), two.size());
+    m_pages["/files/moss?sig=1"] = two;
+    s->refresh(u"itch"_s, true);
+    QTRY_VERIFY(lib.get(u"itch:11"_s)[u"update"_s].toBool());
+    s->update(u"itch:11"_s);
+    QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+    QVERIFY2(failed.isEmpty(), qPrintable(text(failed)));
+    QVERIFY(!lib.get(u"itch:11"_s)[u"update"_s].toBool());
+    QVERIFY(!QFile::exists(folder + "/data/old.pak"_L1));
+    QCOMPARE(read(folder + "/data/both.pak"_L1), "new");
+    QCOMPARE(read(folder + "/data/save.dat"_L1), "mine");
+
+    // Damaged: nothing is put in place
+    m_pages["/itch/games/11/uploads?download_key_id=900"] = uploads(QByteArray(32, 'a'), one.size());
+    m_pages["/files/moss?sig=1"] = one;
+    s->repair(u"itch:11"_s);
+    QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+    QCOMPARE(failed.count(), 1);
+    QCOMPARE(read(folder + "/data/both.pak"_L1), "new");
+
+    s->uninstall(u"itch:11"_s);
+    QTRY_VERIFY(s->jobs().isEmpty());
+    QVERIFY(!game(lib, "itch:11")->installed && !QFile::exists(folder));
+
+    // Stopped before anything came: as if it was never begun
+    s->ask(u"itch:11"_s, u"linux"_s);
+    QTRY_COMPARE(s->offer()[u"state"_s].toString(), u"ready"_s);
+    s->install(u"itch:11"_s, home("/Games"), u"linux"_s, {}, false);
+    QCOMPARE(step(lib, "itch:11"), u"preparing"_s);
+    s->cancel(u"itch:11"_s);
+    QVERIFY(s->jobs().isEmpty() && game(lib, "itch:11")->path.isEmpty() && !QFile::exists(folder));
+
+    // A folder that's there already
+    write(home("/Games/frog/FreeFrog.exe"), "MZ");
+    s->importFolder(u"itch:21"_s, home("/Games/frog"));
+    QVERIFY(game(lib, "itch:21")->installed);
+    QCOMPARE(s->programs(u"itch:21"_s).value(0).toMap()[u"value"_s].toString(), u"FreeFrog.exe"_s);
+
+    // A key that was taken back
+    m_pages.remove("/itch/profile/owned-keys?page=1");
+    failed.clear();
+    s->refresh(u"itch"_s);
+    QTRY_COMPARE(failed.count(), 1);
+    QVERIFY(!game(lib, "itch:11")->absent);
+    s->signOut(u"itch"_s);
+    QVERIFY(!QFile::exists(session));
+    QVERIFY(game(lib, "itch:11")->absent && game(lib, "itch:21")->installed);
+}
+
+void TestStores::humble()
+{
+    const QByteArray at = qgetenv("PELIHALLI_STORES_API"), number(40, 'b');
+    const auto item = [](const QByteArray &hash, qsizetype size, const QByteArray &setupHash, qsizetype setupSize) {
+        return R"({"userLibraryItem":{"title":"Indie Pile","entitlements":{"downloads":[
+          {"type":"download_drm_free","id":"empty","title":"No Content"},
+          {"type":"download_drm_free","id":"lantern","title":"Lantern Bay","downloads":[
+            {"key":"lantern_mac","downloadStruct":[{"name":"Download","fileSize":5,"url":{"web":"Lantern.dmg"}}]},
+            {"key":"lantern_linux","downloadStruct":[{"name":".deb","md5":"dd","fileSize":9,"url":{"web":"lantern_amd64.deb"}},{"name":".sh","md5":")" + hash + R"(","fileSize":)" + QByteArray::number(size) + R"(,"url":{"web":"lantern-linux.sh"}}]}]},
+          {"type":"download_drm_free","id":"moth","title":"Moth Garden","signedUrls":"$undefined","downloads":[
+            {"key":"moth_windows","downloadStruct":[{"name":"Download","md5":")" + setupHash + R"(","fileSize":)" + QByteArray::number(setupSize) + R"(,"url":{"web":"setup_moth.exe"}}]}]},
+          {"type":"download_drm_free","id":"book","title":"A Book","downloads":[{"key":"ebook","downloadStruct":[{"name":"PDF","fileSize":1,"url":{"web":"book.pdf"}}]}]}],
+          "keys":[{"title":"On Steam"}]}}})";
+    };
+    // A MojoSetup installer: a script with an archive behind it, and the files by architecture
+    const QByteArray sh = packed({ { u"data/noarch/lantern"_s, "#!/bin/sh\nprintf '%s' \"$PWD\" > \"$HOME/lantern.log\"\n" }, { u"data/x86_64/lib.bin"_s, "64" }, { u"data/x86/lib.bin"_s, "32" }, { u"scripts/config.lua"_s, "" }, { u"guis/a"_s, "" } },
+                                 "#!/bin/sh\ntouch \"$HOME/was-run\"\nexit 0\n");
+    const QByteArray setup = "MZ and the Inno Setup of it";
+    m_pages["/humble/home/library"] = R"(1:"$Sreact.fragment"
+2:["$","div",null,{"bundleItems":[{"id":"aa-11","title":"Indie Pile","type":"bundle"},{"id":"../etc","title":"No"}]}]
+)";
+    m_pages["/humble/home/library"] += "3:I[9,[\"5\",\"static/chunks/one.js\"],\"\"]\n";
+    m_pages["/humble/home/library/aa-11"] = humblePage(item(md5(sh), sh.size(), md5(setup), setup.size()));
+    m_pages["/humble/_next/static/chunks/app/main-1a.js"] = "nothing here";
+    // A single purchase isn't among the bundles, only in the whole list
+    m_pages["/humble/home/library/cc-33"] = humblePage(R"({"userLibraryItem":"$1f","x":{"userLibraryItem":{"title":"Solo","entitlements":{"downloads":[{"type":"download_drm_free","id":"solo","title":"Solo Comet","downloads":[
+        {"key":"a1","platform":"windows","downloadStruct":[{"name":"Download","fileSize":7,"url":{"web":"solo.zip"}}]}]},{"type":"download_drm_free","id":"tune","title":"Tunes","downloads":[{"key":"b","platform":"audio","downloadStruct":[{"fileSize":7,"url":{"web":"t.zip"}}]}]}]}}}})");
+    m_pages["POST /humble/home/library"] = R"(0:{"a":"$@1"}
+1:{"success":true,"results":[{"id":"solo","title":"Solo Comet","type":"download_drm_free","productEntitlementId":"cc-33"},{"id":"lantern","title":"Lantern Bay","type":"download_drm_free","productEntitlementId":"aa-11"},
+)"; // on one line, below
+    m_pages["POST /humble/home/library"].replace("\"aa-11\"},\n", R"("aa-11"},{"id":"k","title":"Far Mill","type":"steam","productEntitlementId":"dd-44"}],"pagination":{"totalDocs":3}})" "\n");
+    m_pages["/humble/_next/static/chunks/one.js"] = "(0,r.createServerReference)(\"" + QByteArray(42, 'c') + "\",r.callServer,void 0,r.findSourceMapURL,\"filterUserLibrary\")";
+    m_pages["/humble/_next/static/chunks/two%20b.js"] = "let x=(0,a.createServerReference)(\"" + number + "\",a.callServer,void 0,a.findSourceMapURL,\"getSignedUrlsForEntitlements\")";
+    m_pages["/humble/home/library/content/lantern"] = "<html></html>";
+    m_pages["/humble/home/library/content/moth"] = humblePage(R"({"signedUrls":{"subproductMachineName":"moth","signedUrls":{"moth":{"moth_windows":{"setup_moth.exe":")" + at + R"(/files/moth?t=1"}}}}})");
+    m_pages["POST /humble/home/library/aa-11"] = R"(0:{"a":"$@1"}
+1:{"signedUrls":{"subproductMachineName":"lantern","signedUrls":{"lantern":{"lantern_linux":{"lantern-linux.sh":")" + at + R"(/files/lantern?t=1"}}}}}
+)";
+    m_pages["/files/lantern?t=1"] = sh;
+    m_pages["/files/moth?t=1"] = setup;
+    QFile::remove(home("/umu.log"));
+    write(home("/bin/umu-run"), "#!/bin/sh\nprintf '%s\\n' \"$GAMEID|$STORE|$WINEPREFIX|$PWD|$*\" >> \"$HOME/umu.log\"\n"
+          "case \"$*\" in *setup_moth.exe*) printf MZ > \"$HOME/Games/Moth Garden/MothGarden.exe\"; printf MZ > \"$HOME/Games/Moth Garden/unins000.exe\";; esac\n");
+    QFile::setPermissions(home("/bin/umu-run"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+
+    Library lib;
+    QTRY_VERIFY(lib.ready());
+    Stores *s = lib.stores();
+    QSignalSpy failed(&lib, &Library::failed);
+    QVERIFY(s->signIn(u"humble"_s, u"curl 'https://www.humblebundle.com/home/library' -b 'a=1; ory_session_x1=MTc2Nzg5fERYOEVBUWcret; b=2'"_s));
+    QTRY_VERIFY(game(lib, "humble:lantern") && game(lib, "humble:moth"));
+    QVERIFY(game(lib, "humble:solo") && !game(lib, "humble:tune"));
+    const QByteArray form = m_last["POST /humble/home/library"];
+    QVERIFY(form.toLower().contains("next-action: " + QByteArray(42, 'c')) && form.indexOf("\"_1_limit\"") > 0 && form.indexOf("\"_1_limit\"") < form.indexOf("name=\"0\""));
+    QVERIFY(!game(lib, "humble:book") && !game(lib, "humble:empty"));
+    QVERIFY(m_last["/humble/home/library"].contains("Cookie: ory_session_x1=MTc2Nzg5fERYOEVBUWcret\r\n"));
+    QCOMPARE(lib.get(u"humble:lantern"_s)[u"platforms"_s].toList(), QVariantList({ u"linux"_s }));
+
+    // The address comes from the site's own action
+    s->ask(u"humble:lantern"_s, u"linux"_s);
+    QTRY_COMPARE(s->offer()[u"state"_s].toString(), u"ready"_s);
+    QCOMPARE(s->offer()[u"languages"_s].toList().size(), 2);
+    QCOMPARE(s->offer()[u"language"_s].toString(), u".sh"_s);
+    s->install(u"humble:lantern"_s, home("/Games"), u"linux"_s, u".sh"_s, false);
+    QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+    QVERIFY2(failed.isEmpty(), qPrintable(text(failed)));
+    const QByteArray asked = m_last["POST /humble/home/library/aa-11"];
+    QVERIFY(asked.toLower().contains("next-action: " + number) && asked.endsWith("[[\"lantern\"]]"));
+    QVERIFY(asked.contains("%5B%5B%22%22%2C%7B%22children%22%3A%5B%22%28default%29%22%2C%7B%22children%22%3A%5B%22%28account%29%22"));
+    QVERIFY(!m_last["/files/lantern?t=1"].contains("ory_session"));
+    const QString folder = home("/Games/Lantern Bay");
+    QVERIFY(game(lib, "humble:lantern")->installed);
+    QCOMPARE(read(folder + "/lib.bin"_L1), "64");
+    QVERIFY(!QFile::exists(home("/was-run")) && !QFile::exists(folder + "/scripts"_L1));
+    lib.play(u"humble:lantern"_s);
+    QTRY_COMPARE_WITH_TIMEOUT(QString::fromUtf8(read(home("/lantern.log"))), folder, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"humble:lantern"_s), QString(), 10000);
+    failed.clear();
+
+    // A Windows installer runs once, and what it put there is what starts
+    s->ask(u"humble:moth"_s, u"windows"_s);
+    QTRY_COMPARE(s->offer()[u"state"_s].toString(), u"ready"_s);
+    s->install(u"humble:moth"_s, home("/Games"), u"windows"_s, s->offer()[u"language"_s].toString(), false);
+    QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+    QVERIFY2(failed.isEmpty(), qPrintable(text(failed)));
+    const QByteArray moth = home("/Games/Moth Garden").toUtf8();
+    lib.play(u"humble:moth"_s);
+    QByteArrayList ran;
+    QTRY_VERIFY_WITH_TIMEOUT((ran = read(home("/umu.log")).trimmed().split('\n')).size() == 2, 10000);
+    QVERIFY2(ran[0].contains("|humble|") && ran[0].contains("/setup_moth.exe /VERYSILENT ") && ran[0].endsWith("/DIR=Z:" + QByteArray(moth).replace('/', '\\')), ran[0]);
+    QVERIFY2(ran[1].endsWith("|" + moth + "|" + moth + "/MothGarden.exe"), ran[1]);
+    QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"humble:moth"_s), QString(), 10000);
+    lib.play(u"humble:moth"_s);
+    QTRY_COMPARE_WITH_TIMEOUT(read(home("/umu.log")).count('\n'), 3, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"humble:moth"_s), QString(), 10000);
+
+    failed.clear();
+
+    // Known bundles aren't read again by themselves
+    m_last.remove("/humble/home/library/aa-11");
+    for (const char *id : { "humble:lantern", "humble:moth" }) {
+        s->uninstall(QLatin1String(id));
+        QTRY_VERIFY(s->jobs().isEmpty());
+    }
+    QTRY_VERIFY(!s->accounts()[u"humble"_s].toMap()[u"listing"_s].toBool());
+    m_last.clear();
+    s->refresh(u"humble"_s, true);
+    QTRY_VERIFY(m_last.contains("/humble/home/library") && !s->accounts()[u"humble"_s].toMap()[u"listing"_s].toBool());
+    QVERIFY(!m_last.contains("/humble/home/library/aa-11"));
+
+    // Without the whole list there are still the bundles, and nothing that's known goes
+    m_pages["POST /humble/home/library"] = "0:{\"success\":false,\"error\":\"odd\"}\n";
+    s->refresh(u"humble"_s);
+    QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 10000);
+    QVERIFY(text(failed).contains(u"single purchases"_s) && !game(lib, "humble:solo")->absent);
+    failed.clear();
+    // Only keys: it says so
+    QSignalSpy message(&lib, &Library::message);
+    m_pages["POST /humble/home/library"] = "0:{\"results\":[{\"title\":\"Far Mill\",\"type\":\"steam\",\"productEntitlementId\":\"dd-44\"}],\"pagination\":{\"totalDocs\":1}}\n";
+    QTRY_VERIFY(!s->accounts()[u"humble"_s].toMap()[u"listing"_s].toBool());
+    s->refresh(u"humble"_s);
+    QTRY_VERIFY_WITH_TIMEOUT(!message.isEmpty(), 10000);
+    QVERIFY2(text(message).contains(u"Far Mill (key for steam)"_s), qPrintable(text(message)));
+    QTRY_VERIFY(!s->accounts()[u"humble"_s].toMap()[u"listing"_s].toBool());
+
+    // The browser's session ended: a guest's page
+    m_pages["/humble/home/library"] = "1:{\"guest\":true}\n";
+    s->refresh(u"humble"_s, true);
+    QTRY_COMPARE(failed.count(), 1);
+    QVERIFY(text(failed).contains(u"Sign in again"_s));
+    s->signOut(u"humble"_s);
+    QVERIFY(!QFile::exists(home("/.config/pelihalli/humble/session.json")) && !QFile::exists(home("/.local/share/pelihalli/humble.json")));
+}
+#endif
 
 QTEST_MAIN(TestStores)
 #include "tst_stores.moc"

@@ -31,7 +31,7 @@ FocusScope {
 
     // Only games from here: "", "own", another source, "rom" or "rom:<console>"
     property string chosenSource: ""
-    readonly property var sources: ["steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own"].filter(s => Library.hasSource(s, Library.revision))
+    readonly property var sources: ["steam", "epic", "gog", "itch", "humble", "ea", "ubisoft", "battlenet", "own"].filter(s => Library.hasSource(s, Library.revision))
     readonly property var consoles: Library.consoles(Library.revision)
     readonly property string from: chosenSource !== "" && Library.hasSource(chosenSource, Library.revision) ? chosenSource : ""
     readonly property string fromName: from === "" ? qsTr("All games") : from === "own" ? qsTr("My own") : from === "rom" ? qsTr("All consoles") : from.startsWith("rom:") ? Theme.sourceName(from) : qsTr("From %1").arg(Theme.sourceName(from))

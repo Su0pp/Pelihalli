@@ -7,6 +7,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
@@ -39,7 +40,11 @@ const Tool &toolFor(const QString &store)
     return store == "epic"_L1 ? legendary : gogdl;
 }
 
-QString nameOf(const QString &store) { return store == "epic"_L1 ? u"Epic Games"_s : u"GOG"_s; }
+// The end of a name says more than its middle
+QString shortened(const QString &s, qsizetype most) { return s.size() <= most ? s : s.first(most / 3) + u'…' + s.last(most - most / 3 - 1); }
+
+bool isDirect(const QString &store) { return store == "itch"_L1 || store == "humble"_L1; }
+const QString nothingYet = u"0"_s; // the version of a folder that was already there
 
 QByteArray compact(const QJsonObject &o) { return QJsonDocument(o).toJson(QJsonDocument::Compact); }
 
@@ -93,6 +98,11 @@ bool hasFiles(const QString &folder) { return !QDir(folder).entryList(QDir::AllE
 QString windowsPath(const QString &path) { return "Z:"_L1 + QString(path).replace(u'/', u'\\'); }
 
 } // namespace
+
+QString Stores::nameOf(const QString &store)
+{
+    return store == "epic"_L1 ? u"Epic Games"_s : store == "itch"_L1 ? u"itch.io"_s : store == "humble"_L1 ? u"Humble Bundle"_s : u"GOG"_s;
+}
 
 Stores::Stores(const GameModel *games, QObject *parent) : QObject(parent), m_games(games) 
 {
@@ -194,6 +204,8 @@ void Stores::readAccounts()
     m_accounts[u"epic"_s].name = readJson(configFolder(u"epic"_s) + "/user.json"_L1).value("displayName"_L1).toString();
     const bool gog = !readJson(configFolder(u"gog"_s) + "/account.json"_L1).isEmpty();
     m_accounts[u"gog"_s].name = gog ? QSettings().value(u"gogName"_s, u"GOG"_s).toString() : QString();
+    for (const QString &store : { u"itch"_s, u"humble"_s })
+        m_accounts[store].name = m_direct.account(store);
     emit accountsChanged();
 }
 
@@ -208,6 +220,10 @@ QVariantMap Stores::accounts() const
 
 void Stores::openSignIn(const QString &store)
 {
+    if (isDirect(store)) {
+        QDesktopServices::openUrl(QUrl(store == "itch"_L1 ? u"https://itch.io/user/settings/api-keys"_s : u"https://www.humblebundle.com/home/library"_s));
+        return;
+    }
     QDesktopServices::openUrl(QUrl(store == "epic"_L1 ? u"https://legendary.gl/epiclogin"_s
         : u"https://auth.gog.com/auth?client_id=46899977096215655&redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient&response_type=code&layout=galaxy"_s));
     tool(store, [](const QString &) {});
@@ -216,6 +232,10 @@ void Stores::openSignIn(const QString &store)
 // The page shows a piece of JSON for Epic, and an address with the code in it for GOG.
 QString Stores::codeIn(const QString &store, const QString &text, bool strict)
 {
+    if (store == "itch"_L1) // a key looks like many other things, so it has to be pasted
+        return strict ? QString() : Direct::secretIn(store, text);
+    if (store == "humble"_L1)
+        return Direct::secretIn(store, text);
     static const QRegularExpression epic(u"\"authorizationCode\"\\s*:\\s*\"([0-9A-Za-z_-]{8,})\""_s);
     static const QRegularExpression gog(u"on_login_success\\?[^\\s]*\\bcode=([0-9A-Za-z_-]{8,})"_s);
     static const QRegularExpression bare(u"^[0-9A-Za-z_-]{16,}$"_s);
@@ -242,6 +262,23 @@ bool Stores::signIn(const QString &store, const QString &text)
         return false;
     m_accounts[store].working = true;
     emit accountsChanged();
+    if (isDirect(store)) {
+        m_direct.signIn(store, code, [this, store, code](const QString &error) {
+            m_accounts[store].working = false;
+            readAccounts();
+            if (!error.isEmpty()) {
+                emit failed(error);
+                return;
+            }
+            // What was copied is as good as a password, so it doesn't stay around
+            if (QClipboard *c = QGuiApplication::clipboard(); Direct::secretIn(store, c->text()) == code)
+                c->clear();
+            const QString name = m_accounts.value(store).name;
+            emit message(name == nameOf(store) ? tr("Signed in to %1").arg(name) : tr("Signed in to %1 as %2").arg(nameOf(store), name));
+            refresh(store);
+        });
+        return true;
+    }
     run(store, { u"auth"_s, u"--code"_s, code }, [this, store](const Result &r) {
         m_accounts[store].working = false;
         // gogdl says so in its answer; Legendary leaves no user behind
@@ -280,7 +317,9 @@ void Stores::signOut(const QString &store)
         }
     }
     auto out = [this, store] {
-        if (store == "gog"_L1) {
+        if (isDirect(store)) {
+            m_direct.signOut(store);
+        } else if (store == "gog"_L1) {
             QFile::remove(configFolder(store) + "/account.json"_L1);
             QSettings().remove(u"gogName"_s);
         } else {
@@ -492,7 +531,10 @@ void Stores::refresh(const QString &store, bool quiet)
     if (std::exchange(m_accounts[store].listing, true))
         return;
     emit accountsChanged();
-    store == "epic"_L1 ? listEpic(quiet) : listGog(quiet);
+    if (isDirect(store))
+        listDirect(store, quiet);
+    else
+        store == "epic"_L1 ? listEpic(quiet) : listGog(quiet);
 }
 
 QList<Game> Stores::parseEpic(const QByteArray &json, bool *ok)
@@ -596,6 +638,64 @@ void Stores::scan()
         if (one.first() != old)
             emit edited(one.first());
     }
+}
+
+void Stores::listDirect(const QString &store, bool quiet)
+{
+    m_direct.list(store, !quiet, [this, store, quiet](const Direct::List &list) {
+        m_accounts[store].listing = false;
+        emit accountsChanged();
+        if (!signedIn(store)) // signed out meanwhile
+            return;
+        if (!list.ok) {
+            if (list.refused)
+                emit failed(tr("%1 didn't accept the saved sign-in any more. Sign in again in Settings.").arg(nameOf(store)));
+            else if (!quiet)
+                emit failed(tr("%1 couldn't be reached. Try again later.").arg(nameOf(store)));
+            return;
+        }
+        QSet<QString> ids = list.ids;
+        if (list.missing || !list.problem.isEmpty()) { // what couldn't be read may well be something that's known
+            for (const Game &g : m_games->games())
+                if (g.source == store && !g.absent)
+                    ids.insert(g.id);
+        }
+        emit listed(store, ids, list.games);
+        scan();
+        QStringList installed;
+        for (const Game &g : m_games->games())
+            if (g.source == store && g.installed && !g.absent)
+                installed << g.id;
+        for (const QString &id : std::as_const(installed))
+            directUpdate(id, false);
+        if (!quiet && !list.problem.isEmpty())
+            emit failed(tr("Humble Bundle didn't give its list of single purchases (%1), so only what's in bundles is here. Try again later.").arg(list.problem));
+        else if (!quiet && list.games.isEmpty() && !list.missing && !list.others.isEmpty())
+            emit message(tr("Nothing for Linux or Windows to download at %1. It has: %2").arg(nameOf(store), list.others.size() > 3 ? list.others.first(3).join(u", "_s) + tr(" and %1 more").arg(list.others.size() - 3) : list.others.join(u", "_s)));
+        else if (list.missing && !quiet)
+            emit failed(tr("%1 of your purchases couldn't be read. Refresh later to add what's in them.").arg(list.missing));
+        else if (!quiet)
+            emit message(list.games.size() == 1 ? tr("1 game in your %1 library").arg(nameOf(store)) : tr("%1 games in your %2 library").arg(list.games.size()).arg(nameOf(store)));
+    });
+}
+
+// Whether there's something newer. With `adopt`, what the store has is taken to be what's here.
+void Stores::directUpdate(const QString &id, bool adopt)
+{
+    const Game *g = m_games->find(id);
+    if (!g)
+        return;
+    m_direct.files(*g, g->platform, false, [this, id, adopt](const QList<Direct::File> &files, const QString &) {
+        const Game *now = m_games->find(id);
+        if (!now || files.isEmpty() || busy(id) || !now->installed)
+            return;
+        const Direct::File f = Direct::same(files, detailsOf(*now).value("language"_L1).toString());
+        edit(id, [&](Game &game) {
+            game.newest = f.version;
+            if (adopt || game.version == nothingYet)
+                game.version = f.version;
+        });
+    });
 }
 
 void Stores::listEpic(bool quiet)
@@ -832,7 +932,7 @@ void Stores::umuId(const QString &id)
     if (!g || detailsOf(*g).contains("umu"_L1))
         return;
     QUrl url(address(u"umu"_s, u"/umu_api.php"_s));
-    url.setQuery(QUrlQuery{ { u"codename"_s, g->sourceId.toLower() }, { u"store"_s, g->source == "epic"_L1 ? u"egs"_s : u"gog"_s } });
+    url.setQuery(QUrlQuery{ { u"codename"_s, g->sourceId.toLower() }, { u"store"_s, g->source == "epic"_L1 ? u"egs"_s : g->source == "itch"_L1 ? u"itchio"_s : g->source } });
     web(url, [this, id](int status, const QByteArray &body) {
         if (status != 200)
             return;
@@ -866,6 +966,10 @@ void Stores::ask(const QString &id, const QString &platform, const QString &lang
     const QJsonObject details = detailsOf(*g);
     if (const QString partner = details.value("partner"_L1).toString(); !partner.isEmpty()) {
         answer({ { u"state"_s, u"failed"_s }, { u"error"_s, tr("This game is installed through %1's own app, which Pelihalli doesn't support yet.").arg(partner) } });
+        return;
+    }
+    if (g->direct()) {
+        askDirect(*g, platform, language, answer);
         return;
     }
     const auto wrong = [answer, store = g->source](const Result &r) {
@@ -928,6 +1032,23 @@ void Stores::ask(const QString &id, const QString &platform, const QString &lang
         answer({ { u"state"_s, u"ready"_s }, { u"download"_s, download }, { u"disk"_s, disk }, { u"dlc"_s, dlc }, { u"languages"_s, languages },
                  { u"dlcDownload"_s, dlcDownload }, { u"dlcDisk"_s, dlcDisk },
                  { u"language"_s, chosen }, { u"folder"_s, folder }, { u"version"_s, version.isEmpty() ? o.value("versionName"_L1).toString() : version } });
+    });
+}
+
+// Which file, and how big it is. How much it takes unpacked isn't known before.
+void Stores::askDirect(const Game &g, const QString &platform, const QString &file, const std::function<void(const QVariantMap &)> &answer)
+{
+    m_direct.files(g, platform, false, [answer, file, folder = detailsOf(g).value("folder"_L1).toString()](const QList<Direct::File> &files, const QString &error) {
+        if (!error.isEmpty()) {
+            answer({ { u"state"_s, u"failed"_s }, { u"error"_s, error } });
+            return;
+        }
+        QVariantList choices;
+        for (const Direct::File &f : files)
+            choices << QVariantMap{ { u"label"_s, f.size > 0 ? shortened(f.label, 46) + u", "_s + QLocale().formattedDataSize(f.size, 1) : shortened(f.label, 56) }, { u"value"_s, f.id } };
+        const Direct::File chosen = Direct::same(files, file);
+        answer({ { u"state"_s, u"ready"_s }, { u"download"_s, double(chosen.size) }, { u"disk"_s, double(chosen.size) * 2.5 }, { u"languages"_s, choices },
+                 { u"language"_s, chosen.id }, { u"folder"_s, plainFolder(folder) }, { u"version"_s, chosen.version } });
     });
 }
 
@@ -995,7 +1116,9 @@ void Stores::resume(const QString &id)
     if (!g || g->path.isEmpty() || g->installed || busy(id))
         return;
     const QString base = QFileInfo(g->path).path();
-    if (g->source == "epic"_L1)
+    if (g->direct())
+        add(id, u"install"_s, {});
+    else if (g->source == "epic"_L1)
         add(id, u"install"_s, { u"-y"_s, u"install"_s, g->sourceId, u"--platform"_s, u"Windows"_s, u"--base-path"_s, base, u"--skip-sdl"_s,
                                 detailsOf(*g).value("dlc"_L1).toBool() ? u"--with-dlcs"_s : u"--skip-dlcs"_s });
     else // adds the game's folder to the path by itself
@@ -1007,7 +1130,9 @@ void Stores::update(const QString &id)
     const Game *g = m_games->find(id);
     if (!g || !g->installed)
         return;
-    if (g->source == "epic"_L1)
+    if (g->direct())
+        add(id, u"update"_s, {});
+    else if (g->source == "epic"_L1)
         add(id, u"update"_s, { u"-y"_s, u"install"_s, g->sourceId, u"--update-only"_s, u"--skip-sdl"_s,
                                detailsOf(*g).value("dlc"_L1).toBool() ? u"--with-dlcs"_s : u"--skip-dlcs"_s });
     else
@@ -1023,7 +1148,9 @@ void Stores::repair(const QString &id)
         emit failed(tr("%1 was installed with another program, which left no list of its files to check them against. An update brings one.").arg(g->name));
         return;
     }
-    if (g->source == "epic"_L1)
+    if (g->direct())
+        add(id, u"repair"_s, {});
+    else if (g->source == "epic"_L1)
         add(id, u"repair"_s, { u"-y"_s, u"repair"_s, g->sourceId, u"--skip-sdl"_s, u"--skip-dlcs"_s });
     else
         add(id, u"repair"_s, QStringList{ u"repair"_s, g->sourceId, u"--path"_s, g->path } + gogOptions(*g, dataFolder("gog/support/"_L1 + g->sourceId)));
@@ -1175,6 +1302,10 @@ void Stores::next()
     emit jobsChanged();
     if (job->action == "uninstall"_L1 && beforeRemoving)
         beforeRemoving(job->id);
+    if (g->direct() && job->action != "uninstall"_L1) {
+        installDirect(job, *g);
+        return;
+    }
     if (job->arguments.isEmpty()) { // deleting it is all there is to do
         removeFolder(g->path);
         finish(job, {});
@@ -1243,6 +1374,25 @@ void Stores::next()
     });
 }
 
+void Stores::installDirect(const std::shared_ptr<Job> &job, const Game &game)
+{
+    QDir().mkpath(game.path);
+    m_direct.install(game, [this, job](const Direct::Progress &p) {
+        constexpr double unit = 1048576;
+        job->step = p.step;
+        job->done = double(p.done) / unit;
+        job->total = double(p.total) / unit;
+        job->speed = p.speed / unit;
+        job->peak = std::max(job->peak, job->speed);
+        job->progress = p.total > 0 ? std::clamp(double(p.done) / double(p.total), 0.0, 1.0) : 0;
+        job->left = p.speed > 0 && p.total > p.done ? int(double(p.total - p.done) / p.speed) : -1;
+        emit jobsChanged();
+    }, [this, job](const Direct::File &file, const QString &error) {
+        job->file = file;
+        finish(job, error);
+    });
+}
+
 // What GOG's own launcher also fetches: its set-up program, and things like Visual C++
 void Stores::gogExtras(const std::shared_ptr<Job> &job)
 {
@@ -1285,7 +1435,7 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
     QString why = error;
     if (const Game *g = m_games->find(id); g && !job->cancelled && why.isEmpty()) {
         const QString name = g->name, app = g->sourceId, path = g->path;
-        const bool gog = g->source == "gog"_L1;
+        const bool gog = g->source == "gog"_L1, direct = g->direct();
         if (job->action == "uninstall"_L1) {
             edit(id, [&](Game &game) {
                 game.path.clear();
@@ -1296,7 +1446,7 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
             if (gog) {
                 QFile::remove(configFolder(u"gog"_s) + "/heroic_gogdl/manifests/"_L1 + app);
                 QDir(dataFolder("gog/support/"_L1 + app)).removeRecursively();
-            } else {
+            } else if (!direct) {
                 QFile::remove(configFolder(u"epic"_s) + "/tmp/"_L1 + app + ".resume"_L1);
             }
             scan();
@@ -1313,6 +1463,19 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
                         game.version = version.isEmpty() ? game.newest.isEmpty() ? u"1"_s : game.newest : version;
                         game.newest = game.version;
                     }
+                });
+            }
+            if (direct) {
+                qint64 size = 0;
+                QDirIterator it(path, QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDirIterator::Subdirectories);
+                while (it.hasNext())
+                    size += it.nextFileInfo().size();
+                edit(id, [&](Game &game) {
+                    game.version = game.newest = job->file.version.isEmpty() ? u"1"_s : job->file.version;
+                    game.size = size;
+                    QJsonObject d = detailsOf(game);
+                    d.insert(u"language"_s, job->file.id);
+                    game.details = compact(d);
                 });
             }
             scan();
@@ -1339,9 +1502,10 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
     } else if (g && job->cancelled) {
         scan();
         // Stopped before anything arrived: nothing to continue
-        if (const Game *now = m_games->find(id); now && !now->installed && !hasFiles(now->path))
+        if (const Game *now = m_games->find(id); now && !now->installed && !hasFiles(now->path)) {
+            QDir().rmdir(now->path);
             edit(id, [](Game &game) { game.path.clear(); game.size = 0; });
-        else if (job->action == "install"_L1)
+        } else if (job->action == "install"_L1)
             emit message(tr("Stopped. What was downloaded stays, so it goes on from there next time."));
     }
     if (const Game *g = m_games->find(id); g && !job->cancelled && job->action != "uninstall"_L1)
@@ -1362,6 +1526,14 @@ void Stores::cancel(const QString &id)
         if (j->id != id || j->cancelled || (j->action == "uninstall"_L1 && j->step != "waiting"_L1))
             continue;
         const auto job = j;
+        if (isDirect(id.section(u':', 0, 0)) && job->step != "waiting"_L1) {
+            if (m_direct.placing()) // only a moment, and half a game is worse
+                return;
+            job->cancelled = true;
+            m_direct.stop();
+            finish(job, {});
+            return;
+        }
         job->cancelled = true;
         if (!job->process || job->process->state() == QProcess::NotRunning) {
             const bool first = m_jobs.first() == job;
@@ -1530,6 +1702,25 @@ void Stores::importFolder(const QString &id, const QString &chosen)
         return;
     if (g->source == "epic"_L1) {
         add(id, u"import"_s, { u"-y"_s, u"import"_s, g->sourceId, folder, u"--platform"_s, u"Windows"_s });
+        return;
+    }
+    if (g->direct()) {
+        const QStringList native = Direct::programs(folder, false, g->name);
+        const bool windows = native.isEmpty() || !detailsOf(*g).value("platforms"_L1).toArray().contains(u"linux"_s);
+        const bool taken = std::any_of(m_games->games().cbegin(), m_games->games().cend(), [&](const Game &o) { return o.id != id && o.path == folder; });
+        if (taken || !safeToDelete(folder) || (windows && Direct::programs(folder, true, g->name).isEmpty() && Direct::installerIn(folder).isEmpty())) {
+            emit failed(taken || !safeToDelete(folder) ? tr("%1 has to be a folder with only this game in it.").arg(folder) : tr("There's nothing to start in %1.").arg(folder));
+            return;
+        }
+        edit(id, [&](Game &game) {
+            game.path = folder;
+            game.platform = windows ? u"windows"_s : u"linux"_s;
+            game.version = game.newest = nothingYet;
+        });
+        scan();
+        umuId(id);
+        directUpdate(id, true);
+        emit message(tr("%1 is in your library").arg(m_games->find(id)->name));
         return;
     }
     QString error;
@@ -1733,12 +1924,94 @@ Stores::Launch Stores::gogLaunch(const Game &game, const QByteArray &manifest, c
     return l;
 }
 
+// ---- What to start in a game that's only files
+
+// Where an installer may have put it, when it chose the place itself
+static QString drive(const Game &g) { return Library::prefixOf(g) + "/drive_c"_L1; }
+
+QVariantList Stores::programs(const QString &id) const
+{
+    const Game *g = m_games->find(id);
+    if (!g || !g->direct() || !g->installed)
+        return {};
+    const bool windows = g->platform == "windows"_L1;
+    QStringList found = Direct::programs(g->path, windows, g->name);
+    const QString c = drive(*g);
+    if (windows)
+        for (const QString &part : { u"/Program Files"_s, u"/Program Files (x86)"_s, u"/Games"_s, u"/GOG Games"_s })
+            found << Direct::programs(c + part, true, g->name);
+    QVariantList out;
+    for (const QString &p : std::as_const(found))
+        out << QVariantMap{ { u"label"_s, shortened(p.startsWith(g->path + u'/') ? p.mid(g->path.size() + 1) : "C:"_L1 + p.mid(c.size()), 40) },
+                            { u"value"_s, p.startsWith(g->path + u'/') ? p.mid(g->path.size() + 1) : p } };
+    return out;
+}
+
+QString Stores::program(const QString &id) const
+{
+    const Game *g = m_games->find(id);
+    if (!g || !g->direct())
+        return {};
+    // Kept with its beginning cut off, so it still counts after a move
+    const QString chosen = detailsOf(*g).value("program"_L1).toString();
+    return chosen.isEmpty() || !QFileInfo(chosen.startsWith(u'/') ? chosen : g->path + u'/' + chosen).isFile() ? QString() : chosen;
+}
+
+void Stores::setProgram(const QString &id, const QString &value)
+{
+    edit(id, [&](Game &game) {
+        QJsonObject d = detailsOf(game);
+        d.insert(u"program"_s, value);
+        game.details = compact(d);
+    });
+}
+
+Stores::Launch Stores::directLaunch(const Game &g, QString *error) const
+{
+    Launch l;
+    const bool windows = g.platform == "windows"_L1;
+    if (windows)
+        l.env.insert(u"STORE"_s, g.source == "itch"_L1 ? u"itchio"_s : g.source);
+    QString chosen = program(g.id);
+    const QString installer = windows ? Direct::installerIn(g.path) : QString(), marker = Library::markerOf(g, u"setup"_s), key = "installer-"_L1 + g.version;
+    // An installer runs once, and again after an update. One next to a game that's there already
+    // is for something else.
+    const QByteArray before = readAll(marker);
+    if (!installer.isEmpty() && before != key.toUtf8() && (before.startsWith("installer-") || Direct::programs(g.path, true, g.name).isEmpty())) {
+        l.setup << Step{ Direct::installerCommand(installer, g.path), QFileInfo(installer).path() };
+        l.setupKey = key;
+        l.again = true;
+        return l;
+    }
+    if (chosen.isEmpty())
+        chosen = programs(g.id).value(0).toMap()[u"value"_s].toString();
+    if (chosen.isEmpty()) {
+        QFile::remove(marker); // so it opens again next time
+        *error = installer.isEmpty() ? tr("There's nothing in %1 that Pelihalli could start.").arg(g.path)
+                                     : tr("The installer didn't leave a game behind. Start it once more to run the installer again.");
+        return l;
+    }
+    const QString file = chosen.startsWith(u'/') ? chosen : g.path + u'/' + chosen;
+    l.workdir = QFileInfo(file).path();
+    l.command = file.endsWith(".jar"_L1, Qt::CaseInsensitive) ? QStringList{ u"java"_s, u"-jar"_s, file } : QStringList{ file };
+    l.setupKey = installer.isEmpty() ? QString() : key;
+    return l;
+}
+
 void Stores::prepare(const QString &id, const std::function<void(const Launch &, const QString &)> &done)
 {
     const Game *g = m_games->find(id);
     if (!g)
         return;
     const QString umu = detailsOf(*g).value("umu"_L1).toString();
+    if (g->direct()) {
+        QString error;
+        Launch l = directLaunch(*g, &error);
+        if (!umu.isEmpty())
+            l.env.insert(u"GAMEID"_s, umu);
+        done(l, error);
+        return;
+    }
     if (g->source == "gog"_L1) {
         QString error;
         const QString redist = dataFolder(u"gog/redist"_s);

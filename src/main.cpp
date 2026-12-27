@@ -98,7 +98,9 @@ int main(int argc, char *argv[])
                 const QPointF at(win->width() * 0.6, win->height() * 0.6);
                 QWheelEvent e(at, win->mapToGlobal(at), QPoint(0, 15 * n), QPoint(0, 120 * n), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
                 QCoreApplication::sendEvent(win, &e);
-            } else if (step.startsWith("shot:"_L1))
+            } else if (step.startsWith("size:"_L1))
+                win->resize(step.section(u':', 1, 1).toInt(), step.section(u':', 2, 2).toInt());
+            else if (step.startsWith("shot:"_L1))
                 win->grabWindow().save(step.mid(5));
             else
                 QMetaObject::invokeMethod(input, "press", Q_ARG(int, QKeySequence(step)[0].key()));

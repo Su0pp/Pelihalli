@@ -11,11 +11,22 @@ FocusScope {
     property int downloads: 0
     signal picked(int index)
     function focusCurrent() {
-        for (let i = 0; i < upper.children.length; ++i) {
-            const item = upper.children[i]
-            if (item.entry && item.entry.page === current) item.forceActiveFocus(Qt.TabFocusReason)
-        }
+        const item = itemOf(current)
+        if (item) item.forceActiveFocus(Qt.TabFocusReason)
     }
+    function itemOf(page) {
+        for (let i = 0; i < upper.children.length; ++i)
+            if (upper.children[i].entry && upper.children[i].entry.page === page) return upper.children[i]
+        return null
+    }
+    // In a low window the pages scroll, so the one that counts comes into view
+    function show(item) {
+        if (!item || item.parent !== upper) return
+        const edge = 16, y = item.y + upper.y, most = Math.max(0, view.contentHeight - view.height)
+        if (y - edge < view.contentY) view.contentY = Math.max(0, y - edge)
+        else if (y + item.height + edge > view.contentY + view.height) view.contentY = Math.min(most, y + item.height + edge - view.height)
+    }
+    onCurrentChanged: show(itemOf(current))
 
     width: 92
 
@@ -36,6 +47,7 @@ FocusScope {
         height: 56
         property bool navigable: true
         activeFocusOnTab: true
+        onActiveFocusChanged: if (activeFocus && Input.device !== "mouse") root.show(item)
         Keys.onReturnPressed: root.picked(entry.page)
         Keys.onEnterPressed: root.picked(entry.page)
         Keys.onSpacePressed: root.picked(entry.page)
@@ -82,17 +94,50 @@ FocusScope {
         }
     }
 
-    Column {
-        id: upper
-        anchors { top: logo.bottom; topMargin: 36; horizontalCenter: parent.horizontalCenter }
-        spacing: 14
-        Repeater {
-            model: root.items.filter(i => !i.bottom)
-            RailItem { entry: modelData }
+    Flickable {
+        id: view
+        anchors { top: logo.bottom; topMargin: 14; bottom: lower.top; bottomMargin: 8; left: parent.left; right: parent.right }
+        contentHeight: upper.implicitHeight + 2 * upper.y
+        clip: true
+        interactive: contentHeight > height
+        boundsBehavior: Flickable.StopAtBounds
+        onHeightChanged: Qt.callLater(() => root.show(root.itemOf(root.current)))
+        WheelScroll { flickable: view }
+        Behavior on contentY { enabled: !view.moving && Input.device !== "mouse"; NumberAnimation { duration: Theme.fast } }
+        Column {
+            id: upper
+            // The usual distance to the logo, unless that's what makes it scroll
+            y: view.height >= implicitHeight + 44 ? 22 : 6
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 14
+            Repeater {
+                model: root.items.filter(i => !i.bottom)
+                RailItem { entry: modelData }
+            }
         }
+    }
+    // Something more above or below
+    Rectangle {
+        anchors { left: view.left; right: view.right; top: view.top }
+        height: 24
+        visible: opacity > 0
+        opacity: view.contentY > 4 ? 1 : 0
+        gradient: Gradient { GradientStop { position: 0; color: Theme.bg } GradientStop { position: 1; color: Qt.alpha(Theme.bg, 0) } }
+        Rectangle { width: 40; height: 1; color: Theme.outline; anchors { top: parent.top; horizontalCenter: parent.horizontalCenter } }
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+    }
+    Rectangle {
+        anchors { left: view.left; right: view.right; bottom: view.bottom }
+        height: 24
+        visible: opacity > 0
+        opacity: view.contentHeight - view.height - view.contentY > 4 ? 1 : 0
+        gradient: Gradient { GradientStop { position: 0; color: Qt.alpha(Theme.bg, 0) } GradientStop { position: 1; color: Theme.bg } }
+        Rectangle { width: 40; height: 1; color: Theme.outline; anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter } }
+        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
     }
 
     Column {
+        id: lower
         anchors { bottom: parent.bottom; bottomMargin: Theme.edge; horizontalCenter: parent.horizontalCenter }
         spacing: 14
         Repeater {

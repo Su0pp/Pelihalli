@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.18.0 LANGUAGES CXX)
+project(pelihalli VERSION 0.19.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,6 +22,7 @@ set(core_sources
     src/gamemode.h src/gamemode.cpp
     src/extras.h src/extras.cpp
     src/compat.h src/compat.cpp
+    src/direct.h src/direct.cpp
     src/online.h src/online.cpp src/secrets.h
     src/stores.h src/stores.cpp
     src/saves.h src/saves.cpp

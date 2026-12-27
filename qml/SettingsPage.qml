@@ -79,6 +79,16 @@ Flickable {
 
         StoreCard { store: "epic"; accent: Theme.blue; lobes: 9; hoverLobes: 7; onSignIn: page.signIn(store) }
         StoreCard { store: "gog"; accent: Theme.purple; lobes: 6; hoverLobes: 9; onSignIn: page.signIn(store) }
+        StoreCard {
+            store: "itch"; accent: Theme.red; lobes: 7; hoverLobes: 9; onSignIn: page.signIn(store)
+            about: qsTr("Install, update and play them here. A free game you didn't buy shows up once it's in one of your collections on itch.io.")
+            before: qsTr("You make a key for Pelihalli on itch.io and paste it here. Pelihalli never sees your password.")
+        }
+        StoreCard {
+            store: "humble"; accent: Theme.orange; lobes: 8; hoverLobes: 6; onSignIn: page.signIn(store)
+            about: qsTr("The DRM-free ones for Linux and Windows. Keys for Steam and other stores are redeemed there, so they aren't listed.")
+            before: qsTr("Humble Bundle has no sign-in for other programs, so this uses the one in your browser. It takes a few more steps than the others.")
+        }
 
         Card {
             Layout.fillWidth: true

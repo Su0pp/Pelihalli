@@ -7,7 +7,7 @@ Item {
     property string view: "all"
     property string source: "" // "", "own", or any other source
     // The stores there are games from
-    readonly property var sources: ["steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own", "rom"].filter(s => Library.hasSource(s, Library.revision))
+    readonly property var sources: ["steam", "epic", "gog", "itch", "humble", "ea", "ubisoft", "battlenet", "own", "rom"].filter(s => Library.hasSource(s, Library.revision))
     readonly property var consoles: Library.consoles(Library.revision)
     // One collection instead of a view
     property string collection: ""
@@ -229,8 +229,8 @@ Item {
             visible: !empty.searching && (page.about || page.kind === "game" || page.view === "favorites")
             text: page.about ? (page.about.fixed ? qsTr("Set where you are with a game on its page or in its menu.") : page.about.auto ? qsTr("Games that fit its rule show up here by themselves.") : qsTr("Choose games for it above, or add one from its menu anywhere in the library."))
                 : page.view === "favorites" ? qsTr("Press Ctrl+D or X on a game to keep it here.")
-                : Library.steamFolder === "" ? qsTr("Steam wasn't found. Install it and its games show up here automatically. You can also sign in to Epic Games or GOG in Settings, or add a game of your own.")
-                : qsTr("Games you install in Steam show up here automatically. You can also sign in to Epic Games or GOG in Settings, or add your own.")
+                : Library.steamFolder === "" ? qsTr("Steam wasn't found. Install it and its games show up here automatically. You can also sign in to Epic Games, GOG, itch.io or Humble Bundle in Settings, or add a game of your own.")
+                : qsTr("Games you install in Steam show up here automatically. You can also sign in to Epic Games, GOG, itch.io or Humble Bundle in Settings, or add your own.")
             color: Theme.textMuted
             wrapMode: Text.Wrap
             lineHeight: 1.2

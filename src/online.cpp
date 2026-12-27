@@ -363,7 +363,7 @@ QJsonObject Online::storeInfo(const Game &g)
     const QJsonObject d = detailsOf(g);
     if (d.value("description"_L1).toString().isEmpty() && d.value("developers"_L1).toString().isEmpty())
         return {};
-    QJsonObject out{ { u"name"_s, g.name }, { u"source"_s, g.source == "epic"_L1 ? u"Epic Games"_s : u"GOG"_s } };
+    QJsonObject out{ { u"name"_s, g.name }, { u"source"_s, Stores::nameOf(g.source) } };
     for (const QString &k : { u"description"_s, u"developers"_s, u"publishers"_s, u"genres"_s, u"released"_s })
         out.insert(k, d.value(k));
     return out;
@@ -803,9 +803,10 @@ void Online::missingPictures(const QString &id, const QString &appId, const QStr
     if (need.isEmpty())
         return;
     // The store's own cover fits best. For the rest Steam goes first, as its backgrounds have
-    // no title on them.
-    if (const QString own = storePicture(*g, u"cover"_s); need.contains(u"cover"_s) && !own.isEmpty()) {
-        download(id, u"cover"_s, own, false);
+    // no title on them. itch.io's are wide, so they get a frame, and Steam's is better there too.
+    const bool wide = g->source == "itch"_L1;
+    if (const QString own = storePicture(*g, u"cover"_s); need.contains(u"cover"_s) && !own.isEmpty() && (!wide || appId.isEmpty())) {
+        download(id, u"cover"_s, own, false, wide);
         need.removeOne(u"cover"_s);
     }
     if (appId.isEmpty()) {
@@ -819,16 +820,17 @@ void Online::missingPictures(const QString &id, const QString &appId, const QStr
     }
     if (need.isEmpty())
         return;
-    assets({ appId }, [this, id, appId, need](const auto &found) {
+    assets({ appId }, [this, id, appId, need, wide](const auto &found) {
         for (const QString &kind : need) {
             QString url = found.value(appId).value(kind);
+            const bool frame = wide && url.isEmpty() && kind == "cover"_L1;
             if (const Game *game = m_games->find(id); url.isEmpty() && game)
                 url = storePicture(*game, kind);
             // The store doesn't list logos; older games have theirs at a fixed address
             if (url.isEmpty() && kind == "logo"_L1 && !hasGridKey())
                 url = address(u"cdn"_s, "steam/apps/"_L1 + appId + "/logo.png"_L1);
             if (!url.isEmpty())
-                download(id, kind, url, false);
+                download(id, kind, url, false, frame);
             else if (hasGridKey())
                 firstFromGrid(id, kind);
         }
@@ -1062,7 +1064,7 @@ void Online::searchPictures(const QString &id, const QString &kind, bool more)
     const bool official = g && g->gridId.isEmpty() && !more;
     const QString app = official ? steamIdOf(id) : QString();
     if (const QString own = official ? storePicture(*g, kind) : QString(); !own.isEmpty())
-        m_pictures[u"list"_s] = QVariantList{ QVariantMap{ { u"url"_s, own }, { u"thumb"_s, own }, { u"about"_s, g->fromLauncher() ? Launchers::nameOf(g->source) : g->source == "epic"_L1 ? u"Epic Games"_s : u"GOG"_s } } };
+        m_pictures[u"list"_s] = QVariantList{ QVariantMap{ { u"url"_s, own }, { u"thumb"_s, own }, { u"about"_s, g->fromLauncher() ? Launchers::nameOf(g->source) : Stores::nameOf(g->source) } } };
     if (!app.isEmpty())
         ++*waiting;
     if (hasGridKey())

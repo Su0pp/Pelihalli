@@ -17,7 +17,7 @@ Rectangle {
         return all.find(e => e.id === game.proton) ?? all.find(e => e.id === wanted) ?? null
     }
     readonly property bool steam: game.source === "steam"
-    readonly property bool fromStore: game.source === "epic" || game.source === "gog"
+    readonly property bool fromStore: Theme.isStore(game.source)
     // The same game from other stores, with this one among them
     readonly property var copies: game.copies ?? []
     readonly property var compat: gameId === "" ? ({}) : Library.compat.info(gameId, Library.compat.revision + Library.online.revision)

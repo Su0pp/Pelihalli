@@ -9,8 +9,8 @@
   Built with C++, Qt&nbsp;6 and QML.
 </p>
 
-Pelihalli (Finnish for *arcade*) shows your games from Steam, Epic Games and GOG, and games
-you add yourself, in one library. It installs and starts them and keeps track of how long you've
+Pelihalli (Finnish for *arcade*) shows your games from Steam, Epic Games, GOG, itch.io and Humble
+Bundle, and games you add yourself, in one library. It installs and starts them and keeps track of how long you've
 played. Every menu works with a
 controller, a keyboard or a mouse.
 
@@ -29,7 +29,7 @@ controller, a keyboard or a mouse.
 - Steam games you own but haven't installed, with your own Steam Web API key
 - Your own games: programs, scripts, AppImages and Windows `.exe` files
 - Games for consoles, from folders you choose, each started in its emulator
-- Your Epic Games and GOG games
+- Your games from Epic Games, GOG, itch.io and Humble Bundle
 - Games from the EA app, Ubisoft Connect and Battle.net, run through those with Proton
 - Games already installed with Epic's own launcher for Linux, Heroic, Legendary, Rare, Lutris or
   Bottles, used where they are
@@ -45,7 +45,7 @@ controller, a keyboard or a mouse.
 - Copies of saves after playing, with the last few of each game to go back to
 - Stats of what you played by day, week, month and year, and a year in review that can be saved as a picture
 - What games, their Proton folders, mods and backups take up on each drive, what removed games left behind, and
-  moving Epic and GOG games to another folder or drive
+  moving games from the stores to another folder or drive
 
 **Achievements**
 - Steam, Epic Games, GOG and RPCS3's trophies, and RetroAchievements for other consoles
@@ -80,6 +80,12 @@ controller, a keyboard or a mouse.
 - The Linux version of GOG games that have one, or the Windows version with Proton
 - Launch options and a Proton version for each game
 - Cloud saves for Windows versions, before a game starts and after it closes
+
+**itch.io and Humble Bundle**
+- The games you own there, without a launcher: Pelihalli downloads the file, unpacks it and finds what to start
+- Choose between the files there are, such as another version or a demo, and which program in it Play starts
+- Updates that take out what's no longer part of the game and leave what the game wrote itself
+- Installers for Linux are unpacked, and the ones for Windows run with Proton before the first start
 
 **Downloads**
 - What's downloading now, with its progress, network speed, highest speed and disk usage
@@ -134,7 +140,7 @@ controller, a keyboard or a mouse.
   Controls, Quick Dialogs, Quick Effects, Quick Layouts, Quick Shapes)
 - SDL 3
 - `tar` with xz support, for unpacking Proton
-- `bsdtar` (from libarchive), for unpacking mods. Arch Linux always has it; elsewhere `unzip` does for zip files
+- `bsdtar` (from libarchive), for unpacking mods and games from itch.io and Humble Bundle. Arch Linux always has it; elsewhere `unzip` does for zip files
 - CMake 3.21 or newer and a C++20 compiler
 
 Optional, at run time:
@@ -334,7 +340,7 @@ something too. *As a picture…* saves it in your *Pictures* folder.
 The *Storage* page measures what's on each drive: games, their Proton folders, mods, save backups, Proton versions
 and shaders. Choose a game to open its folder, uninstall it, or move it.
 
-- **Moving** works for games from Epic Games and GOG. The game is copied first, and the old folder only goes once
+- **Moving** works for games from Epic Games, GOG, itch.io and Humble Bundle. The game is copied first, and the old folder only goes once
   everything is in the new place. Stopping it leaves the game where it was. Steam, EA, Ubisoft Connect and Battle.net
   move their own games. If a game is also in Heroic's list, Heroic still looks for it in the old folder.
 - **Left behind** lists what belongs to no installed game: Proton folders, shaders, mods, and folders among Steam's
@@ -456,6 +462,35 @@ What isn't supported yet:
   installed
 - Unlocking achievements in GOG games, GOG Galaxy's multiplayer, and the Epic overlay
 
+### itch.io and Humble Bundle
+
+Both only give out files, so nothing else has to be fetched to talk to them. A game's file is downloaded into
+the game's own folder, checked, unpacked and deleted again. Files with an installer:
+
+- For Linux (MojoSetup and Makeself, `.sh`, `.run` and `.deb`): the files are taken out of it, without the rest of
+  what the installer does, such as making menu entries.
+- For Windows: it runs with Proton when you start the game for the first time, and again after an update. The usual
+  kinds (Inno Setup, NSIS, `.msi`) install into the game's folder without asking anything, licence texts included.
+  Others open a window; the folder they suggest is fine.
+
+If Play starts the wrong thing, choose another program under *Launch options…*.
+
+**itch.io** is asked with a key that you make on its site, under *Settings → API keys*. Games you bought or claimed
+are listed. A free game you only downloaded isn't yours as far as itch.io knows: add it to one of your collections
+there and it's listed too. Paid games in a collection aren't. Games for the browser and files kept on
+other sites can't be installed.
+
+**Humble Bundle** has nothing for other programs. In November 2026 it took down what they used until then, so
+Pelihalli reads the pages of your library, with the sign-in of your browser. How to do that was worked out by
+[humble-cli](https://github.com/smbl64/humble-cli) (MIT licence). Mind that:
+
+- It can stop working any day, until Pelihalli is brought up to date.
+- The sign-in lasts as long as your browser's. When it has ended, sign in again in the browser and in Settings.
+- Only games with files for Linux or Windows are listed. Keys for Steam and others are redeemed there.
+- What you bought is listed at every start, and each purchase is looked into once and then every month, or with *Refresh*.
+- Humble's `robots.txt` asks automated programs to stay out of the pages for accounts, which these are. Pelihalli only reads
+  your own library, a few pages at a time, but it's your choice whether to use it.
+
 ### Games from other launchers
 
 *Look for games* in Settings, under Library, lists what's installed with Epic's new launcher, Heroic,
@@ -535,6 +570,7 @@ All of them are free and are added in Settings.
 | `~/.config/pelihalli/retroachievements` | Your name and key there, readable only by you |
 | `~/.config/pelihalli/mod-io` | Your address and key there, readable only by you |
 | `~/.config/pelihalli/epic/`, `gog/` | Your sign-in and what's installed, readable only by you |
+| `~/.config/pelihalli/itch/`, `humble/` | Your key for itch.io and your sign-in at Humble Bundle, readable only by you |
 | `~/.config/pelihalli/controllers.txt` | Controllers you've set up, as SDL mappings |
 | `~/.local/share/pelihalli/library.db` | Library and playtime |
 | `~/.local/share/pelihalli/achievements/` | Achievements of each game |
@@ -548,6 +584,8 @@ All of them are free and are added in Settings.
 | `~/.local/share/applications/pelihalli-*.desktop` | Games in the app menu |
 | `~/.local/share/pelihalli/tools/` | Legendary and gogdl |
 | `~/.local/share/pelihalli/gog/` | What GOG games need for their first start, such as Visual C++ |
+| `~/.local/share/pelihalli/humble.json` | Which games are in which of your purchases at Humble Bundle |
+| `.pelihalli-files.json` in a game's folder | What was put there, for games from itch.io and Humble Bundle |
 | `~/.cache/pelihalli/covers/` | Names of the covers RetroArch has for each console |
 | `~/.cache/pelihalli/save-places.tsv` | Where games keep their saves |
 | `~/.cache/pelihalli/installers/` | Installers of the EA app, Ubisoft Connect and Battle.net |
@@ -564,6 +602,10 @@ Proton folder (`steamapps/compatdata`), with the old file kept as `user.reg.befo
   controller into a mouse and keyboard. Turn off its desktop layout in Steam's controller settings.
 - **An Epic or GOG game doesn't start:** try another Proton version (*Proton and Windows…* in its
   menu), then *Check files*. Its logs (above) say more.
+- **A game from Humble Bundle isn't listed:** choose *Refresh* in Settings. If nothing can be installed, a message says what
+  Humble lists for you instead, such as a key for Steam.
+- **A game from Humble Bundle can't be downloaded:** download it on Humble's site, unpack it into a folder of its own,
+  and choose *It's already on this computer…* in its *Install* window.
 - **Saves weren't synced:** *Cloud saves…* in the game's menu says why. The game starts with the
   saves on this computer, and it's tried again next time.
 - **The EA app, Ubisoft Connect or Battle.net doesn't open, or stays empty:** choose another Proton version
@@ -609,7 +651,11 @@ code for it. GameBanana and mod.io only hear of a game, by its name, when you op
 asked for the names of Workshop items.
 
 Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and
-saves, with your account. For an installed game, its number at the store is sent to umu-launcher's public list
+saves, with your account. itch.io gets the key you made there. Humble Bundle gets the sign-in copied from your
+browser, which stands for your whole account there, so treat it like a password: only the sign-in itself is kept
+of what you copied, it's sent to humblebundle.com alone and not to where the files are, and it's cleared from the clipboard.
+Signing out in Pelihalli deletes both from this computer. To make them worthless as well, delete the key on itch.io, or
+sign out at Humble Bundle in your browser. For an installed game, its number or name at the store is sent to umu-launcher's public list
 of game fixes. Setting up the EA app, Ubisoft Connect or Battle.net downloads its installer from EA,
 Ubisoft or Blizzard. *My games* asks EA for your games with a pass that you copy from EA's site; it's used
 once, not saved, and cleared from the clipboard. Battle.net's list is copied from its site as it is.
@@ -625,6 +671,7 @@ src/          C++
   proton      Proton versions: finding, downloading, removing
   online      info and artwork: Steam's store, SteamGridDB, IGDB
   stores      Epic Games and GOG, through Legendary and gogdl
+  direct      itch.io and Humble Bundle: files, unpacking, what to start
   saves       cloud saves: which side is newer, copies, asking
   launchers   the EA app, Ubisoft Connect and Battle.net: setting up, reading what they have
   importer    finding games other launchers have installed
@@ -662,5 +709,5 @@ the implied warranty of merchantability or fitness for a particular purpose. See
 
 The icons in `qml/Icons.qml` come from [Material Design Icons](https://pictogrammers.com/library/mdi/)
 by Pictogrammers, under the Apache License 2.0, and the Epic Games one from
-[Simple Icons](https://simpleicons.org) (CC0), as do those of EA, Ubisoft and Battle.net. Pelihalli isn't
-affiliated with Valve, Epic Games, GOG, EA, Ubisoft, Blizzard, SteamGridDB or IGDB.
+[Simple Icons](https://simpleicons.org) (CC0), as do those of itch.io, Humble Bundle, EA, Ubisoft and Battle.net. Pelihalli isn't
+affiliated with Valve, Epic Games, GOG, itch.io, Humble Bundle, EA, Ubisoft, Blizzard, SteamGridDB or IGDB.

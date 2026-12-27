@@ -21,7 +21,7 @@ Flickable {
     readonly property var modded: Library.mods.updates(Library.mods.revision)
     readonly property var unfinished: Library.unfinished(Library.revision).filter(id => !stores.jobs[id])
 
-    readonly property string about: !job ? "" : ({ install: qsTr("Installing"), update: qsTr("Updating"), repair: qsTr("Checking files"), uninstall: qsTr("Uninstalling"), "import": qsTr("Looking at the files") })[job.action] + qsTr(", from %1").arg(Theme.sourceName(game.source))
+    readonly property string about: !job ? "" : ({ install: qsTr("Installing"), update: qsTr("Updating"), repair: Theme.isDirect(game.source) ? qsTr("Downloading again") : qsTr("Checking files"), uninstall: qsTr("Uninstalling"), "import": qsTr("Looking at the files") })[job.action] + qsTr(", from %1").arg(Theme.sourceName(game.source))
 
     function size(bytes) { return Qt.locale().formattedDataSize(bytes, 1) }
     function speed(bytes) { return bytes > 0 ? qsTr("%1/s").arg(size(bytes)) : "–" }
@@ -232,7 +232,7 @@ Flickable {
             visible: !page.job
             Layout.fillWidth: true
             title: qsTr("Nothing is downloading")
-            subtitle: qsTr("Games you install from Epic Games and GOG show up here. Steam has its own downloads page.")
+            subtitle: qsTr("Games you install from Epic Games, GOG, itch.io and Humble Bundle show up here. Steam has its own downloads page.")
             icon: Icons.downloads
             accent: Theme.blue
             lobes: 8; hoverLobes: 10

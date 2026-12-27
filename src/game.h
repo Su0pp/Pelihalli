@@ -4,12 +4,13 @@
 #include <QString>
 
 // One entry in the library. `id` is "steam:<appid>", "epic:<app name>", "gog:<product id>",
+// "itch:<number>", "humble:<name>",
 // "ea|ubisoft|battlenet:<its id there>" (with "launcher" for the launcher itself), "own:<uuid>" or
 // "rom:<hash>" for a game in one of the folders for emulators.
 struct Game
 {
     QString id;
-    QString source;      // "steam", "epic", "gog", "ea", "ubisoft", "battlenet", "own" or "rom"
+    QString source;      // "steam", "epic", "gog", "itch", "humble", "ea", "ubisoft", "battlenet", "own" or "rom"
     QString sourceId;    // the id its store uses
     QString name;
     QString kind = QStringLiteral("game"); // "game", "soundtrack" or "tool"
@@ -47,7 +48,8 @@ struct Game
     bool favorite = false;
     bool hidden = false;
 
-    bool fromStore() const { return source == QLatin1String("epic") || source == QLatin1String("gog"); }
+    bool direct() const { return source == QLatin1String("itch") || source == QLatin1String("humble"); } // plain files, see direct.h
+    bool fromStore() const { return source == QLatin1String("epic") || source == QLatin1String("gog") || direct(); }
     // Games that run through the EA app, Ubisoft Connect or Battle.net, and those programs themselves
     bool fromLauncher() const { return source == QLatin1String("ea") || source == QLatin1String("ubisoft") || source == QLatin1String("battlenet"); }
     bool isLauncher() const { return fromLauncher() && sourceId == QLatin1String("launcher"); }

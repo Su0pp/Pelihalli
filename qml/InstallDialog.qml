@@ -1,6 +1,6 @@
 import QtQuick
 
-// Where and how to install a game from Epic Games or GOG.
+// Where and how to install a game from a store.
 Dialog {
     id: root
     property string gameId
@@ -8,6 +8,7 @@ Dialog {
     property string platform: "windows"
     property bool dlc: true
     readonly property var game: Library.get(gameId)
+    readonly property bool files: Theme.isDirect(game.source ?? "")
     readonly property var offer: Library.stores.offer.id === gameId ? Library.stores.offer : ({ state: "loading" })
     readonly property bool ready: offer.state === "ready"
     readonly property var extras: ready ? offer.dlc ?? [] : []
@@ -71,7 +72,7 @@ Dialog {
         width: parent.width
         spacing: 6
         visible: root.languages.length > 1
-        Label { text: qsTr("Language") }
+        Label { text: root.files ? qsTr("Download") : qsTr("Language") }
         Picker { options: root.languages; current: root.offer.language; onPicked: v => Library.stores.ask(root.gameId, root.platform, v) }
     }
     Row {
@@ -89,6 +90,7 @@ Dialog {
         width: parent.width
         text: root.offer.state === "failed" ? root.offer.error
             : !root.ready ? qsTr("Asking %1 how big it is…").arg(Theme.sourceName(root.game.source))
+            : root.files ? (root.offer.download > 0 ? qsTr("Downloads %1. Unpacked it takes more, usually up to twice as much.").arg(root.size(root.offer.download)) : qsTr("%1 doesn't say how big it is.").arg(Theme.sourceName(root.game.source)))
             : qsTr("Downloads %1 and takes %2.").arg(root.size(root.offer.download)).arg(root.size(root.offer.disk)) + (root.extras.length && root.dlc ? " " + qsTr("DLC comes on top.") : "")
         color: root.offer.state === "failed" ? Theme.yellow : Theme.text
         wrapMode: Text.Wrap

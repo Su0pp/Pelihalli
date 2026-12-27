@@ -148,7 +148,7 @@ const QStringList *GameModel::group(const QString &id) const
 
 QStringList GameModel::copies(const QString &id) const
 {
-    static const QStringList order{ u"steam"_s, u"gog"_s, u"epic"_s, u"ea"_s, u"ubisoft"_s, u"battlenet"_s, u"own"_s, u"rom"_s };
+    static const QStringList order{ u"steam"_s, u"gog"_s, u"epic"_s, u"itch"_s, u"humble"_s, u"ea"_s, u"ubisoft"_s, u"battlenet"_s, u"own"_s, u"rom"_s };
     const QStringList *ids = group(id);
     if (!ids)
         return { id };
@@ -1043,8 +1043,8 @@ void Library::rescan()
             me->scanLaunchers();
             if (first) {
                 me->fetchOwned(true);
-                me->m_stores.refresh(u"epic"_s, true);
-                me->m_stores.refresh(u"gog"_s, true);
+                for (const QString &store : { u"epic"_s, u"gog"_s, u"itch"_s, u"humble"_s })
+                    me->m_stores.refresh(store, true);
             }
             me->m_online.fillIn();
             if (std::exchange(me->m_scanAgain, false))
@@ -1406,6 +1406,22 @@ void Library::setUp(const QString &id, const QString &token, const Stores::Launc
         connect(p, &QProcess::finished, this, then);
         connect(p, &QProcess::errorOccurred, this, [then](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) then(); });
         p->start();
+        return;
+    }
+
+    // The game is only there now
+    if (launch.again) {
+        m_stores.prepare(id, [this, id, token](const Stores::Launch &fresh, const QString &error) {
+            if (m_preparing.value(id) != token)
+                return;
+            if (error.isEmpty() && !fresh.again) {
+                setUp(id, token, fresh, 0);
+                return;
+            }
+            stopPreparing(id);
+            if (const Game *game = m_model.find(id))
+                emit failed(game->name + ": "_L1 + (error.isEmpty() ? tr("Its installer couldn't be run.") : error));
+        });
         return;
     }
 
@@ -2088,7 +2104,7 @@ QVariantList Library::findInstalled()
             if ((g && g->installed) || seen.contains(id))
                 continue;
             seen.insert(id);
-            const QString store = f.source == "epic"_L1 ? u"Epic Games"_s : u"GOG"_s;
+            const QString store = Stores::nameOf(f.source);
             if (!problem.isEmpty())
                 ; // nothing else matters
             else if (!g || g->absent)

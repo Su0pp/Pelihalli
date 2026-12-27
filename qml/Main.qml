@@ -45,7 +45,7 @@ Window {
     function openReview(on) { reviewing = on; other.reset(); if (!Nav.first(other)) rail.focusCurrent() }
     // What can be done about the space a game takes
     function openSpace(id, item) {
-        const g = Library.get(id), store = g.source === "epic" || g.source === "gog", busy = !!g.state || !!Library.stores.jobs[id]
+        const g = Library.get(id), store = Theme.isStore(g.source), busy = !!g.state || !!Library.stores.jobs[id]
         spaceMenu.gameId = id
         spaceMenu.items = [{ text: qsTr("Open its page"), icon: Icons.controller, action: "page" }, { text: qsTr("Open folder"), icon: Icons.folder, action: "folder" }].concat(
             Library.storage.moving[id] ? [{ text: qsTr("Stop moving"), icon: Icons.stop, action: "stop" }]
@@ -229,7 +229,7 @@ Window {
 
     function play(id) {
         const g = Library.get(id)
-        if (!g.installed && (g.source === "epic" || g.source === "gog")) {
+        if (!g.installed && Theme.isStore(g.source)) {
             present()
             if (g.partial) Library.stores.resume(id)
             else installDialog.ask(id)
@@ -277,7 +277,7 @@ Window {
         confirm.icon = Icons.trash
         confirm.accent = Theme.red
         confirm.ask(g.installed ? qsTr("Uninstall %1?").arg(g.name) : qsTr("Delete the download of %1?").arg(g.name),
-                    (g.source === "gog" || !g.installed ? qsTr("The folder %1 is deleted with everything in it.").arg(g.path) : qsTr("Its files in %1 are deleted.").arg(g.path))
+                    (g.source !== "epic" || !g.installed ? qsTr("The folder %1 is deleted with everything in it.").arg(g.path) : qsTr("Its files in %1 are deleted.").arg(g.path))
                     + (g.installed && g.windows ? " " + qsTr("Its Windows folder stays, where most games keep their saves.") : "") + " " + qsTr("The game stays in your library."),
                     g.installed ? qsTr("Uninstall") : qsTr("Delete"), () => Library.stores.uninstall(id))
     }
@@ -301,7 +301,7 @@ Window {
     }
     function openMenu(id, item, x, y) {
         const g = Library.get(id)
-        const own = g.source === "own", store = g.source === "epic" || g.source === "gog", through = Theme.isLauncher(g.source)
+        const own = g.source === "own", store = Theme.isStore(g.source), through = Theme.isLauncher(g.source)
         const emulator = g.emulated ? [{ text: qsTr("Emulator…"), icon: Icons.chip, action: "emulator" }] : []
         const job = Library.stores.jobs[id], idle = !g.state && !job
         menu.gameId = id
@@ -324,7 +324,7 @@ Window {
                         Library.saves.state(id).supported && g.installed ? [{ text: qsTr("Cloud saves…"), icon: Icons.cloud, action: "saves" }] : [], [
                         { text: qsTr("Find the game…"), icon: Icons.search, action: "match" }]),
                         g.update ? [{ text: qsTr("Update"), icon: Icons.update, action: "update", enabled: idle }] : [],
-                        g.installed ? [{ text: qsTr("Check files"), icon: Icons.wrench, action: "repair", enabled: idle }, { separator: true },
+                        g.installed ? [{ text: Theme.isDirect(g.source) ? qsTr("Download again") : qsTr("Check files"), icon: Icons.wrench, action: "repair", enabled: idle }, { separator: true },
                                        { text: qsTr("Uninstall"), icon: Icons.trash, action: "uninstall", danger: true, enabled: idle }] : [],
                         g.partial ? [{ separator: true }, { text: qsTr("Delete the download"), icon: Icons.trash, action: "uninstall", danger: true, enabled: idle }] : [])
                      : g.launcher ? [
