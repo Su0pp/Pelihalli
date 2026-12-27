@@ -943,8 +943,8 @@ last: 'wrapped
             out.sort();
             return out;
         };
-        QCOMPARE(names(u"/gba"_s, u"gba"_s), (QStringList{ u"gba:Golden Sun (Spain)"_s, u"gba:Golden Sun (USA)"_s, u"gba:The Minish Cap"_s, u"gbc:Tetris DX"_s }));
-        QCOMPARE(names(u"/PlayStation"_s, u"psx"_s), (QStringList{ u"psx:Chrono"_s, u"psx:Riven"_s }));
+        QCOMPARE(names(u"/gba"_s, u"gba"_s), (QStringList{ u"gba:Golden Sun"_s, u"gba:Golden Sun"_s, u"gba:The Minish Cap"_s, u"gbc:Tetris DX"_s }));
+        QCOMPARE(names(u"/PlayStation"_s, u"psx"_s), (QStringList{ u"psx:Chrono"_s, u"psx:Riven"_s, u"psx:Riven"_s }));
         QCOMPARE(names(u"/switch"_s, u"switch"_s), (QStringList{ u"switch:Harbour"_s, u"switch:Lantern"_s }));
 
         // GameCube and Wii are told apart by the disc
@@ -975,7 +975,7 @@ last: 'wrapped
         QStringList seen;
         for (const QVariant &v : Emulators::look(roms))
             seen << v.toMap()[u"console"_s].toString() + v.toMap()[u"count"_s].toString();
-        QCOMPARE(seen, (QStringList{ u"psx2"_s, u"gc2"_s, u"gba4"_s, u"ps31"_s, u"switch2"_s }));
+        QCOMPARE(seen, (QStringList{ u"psx3"_s, u"gc2"_s, u"gba4"_s, u"ps31"_s, u"switch2"_s }));
         write(dir.path() + "/misc/a.nds"_L1, "x");
         QCOMPARE(Emulators::look(dir.path() + "/misc"_L1).first().toMap()[u"console"_s].toString(), u"nds"_s);
         QCOMPARE(Emulators::look(roms + "/notes"_L1).first().toMap()[u"console"_s].toString(), QString());
@@ -1028,7 +1028,7 @@ last: 'wrapped
             for (const QVariant &v : e.suggestions())
                 offered << v.toMap()[u"path"_s].toString().mid(dir.path().size()) + u'|' + v.toMap()[u"console"_s].toString() + v.toMap()[u"count"_s].toString();
             offered.sort();
-            QCOMPARE(offered, (QStringList{ u"/Games/PlayStation|psx2"_s, u"/Games/dolphin|gc2"_s, u"/Games/gba|gba4"_s, u"/Games/ps3|ps31"_s, u"/Games/switch|switch2"_s, u"/Shared|several3"_s, u"/misc2|nds1"_s }));
+            QCOMPARE(offered, (QStringList{ u"/Games/PlayStation|psx3"_s, u"/Games/dolphin|gc2"_s, u"/Games/gba|gba4"_s, u"/Games/ps3|ps31"_s, u"/Games/switch|switch2"_s, u"/Shared|several3"_s, u"/misc2|nds1"_s }));
             QVERIFY(e.report().contains("/misc2"_L1));
             // As it is on some computers: nothing in Dolphin's own list, its folder next to another's
             write(var + "org.DolphinEmu.dolphin-emu/config/dolphin-emu/Dolphin.ini"_L1, "[General]\nRecursiveISOPaths = False\n");
@@ -1141,7 +1141,7 @@ last: 'wrapped
             GameFilter f;
             f.setSourceModel(lib.games());
             f.setSource(u"rom"_s);
-            QCOMPARE(f.count(), 4);
+            QCOMPARE(f.count(), 3); // two regions of one game are one
             f.setSource(u"rom:gbc"_s);
             QCOMPARE(f.count(), 1);
             lib.setFavorite(id, true);
@@ -1169,6 +1169,161 @@ last: 'wrapped
             lib.emulators()->remove(roms + "/handheld"_L1);
             QTRY_VERIFY(!lib.get(id)[u"installed"_s].toBool());
         }
+    }
+
+    void moreEmulators()
+    {
+        QTemporaryDir dir;
+        const QString roms = dir.path() + "/Games"_L1, var = QDir::homePath() + "/.var/app/"_L1, flatpaks = dir.path() + "/flatpak"_L1;
+        const auto le = [](quint32 v, int n) { QByteArray b; for (int i = 0; i < n; ++i) b += char(v >> (8 * i)); return b; };
+        const auto sfo = [&](const QList<std::pair<QByteArray, QByteArray>> &all) {
+            QByteArray index, keys, values;
+            for (const auto &[k, v] : all) {
+                index += le(quint32(keys.size()), 2) + le(0x0204, 2) + le(quint32(v.size() + 1), 4) + le(quint32(v.size() + 1), 4) + le(quint32(values.size()), 4);
+                keys += k + '\0';
+                values += v + '\0';
+            }
+            return QByteArray("\0PSF\1\1\0\0", 8) + le(quint32(20 + index.size()), 4) + le(quint32(20 + index.size() + keys.size()), 4) + le(quint32(all.size()), 4) + index + keys + values;
+        };
+        // PlayStation 4: folders, with an update next to the game
+        for (const auto &[at, about] : { std::pair("CUSA00001", sfo({ { "CATEGORY", "gd" }, { "TITLE", "Moth Season" }, { "TITLE_ID", "CUSA00001" } })),
+                                         std::pair("CUSA00001-UPDATE", sfo({ { "CATEGORY", "gp" }, { "TITLE", "Moth Season" }, { "TITLE_ID", "CUSA00001" } })) }) {
+            write(roms + "/PS4/"_L1 + QLatin1String(at) + "/eboot.bin"_L1, "x");
+            write(roms + "/PS4/"_L1 + QLatin1String(at) + "/sce_sys/param.sfo"_L1, about);
+        }
+        // The Vita's, as installed in Vita3K
+        const QString vita = dir.path() + "/v/ux0/app"_L1;
+        write(vita + "/PCSB00001/eboot.bin"_L1, "x");
+        write(vita + "/PCSB00001/sce_sys/param.sfo"_L1, sfo({ { "CATEGORY", "gd" }, { "TITLE", "Tide" }, { "TITLE_ID", "PCSB00001" } }));
+        // Wii U: unpacked with an update, and as one file
+        const auto meta = [](const QByteArray &id) { return "<menu><title_id type=\"hexBinary\">" + id + "</title_id><longname_en type=\"string\">Ink &amp; Paper\nThe Game</longname_en></menu>"; };
+        write(roms + "/WiiU/Ink/code/ink.rpx"_L1, "x");
+        write(roms + "/WiiU/Ink/meta/meta.xml"_L1, meta("0005000010101010"));
+        write(roms + "/WiiU/Ink (Update)/code/ink.rpx"_L1, "x");
+        write(roms + "/WiiU/Ink (Update)/meta/meta.xml"_L1, meta("0005000E10101010"));
+        write(roms + "/WiiU/Kart (USA).wua"_L1, "x");
+        // Xbox discs, the 360's not among them
+        const auto xbox = [&](const QByteArray &program) {
+            QByteArray d(0x11000, 0);
+            d.replace(0x10000, 28, "MICROSOFT*XBOX*MEDIA" + le(33, 4) + le(2048, 4));
+            d.replace(33 * 2048, program.size(), program);
+            return d;
+        };
+        write(roms + "/Loose/Ferry.xiso.iso"_L1, xbox("Default.xbe"));
+        write(roms + "/Loose/Other.iso"_L1, xbox("default.xex"));
+        write(roms + "/Xbox 360/Third.iso"_L1, "x");
+        // ScummVM's own list, one of them gone
+        const QString scumm = QDir::homePath() + "/.config/scummvm"_L1;
+        write(dir.path() + "/adventures/island/data.000"_L1, "x");
+        write(scumm + "/scummvm.ini"_L1, "[scummvm]\nlastselectedgame=island\n\n[island]\ndescription=Salt Island (CD/DOS/English)\npath=" + dir.path().toUtf8() + "/adventures/island\nengineid=scumm\ngameid=island\n\n[gone]\ndescription=Gone\npath=/not/there\ngameid=gone\n");
+
+        const auto found = [&](const QString &folder, const QString &console) {
+            QStringList out;
+            for (const Game &g : Emulators::gamesIn({ folder, console }))
+                out << g.platform + u':' + g.name + u'|' + g.path.section(u'/', -2);
+            out.sort();
+            return out;
+        };
+        QCOMPARE(found(roms, u"several"_s), (QStringList{ u"ps4:Moth Season|CUSA00001/eboot.bin"_s, u"wiiu:Ink & Paper The Game|code/ink.rpx"_s, u"wiiu:Kart|WiiU/Kart (USA).wua"_s, u"xbox:Ferry|Loose/Ferry.xiso.iso"_s }));
+        QCOMPARE(found(roms + "/WiiU"_L1, u"wiiu"_s).size(), 2);
+        QCOMPARE(found(vita, u"vita"_s), QStringList{ u"vita:Tide|PCSB00001/eboot.bin"_s });
+        QCOMPARE(found(scumm, u"scummvm"_s), QStringList{ u"scummvm:Salt Island|island/island.scummvm"_s });
+        QStringList rows;
+        for (const QVariant &v : Emulators::look(roms))
+            rows << v.toMap()[u"path"_s].toString().mid(roms.size()) + u'|' + v.toMap()[u"console"_s].toString() + v.toMap()[u"count"_s].toString();
+        QVERIFY2(rows.contains(u"/PS4|ps41"_s) && rows.contains(u"/WiiU|wiiu2"_s), qPrintable(rows.join(u' ')));
+
+        // Versions of one game
+        const auto rom = [](const QString &path) { Game g; g.source = u"rom"_s; g.platform = u"psx"_s; g.path = path; g.name = Emulators::cleanName(path); return g; };
+        const Game d1 = rom(u"/x/Riven (Europe) (En,Fr) (Disc 1) (Rev 1).chd"_s), d2 = rom(u"/x/Riven (Europe) (En,Fr) (Disc 2).chd"_s), us = rom(u"/x/Riven (USA) (Disc 1).chd"_s), beta = rom(u"/x/Riven (Europe) (Beta).chd"_s);
+        QCOMPARE(Emulators::setOf(d1), Emulators::setOf(us));
+        QCOMPARE(Emulators::tags(d1), (QStringList{ u"Europe"_s, u"Disc 1"_s, u"Rev 1"_s }));
+        QCOMPARE(Emulators::labels({ &d1, &d2 }), (QStringList{ u"Disc 1, Rev 1"_s, u"Disc 2"_s }));
+        const Game cue = rom(u"/x/Riven (USA) (Disc 1).cue"_s);
+        QCOMPARE(Emulators::labels({ &us, &cue }), (QStringList{ u"USA, Disc 1 (chd)"_s, u"USA, Disc 1 (cue)"_s }));
+        QVERIFY(Emulators::before(d1, d2) && Emulators::before(us, beta) && !Emulators::before(beta, us));
+
+        // Starting them
+        const auto back = qScopeGuard([&] {
+            qunsetenv("FLATPAK_USER_DIR");
+            qunsetenv("FLATPAK_SYSTEM_DIR");
+            QDir(QDir::homePath() + "/.var"_L1).removeRecursively();
+            QDir(scumm).removeRecursively();
+            QSettings().clear();
+        });
+        qputenv("FLATPAK_USER_DIR", flatpaks.toUtf8());
+        qputenv("FLATPAK_SYSTEM_DIR", (dir.path() + "/none"_L1).toUtf8());
+        for (const char *app : { "app.xemu.xemu", "info.cemu.Cemu", "org.duckstation.DuckStation", "org.scummvm.ScummVM", "net.shadps4.shadPS4" })
+            write(flatpaks + "/exports/bin/"_L1 + QLatin1String(app), "x");
+        Emulators e;
+        const QString ink = roms + "/WiiU/Ink/code/ink.rpx"_L1, moth = roms + "/PS4/CUSA00001/eboot.bin"_L1;
+        QCOMPARE(e.start(u"wiiu"_s, ink, {}).command.mid(2), (QStringList{ "--filesystem="_L1 + roms + "/WiiU/Ink:ro"_L1, u"info.cemu.Cemu"_s, u"-f"_s, u"-g"_s, ink }));
+        QCOMPARE(e.start(u"ps4"_s, moth, {}).command.mid(3), (QStringList{ u"net.shadps4.shadPS4"_s, u"-d"_s, u"-g"_s, moth, u"--"_s, u"-f"_s, u"true"_s }));
+        const Game island = Emulators::gamesIn({ scumm, u"scummvm"_s }).first();
+        QCOMPARE(Emulators::tags(island), QStringList{ u"CD/DOS/English"_s });
+        QVERIFY(Emulators::there(island) && !Emulators::there(rom(u"/x/y.chd"_s)));
+        QCOMPARE(e.start(u"scummvm"_s, island.path, {}).command.mid(3), (QStringList{ u"org.scummvm.ScummVM"_s, u"-f"_s, u"-p"_s, dir.path() + "/adventures/island"_L1, u"island"_s }));
+        QVERIFY(e.start(u"vita"_s, vita + "/PCSB00001/eboot.bin"_L1, {}).error.contains("Vita3K"_L1)); // it has no Flatpak
+        const QString program = dir.path() + "/Vita3K.AppImage"_L1;
+        write(program, "x");
+        e.setWay(u"vita3k"_s, program);
+        QCOMPARE(e.start(u"vita"_s, vita + "/PCSB00001/eboot.bin"_L1, {}).command, (QStringList{ program, u"-F"_s, u"-r"_s, u"PCSB00001"_s }));
+
+        // System files: nothing is said about an emulator that was never opened
+        QCOMPARE(e.needs(u"psx"_s, {}), QString());
+        const QString duck = var + "org.duckstation.DuckStation/config/duckstation"_L1;
+        write(duck + "/settings.ini"_L1, "[BIOS]\nSearchDirectory = bios\n[GameList]\nRecursivePaths = " + roms.toUtf8() + "/Loose\n");
+        QVERIFY(e.needs(u"psx"_s, {}).contains("~/.var/app/org.duckstation.DuckStation/config/duckstation/bios"_L1));
+        write(duck + "/bios/scph5502.bin"_L1, QByteArray(524288, 'x'));
+        QCOMPARE(e.needs(u"psx"_s, {}), QString());
+        const QString xemu = var + "app.xemu.xemu/data/xemu/xemu/xemu.toml"_L1;
+        write(dir.path() + "/it's here.bin"_L1, "x");
+        write(xemu, "[general]\ngames_dir = '" + roms.toUtf8() + "/Loose'\n[sys.files]\nbootrom_path = \"" + dir.path().toUtf8() + "/it's here.bin\"\nhdd_path = '/gone'\n");
+        QVERIFY(e.needs(u"xbox"_s, {}).contains("BIOS"_L1) && e.needs(u"xbox"_s, {}).contains("hard disk"_L1) && !e.needs(u"xbox"_s, {}).contains("MCPX"_L1));
+
+        // What they remember is offered
+        write(var + "info.cemu.Cemu/config/Cemu/settings.xml"_L1, "<content><GamePaths><Entry>" + roms.toUtf8() + "/WiiU</Entry></GamePaths></content>");
+        write(var + "net.shadps4.shadPS4/data/shadPS4/config.json"_L1, "{\"General\":{\"install_dirs\":[{\"enabled\":true,\"path\":\"" + roms.toUtf8() + "/PS4\"}]}}");
+        QStringList offered;
+        for (const QVariant &v : e.suggestions())
+            offered << v.toMap()[u"console"_s].toString() + v.toMap()[u"count"_s].toString();
+        offered.sort();
+        QVERIFY2(offered.contains(u"ps41"_s) && offered.contains(u"scummvm1"_s) && offered.contains(u"wiiu2"_s) && offered.contains(u"several1"_s), qPrintable(offered.join(u' ')));
+        QVERIFY(e.report().contains("hard disk"_L1));
+
+        // Those who had only RetroArch for a console go on with it
+        write(flatpaks + "/exports/bin/org.libretro.RetroArch"_L1, "x");
+        write(var + "org.libretro.RetroArch/config/retroarch/cores/swanstation_libretro.so"_L1, "x");
+        QCOMPARE(e.choice(u"psx"_s), u"duckstation"_s);
+        QSettings().remove(u"emulatorDefaults"_s);
+        QSettings().setValue(u"emulatorFolders"_s, QByteArray("[{\"path\":\"/x\",\"console\":\"psx\"}]"));
+        QCOMPARE(Emulators().choice(u"psx"_s), u"retroarch:swanstation"_s);
+        QVERIFY(e.needs(u"psx"_s, u"retroarch:swanstation"_s).contains("scph5501.bin"_L1));
+        QSettings().remove(u"emulatorFolders"_s);
+
+        // Discs and regions are one entry, that goes on with the one played last
+        const QString discs = roms + "/PlayStation"_L1;
+        for (const char *f : { "Riven (Europe) (Disc 1).chd", "Riven (Europe) (Disc 2).chd", "Solo (USA).chd" })
+            write(discs + u'/' + QLatin1String(f), "x");
+        Library lib;
+        lib.emulators()->add({ QVariantMap{ { u"path"_s, discs }, { u"console"_s, u"psx"_s } } });
+        GameFilter f;
+        f.setSourceModel(lib.games());
+        f.setSource(u"rom:psx"_s);
+        QTRY_COMPARE(f.count(), 2);
+        const QString first = Emulators::gamesIn({ discs, u"psx"_s }).first().id, second = Emulators::gamesIn({ discs, u"psx"_s }).at(1).id;
+        QCOMPARE(lib.leadOf(second), first);
+        QVariantMap one = lib.get(first);
+        QCOMPARE(one[u"name"_s].toString(), u"Riven"_s);
+        QVERIFY(one[u"versions"_s].toBool());
+        QCOMPARE(one[u"copies"_s].toList().at(1).toMap()[u"label"_s].toString(), u"Disc 2"_s);
+        lib.prefer(first, second);
+        QCOMPARE(lib.leadOf(first), second);
+        lib.separate(first);
+        QCOMPARE(f.count(), 3);
+        QCOMPARE(lib.get(second)[u"name"_s].toString(), u"Riven (Europe, Disc 2)"_s);
+        lib.emulators()->remove(discs);
+        QTRY_VERIFY(!lib.get(first)[u"installed"_s].toBool());
     }
 
     void recentGames()
@@ -1798,7 +1953,7 @@ last: 'wrapped
             QCOMPARE(Achievements::romHash(dir.path() + f, u"n64"_s), md5(QByteArray::fromHex("8037124001020304")));
         QVERIFY(Achievements::romHash(dir.path() + "/a.nes"_L1, u"ps2"_s).isEmpty());
         for (const Emulators::Console &c : Emulators::consoles())
-            QVERIFY2(Achievements::retroConsole(c.id) || c.id == "switch"_L1 || c.id == "3ds"_L1 || c.id == "ps3"_L1, qPrintable(c.id));
+            QVERIFY2(Achievements::retroConsole(c.id) || QStringList({ u"switch"_s, u"3ds"_s, u"ps3"_s, u"ps4"_s, u"vita"_s, u"wiiu"_s, u"xbox"_s, u"scummvm"_s }).contains(c.id), qPrintable(c.id));
 
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));

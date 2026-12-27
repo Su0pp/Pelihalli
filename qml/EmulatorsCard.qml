@@ -25,7 +25,7 @@ Card {
             id: row
             required property var modelData
             title: modelData.name
-            description: modelData.consoles
+            description: modelData.consoles + (modelData.needs ? "\n" + modelData.needs : "")
             Row {
                 spacing: 8
                 Button { kind: "text"; icon: Icons.open; text: qsTr("Open"); onClicked: { const e = root.emulators.open(row.modelData.id); if (e) root.failed(e) } }

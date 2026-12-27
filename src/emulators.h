@@ -18,7 +18,7 @@ class Emulators : public QObject
 {
     Q_OBJECT
     QML_ANONYMOUS
-    // [{ id, name, found, way, ways: [{ id, name }], consoles }]. `way` is how it's started:
+    // [{ id, name, found, way, ways: [{ id, name }], consoles, needs }]. `way` is how it's started:
     // "native", "flatpak", or the file chosen for it.
     Q_PROPERTY(QVariantList list READ list NOTIFY changed)
     // [{ path, console, name, there }]
@@ -58,6 +58,9 @@ public:
     Q_INVOKABLE QVariantList choices(const QString &console) const;
     Q_INVOKABLE QString choice(const QString &console) const; // the one that's used; "" when there's none
     Q_INVOKABLE QString missing(const QString &console) const; // what to do when there's none
+    // System files that the emulator for a console's games doesn't have yet, in words; "" when all is there.
+    // They're the user's own to bring, so this only tells what and where.
+    Q_INVOKABLE QString needs(const QString &console, const QString &wanted) const;
     Q_INVOKABLE void choose(const QString &console, const QString &id);
 
     // What's in a folder: [{ path, console, count, about, unknown }], for itself, for subfolders
@@ -73,6 +76,16 @@ public:
 
     // How to run a game. `wanted` is an id from choices(), or "" for the console's own choice.
     Start start(const QString &console, const QString &file, const QString &wanted) const;
+
+    // Whether a game is still where it was. ScummVM's are folders, with a file's name that needn't exist.
+    static bool there(const Game &game);
+    // Versions and discs of one game have the same of this. "" stands alone.
+    static QString setOf(const Game &game);
+    // What tells versions apart: "Europe", "Disc 2", "Rev 1"
+    static QStringList tags(const Game &game);
+    static QStringList labels(const QList<const Game *> &versions); // short, and different for each
+    // The one to begin with goes first: the first disc, no trial version, the region that fits
+    static bool before(const Game &a, const Game &b);
 
     // Opens an emulator by itself, for its settings. Returns what went wrong, or ""
     Q_INVOKABLE QString open(const QString &emulator) const;
@@ -96,6 +109,7 @@ private:
     struct Program;
     static const QList<Program> &programs();
     static const Program *program(const QString &id);
+    QString resolve(const QString &console, const QString &wanted) const; // the choice that counts
     QString wayOf(const Program &p) const; // "" when it isn't there
     QStringList cores() const;             // that RetroArch has, without "_libretro.so"
     void save();

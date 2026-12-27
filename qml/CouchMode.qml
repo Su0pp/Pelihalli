@@ -501,19 +501,26 @@ FocusScope {
                         readonly property var copies: details.game.copies ?? []
                         visible: copies.length > 1
                         spacing: 10
-                        Text { height: 40; rightPadding: 4; verticalAlignment: Text.AlignVCenter; text: qsTr("Play from"); color: Theme.textMuted; font { family: Theme.font; pixelSize: Theme.textBody } }
+                        Text { height: 40; rightPadding: 4; verticalAlignment: Text.AlignVCenter; text: details.game.versions ? qsTr("Version") : qsTr("Play from"); color: Theme.textMuted; font { family: Theme.font; pixelSize: Theme.textBody } }
                         Repeater {
                             model: stores.copies.length
                             Chip {
                                 required property int index
                                 readonly property var copy: stores.copies[index] ?? ({})
                                 icon: Theme.sourceIcon(copy.source ?? "")
-                                text: Theme.sourceName(copy.source === "rom" ? "rom:" + copy.platform : copy.source ?? "")
-                                note: copy.installed ? qsTr("installed") : ""
+                                text: copy.label || Theme.sourceName(copy.source ?? "")
+                                note: copy.installed && !details.game.versions ? qsTr("installed") : ""
                                 checked: copy.id === details.gameId
                                 onClicked: if (!checked) details.choose(copy.id)
                             }
                         }
+                    }
+                    Row {
+                        readonly property string needs: details.game.emulated && Library.emulators.list ? Library.emulators.needs(details.game.platform, details.game.proton ?? "") : ""
+                        visible: needs !== ""
+                        spacing: 10
+                        Icon { path: Icons.shieldAlert; size: 22; color: Theme.orange }
+                        Text { width: 900; text: parent.needs; color: Theme.textDim; wrapMode: Text.Wrap; textFormat: Text.PlainText; font { family: Theme.font; pixelSize: Theme.textBody } }
                     }
                     Row {
                         spacing: 10

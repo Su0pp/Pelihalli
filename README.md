@@ -306,8 +306,9 @@ where its saves are and the backups to go back to; the saves of that moment are 
   project, made from PCGamingWiki. For a game that isn't in it, choose the folder yourself.
 - **Settings of a game** aren't backed up unless they're in the same place, and neither is what a game keeps in
   Windows' registry.
-- **Emulators:** saves of mGBA, melonDS and RetroArch are found by the game's file name. Dolphin, Eden, PCSX2,
-  PPSSPP and RPCS3 keep those of all games together, so their games share their backups.
+- **Emulators:** saves of mGBA, melonDS and RetroArch are found by the game's file name. The others keep
+  those of all games together, so their games share their backups. For Flycast and xemu, choose the folder yourself:
+  xemu's saves are inside its hard disk image.
 - **Epic and GOG games with cloud saves** have copies of their own, under *Cloud saves…*, and aren't backed up
   a second time.
 
@@ -399,13 +400,21 @@ game's file…*. Pelihalli doesn't come with games, or with the system files tha
 
 | Emulator | For | Flatpak |
 | --- | --- | --- |
+| Azahar | Nintendo 3DS | `org.azahar_emu.Azahar` |
+| Cemu | Wii U | `info.cemu.Cemu` |
 | Dolphin | GameCube, Wii | `org.DolphinEmu.dolphin-emu` |
+| DuckStation | PlayStation | `org.duckstation.DuckStation` |
 | Eden | Nintendo Switch | `dev.eden_emu.eden` |
+| Flycast | Dreamcast | `org.flycast.Flycast` |
 | melonDS | Nintendo DS | `net.kuribo64.melonDS` |
 | mGBA | Game Boy, Game Boy Color, Game Boy Advance | `io.mgba.mGBA` |
 | PCSX2 | PlayStation 2 | `net.pcsx2.PCSX2` |
 | PPSSPP | PSP | `org.ppsspp.PPSSPP` |
 | RPCS3 | PlayStation 3 | `net.rpcs3.RPCS3` |
+| ScummVM | The games you've added in it | `org.scummvm.ScummVM` |
+| shadPS4 | PlayStation 4 | `net.shadps4.shadPS4` |
+| Vita3K | PlayStation Vita, the games installed in it | none; use its AppImage or a package |
+| xemu | Xbox, as `.xiso` images | `app.xemu.xemu` |
 | RetroArch | NES, Super Nintendo, Nintendo 64, Nintendo 3DS, Virtual Boy, PlayStation, Mega Drive, Mega-CD, 32X, Master System, Game Gear, Saturn, Dreamcast, PC Engine, Neo Geo Pocket, WonderSwan, Atari 2600, 7800 and Lynx, and some of the above | `org.libretro.RetroArch` |
 
 - Each works as a regular program, a Flatpak, or a file you choose, such as an AppImage. Settings, under
@@ -419,7 +428,15 @@ game's file…*. Pelihalli doesn't come with games, or with the system files tha
 - **Set up controllers** in the emulator itself.
 - **Covers** come from SteamGridDB with a key, and otherwise from RetroArch's collection, which goes by
   the usual names of files, such as `Name (USA).gba`. Info needs the IGDB keys.
-- **Several discs** are one game when the files say `(Disc 1)`, `(Disc 2)`, or when there's an `.m3u` list.
+- **Regions, revisions and discs** of a game are one entry, by the marks in the files' names, such as `(Europe)`,
+  `(Rev 1)` and `(Disc 2)`. *Version* on the game's page chooses between them, and otherwise the one played last goes
+  on. *Versions…* in its menu shows each on its own instead. Discs in an `.m3u` list are started through the list, so
+  the emulator can change them.
+- **System files** that DuckStation, PCSX2, xemu, RPCS3, Eden, Vita3K or RetroArch still need are named on the game's
+  page and in Settings, along with where they belong. Pelihalli only looks whether they're there.
+- **PlayStation 4 and Wii U** games can be unpacked folders. Updates and add-ons next to them aren't listed as games.
+- **PlayStation, Dreamcast and Nintendo 3DS** had only RetroArch before 0.18. If you used it for them, it stays chosen,
+  as your saves are there; Settings can change that.
 - **The frame limit for all games** isn't applied, as it would upset a console's own speed. A game's own
   launch options can still set one.
 

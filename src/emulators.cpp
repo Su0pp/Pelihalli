@@ -1,5 +1,6 @@
 #include "emulators.h"
 #include "importer.h"
+#include "online.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -10,6 +11,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
@@ -30,7 +32,8 @@ struct Emulators::Program
 {
     QString id, name, flatpak;
     QStringList names;     // of the regular program
-    QStringList arguments; // "%file%" is the game, "%core%" RetroArch's core
+    QStringList arguments; // "%file%" is the game, "%folder%" the folder it's in, "%title%" that one's
+                           // name, "%target%" ScummVM's name for it, "%core%" RetroArch's core
     bool savesBeside;      // keeps saves next to the games, so it has to be able to write there
 };
 
@@ -38,13 +41,22 @@ const QList<Emulators::Program> &Emulators::programs()
 {
     static const QList<Program> all{
         { u"retroarch"_s, u"RetroArch"_s, u"org.libretro.RetroArch"_s, { u"retroarch"_s }, { u"-f"_s, u"-L"_s, u"%core%"_s, u"%file%"_s }, true },
+        { u"azahar"_s, u"Azahar"_s, u"org.azahar_emu.Azahar"_s, { u"azahar"_s, u"azahar-qt"_s }, { u"-f"_s, u"%file%"_s }, false },
+        { u"cemu"_s, u"Cemu"_s, u"info.cemu.Cemu"_s, { u"cemu"_s, u"Cemu"_s }, { u"-f"_s, u"-g"_s, u"%file%"_s }, false },
         { u"dolphin"_s, u"Dolphin"_s, u"org.DolphinEmu.dolphin-emu"_s, { u"dolphin-emu"_s }, { u"-b"_s, u"-C"_s, u"Dolphin.Display.Fullscreen=True"_s, u"-e"_s, u"%file%"_s }, false },
+        { u"duckstation"_s, u"DuckStation"_s, u"org.duckstation.DuckStation"_s, { u"duckstation-qt"_s, u"duckstation"_s }, { u"-batch"_s, u"-fullscreen"_s, u"--"_s, u"%file%"_s }, false },
         { u"eden"_s, u"Eden"_s, u"dev.eden_emu.eden"_s, { u"eden"_s }, { u"-f"_s, u"-g"_s, u"%file%"_s }, false },
+        { u"flycast"_s, u"Flycast"_s, u"org.flycast.Flycast"_s, { u"flycast"_s }, { u"-config"_s, u"window:fullscreen=yes"_s, u"%file%"_s }, false },
         { u"melonds"_s, u"melonDS"_s, u"net.kuribo64.melonDS"_s, { u"melonDS"_s, u"melonds"_s }, { u"-f"_s, u"%file%"_s }, true },
         { u"mgba"_s, u"mGBA"_s, u"io.mgba.mGBA"_s, { u"mgba-qt"_s, u"mgba"_s }, { u"-f"_s, u"%file%"_s }, true },
         { u"pcsx2"_s, u"PCSX2"_s, u"net.pcsx2.PCSX2"_s, { u"pcsx2-qt"_s, u"pcsx2"_s }, { u"-batch"_s, u"-fullscreen"_s, u"--"_s, u"%file%"_s }, false },
         { u"ppsspp"_s, u"PPSSPP"_s, u"org.ppsspp.PPSSPP"_s, { u"PPSSPPSDL"_s, u"PPSSPPQt"_s, u"ppsspp-sdl"_s, u"ppsspp-qt"_s, u"ppsspp"_s }, { u"--fullscreen"_s, u"%file%"_s }, false },
         { u"rpcs3"_s, u"RPCS3"_s, u"net.rpcs3.RPCS3"_s, { u"rpcs3"_s }, { u"--no-gui"_s, u"--fullscreen"_s, u"%file%"_s }, false },
+        { u"scummvm"_s, u"ScummVM"_s, u"org.scummvm.ScummVM"_s, { u"scummvm"_s }, { u"-f"_s, u"-p"_s, u"%folder%"_s, u"%target%"_s }, false },
+        // Its launcher passes on what comes after "--"; see start() for the emulator by itself
+        { u"shadps4"_s, u"shadPS4"_s, u"net.shadps4.shadPS4"_s, { u"shadps4"_s, u"shadPS4QtLauncher"_s, u"shadps4-qtlauncher"_s }, { u"-d"_s, u"-g"_s, u"%file%"_s, u"--"_s, u"-f"_s, u"true"_s }, false },
+        { u"vita3k"_s, u"Vita3K"_s, {}, { u"Vita3K"_s, u"vita3k"_s }, { u"-F"_s, u"-r"_s, u"%title%"_s }, false }, // it runs what's installed in it
+        { u"xemu"_s, u"xemu"_s, u"app.xemu.xemu"_s, { u"xemu"_s }, { u"-full-screen"_s, u"-dvd_path"_s, u"%file%"_s }, false },
     };
     return all;
 }
@@ -62,22 +74,26 @@ const QList<Emulators::Console> &Emulators::consoles()
     static const QStringList zip{ u"zip"_s, u"7z"_s }, disc{ u"chd"_s, u"cue"_s, u"m3u"_s, u"ccd"_s, u"iso"_s };
     static const QList<Console> all{
         { u"switch"_s, u"Nintendo Switch"_s, { u"switch"_s, u"nintendoswitch"_s, u"nsw"_s, u"eden"_s }, { u"nsp"_s, u"xci"_s, u"nca"_s, u"nro"_s }, { u"eden"_s }, {}, {}, "130" },
+        { u"wiiu"_s, u"Wii U"_s, { u"wiiu"_s, u"nintendowiiu"_s, u"cemu"_s }, { u"wua"_s, u"wud"_s, u"wux"_s, u"wuhb"_s, u"rpx"_s }, { u"cemu"_s }, {}, u"Nintendo - Wii U"_s, "41" },
         { u"wii"_s, u"Wii"_s, { u"wii"_s, u"nintendowii"_s }, { u"iso"_s, u"rvz"_s, u"wbfs"_s, u"wia"_s, u"gcz"_s, u"ciso"_s, u"wad"_s, u"dol"_s, u"elf"_s, u"bin"_s }, { u"dolphin"_s }, { u"dolphin"_s }, u"Nintendo - Wii"_s, "5" },
         { u"gc"_s, u"GameCube"_s, { u"gc"_s, u"gamecube"_s, u"nintendogamecube"_s, u"ngc"_s, u"dolphin"_s }, { u"iso"_s, u"rvz"_s, u"gcm"_s, u"gcz"_s, u"ciso"_s, u"wia"_s, u"tgc"_s, u"m3u"_s, u"dol"_s, u"elf"_s, u"bin"_s }, { u"dolphin"_s }, { u"dolphin"_s }, u"Nintendo - GameCube"_s, "21" },
         { u"n64"_s, u"Nintendo 64"_s, { u"n64"_s, u"nintendo64"_s }, QStringList{ u"z64"_s, u"n64"_s, u"v64"_s } + zip, {}, { u"mupen64plus_next"_s, u"parallel_n64"_s }, u"Nintendo - Nintendo 64"_s, "4" },
         { u"snes"_s, u"Super Nintendo"_s, { u"snes"_s, u"sfc"_s, u"supernintendo"_s, u"superfamicom"_s, u"supernintendoentertainmentsystem"_s, u"supernes"_s }, QStringList{ u"sfc"_s, u"smc"_s, u"fig"_s, u"swc"_s, u"bs"_s } + zip, {}, { u"snes9x"_s, u"bsnes"_s, u"bsnes_hd_beta"_s, u"mesen-s"_s, u"snes9x2010"_s }, u"Nintendo - Super Nintendo Entertainment System"_s, "19,58" },
         { u"nes"_s, u"NES"_s, { u"nes"_s, u"famicom"_s, u"fc"_s, u"nintendoentertainmentsystem"_s }, QStringList{ u"nes"_s, u"unf"_s, u"unif"_s, u"fds"_s } + zip, {}, { u"mesen"_s, u"nestopia"_s, u"fceumm"_s, u"quicknes"_s, u"rustynes"_s }, u"Nintendo - Nintendo Entertainment System"_s, "18,99,51" },
-        { u"3ds"_s, u"Nintendo 3DS"_s, { u"3ds"_s, u"n3ds"_s, u"nintendo3ds"_s }, { u"3ds"_s, u"cci"_s, u"cxi"_s, u"3dsx"_s }, {}, { u"azahar"_s, u"citra"_s }, u"Nintendo - Nintendo 3DS"_s, "37,137" },
+        { u"3ds"_s, u"Nintendo 3DS"_s, { u"3ds"_s, u"n3ds"_s, u"nintendo3ds"_s, u"azahar"_s, u"citra"_s }, { u"3ds"_s, u"cci"_s, u"cxi"_s, u"3dsx"_s, u"zcci"_s, u"zcxi"_s, u"z3dsx"_s }, { u"azahar"_s }, { u"azahar"_s, u"citra"_s }, u"Nintendo - Nintendo 3DS"_s, "37,137" },
         { u"nds"_s, u"Nintendo DS"_s, { u"nds"_s, u"ds"_s, u"nintendods"_s, u"melonds"_s }, QStringList{ u"nds"_s, u"srl"_s, u"dsi"_s } + zip, { u"melonds"_s }, { u"melondsds"_s, u"melonds"_s, u"desmume"_s }, u"Nintendo - Nintendo DS"_s, "20,159" },
         { u"gba"_s, u"Game Boy Advance"_s, { u"gba"_s, u"gameboyadvance"_s, u"nintendogameboyadvance"_s, u"mgba"_s }, QStringList{ u"gba"_s, u"agb"_s } + zip, { u"mgba"_s }, { u"mgba"_s, u"vba_next"_s, u"gpsp"_s }, u"Nintendo - Game Boy Advance"_s, "24" },
         { u"gbc"_s, u"Game Boy Color"_s, { u"gbc"_s, u"gameboycolor"_s, u"nintendogameboycolor"_s }, QStringList{ u"gbc"_s, u"cgb"_s } + zip, { u"mgba"_s }, { u"gambatte"_s, u"sameboy"_s, u"gearboy"_s, u"mgba"_s }, u"Nintendo - Game Boy Color"_s, "22,33" },
         { u"gb"_s, u"Game Boy"_s, { u"gb"_s, u"gameboy"_s, u"nintendogameboy"_s }, QStringList{ u"gb"_s, u"sgb"_s } + zip, { u"mgba"_s }, { u"gambatte"_s, u"sameboy"_s, u"gearboy"_s, u"mgba"_s }, u"Nintendo - Game Boy"_s, "33,22" },
         { u"vb"_s, u"Virtual Boy"_s, { u"virtualboy"_s, u"vb"_s }, QStringList{ u"vb"_s, u"vboy"_s } + zip, {}, { u"mednafen_vb"_s }, u"Nintendo - Virtual Boy"_s, "87" },
+        { u"ps4"_s, u"PlayStation 4"_s, { u"ps4"_s, u"playstation4"_s, u"sonyplaystation4"_s, u"shadps4"_s }, {}, { u"shadps4"_s }, {}, u"Sony - PlayStation 4"_s, "48" },
         { u"ps3"_s, u"PlayStation 3"_s, { u"ps3"_s, u"playstation3"_s, u"sonyplaystation3"_s, u"rpcs3"_s }, { u"iso"_s }, { u"rpcs3"_s }, {}, u"Sony - PlayStation 3"_s, "9" },
         { u"ps2"_s, u"PlayStation 2"_s, { u"ps2"_s, u"playstation2"_s, u"sonyplaystation2"_s, u"pcsx2"_s }, { u"iso"_s, u"chd"_s, u"cso"_s, u"zso"_s, u"bin"_s, u"img"_s, u"mdf"_s, u"gz"_s }, { u"pcsx2"_s }, { u"pcsx2"_s }, u"Sony - PlayStation 2"_s, "8" },
-        { u"psx"_s, u"PlayStation"_s, { u"psx"_s, u"ps1"_s, u"psone"_s, u"playstation"_s, u"playstation1"_s, u"sonyplaystation"_s }, disc + QStringList{ u"pbp"_s }, {}, { u"swanstation"_s, u"mednafen_psx_hw"_s, u"mednafen_psx"_s, u"pcsx_rearmed"_s }, u"Sony - PlayStation"_s, "7" },
+        { u"psx"_s, u"PlayStation"_s, { u"psx"_s, u"ps1"_s, u"psone"_s, u"playstation"_s, u"playstation1"_s, u"sonyplaystation"_s, u"duckstation"_s }, disc + QStringList{ u"pbp"_s }, { u"duckstation"_s }, { u"swanstation"_s, u"mednafen_psx_hw"_s, u"mednafen_psx"_s, u"pcsx_rearmed"_s }, u"Sony - PlayStation"_s, "7" },
         { u"psp"_s, u"PSP"_s, { u"psp"_s, u"playstationportable"_s, u"sonypsp"_s, u"sonyplaystationportable"_s, u"ppsspp"_s }, { u"iso"_s, u"cso"_s, u"chd"_s, u"pbp"_s }, { u"ppsspp"_s }, { u"ppsspp"_s }, u"Sony - PlayStation Portable"_s, "38" },
-        { u"dreamcast"_s, u"Dreamcast"_s, { u"dreamcast"_s, u"dc"_s, u"segadreamcast"_s }, { u"gdi"_s, u"cdi"_s, u"chd"_s, u"cue"_s, u"m3u"_s }, {}, { u"flycast"_s }, u"Sega - Dreamcast"_s, "23" },
+        { u"vita"_s, u"PlayStation Vita"_s, { u"vita"_s, u"psvita"_s, u"playstationvita"_s, u"sonyplaystationvita"_s, u"vita3k"_s }, {}, { u"vita3k"_s }, {}, u"Sony - PlayStation Vita"_s, "46" },
+        { u"xbox"_s, u"Xbox"_s, { u"xbox"_s, u"ogxbox"_s, u"microsoftxbox"_s, u"xemu"_s }, { u"iso"_s }, { u"xemu"_s }, {}, u"Microsoft - Xbox"_s, "11" },
+        { u"dreamcast"_s, u"Dreamcast"_s, { u"dreamcast"_s, u"dc"_s, u"segadreamcast"_s, u"flycast"_s }, { u"gdi"_s, u"cdi"_s, u"chd"_s, u"cue"_s, u"m3u"_s }, { u"flycast"_s }, { u"flycast"_s }, u"Sega - Dreamcast"_s, "23" },
         { u"saturn"_s, u"Saturn"_s, { u"saturn"_s, u"segasaturn"_s }, disc, {}, { u"mednafen_saturn"_s, u"kronos"_s, u"yabasanshiro"_s }, u"Sega - Saturn"_s, "32" },
         { u"md"_s, u"Mega Drive"_s, { u"megadrive"_s, u"genesis"_s, u"md"_s, u"segamegadrive"_s, u"segagenesis"_s, u"megadrivegenesis"_s }, QStringList{ u"md"_s, u"gen"_s, u"smd"_s, u"bin"_s } + zip, {}, { u"genesis_plus_gx"_s, u"picodrive"_s, u"blastem"_s }, u"Sega - Mega Drive - Genesis"_s, "29" },
         { u"segacd"_s, u"Mega-CD"_s, { u"segacd"_s, u"megacd"_s, u"segamegacd"_s }, disc, {}, { u"genesis_plus_gx"_s, u"picodrive"_s }, u"Sega - Mega-CD - Sega CD"_s, "78" },
@@ -90,6 +106,8 @@ const QList<Emulators::Console> &Emulators::consoles()
         { u"lynx"_s, u"Atari Lynx"_s, { u"lynx"_s, u"atarilynx"_s }, QStringList{ u"lnx"_s } + zip, {}, { u"handy"_s, u"mednafen_lynx"_s }, u"Atari - Lynx"_s, "61" },
         { u"a7800"_s, u"Atari 7800"_s, { u"atari7800"_s, u"a7800"_s }, QStringList{ u"a78"_s } + zip, {}, { u"prosystem"_s }, u"Atari - 7800"_s, "60" },
         { u"a2600"_s, u"Atari 2600"_s, { u"atari2600"_s, u"a2600"_s }, QStringList{ u"a26"_s, u"bin"_s } + zip, {}, { u"stella"_s, u"stella2014"_s, u"stella2023"_s }, u"Atari - 2600"_s, "59" },
+        // Not a console, but works like one: old PC games, by what was added in ScummVM
+        { u"scummvm"_s, u"ScummVM"_s, { u"scummvm"_s }, { u"scummvm"_s }, { u"scummvm"_s }, { u"scummvm"_s }, u"ScummVM"_s, "13,6,14" },
     };
     return all;
 }
@@ -128,6 +146,8 @@ static QStringList flatpakRoots()
 
 static bool hasFlatpak(const QString &app)
 {
+    if (app.isEmpty())
+        return false;
     for (const QString &root : flatpakRoots())
         if (QFileInfo::exists(root + "/exports/bin/"_L1 + app))
             return true;
@@ -166,10 +186,14 @@ QVariantList Emulators::list() const
         if (way.startsWith(u'/'))
             ways << QVariantMap{ { u"id"_s, way }, { u"name"_s, QFileInfo(way).fileName() } };
         QStringList names;
+        QString lacks;
         for (const Console &c : consoles())
-            if (c.emulators.contains(p.id))
+            if (c.emulators.contains(p.id)) {
                 names << c.name;
-        out << QVariantMap{ { u"id"_s, p.id }, { u"name"_s, p.name }, { u"found"_s, !way.isEmpty() }, { u"way"_s, way }, { u"ways"_s, ways },
+                if (lacks.isEmpty() && !way.isEmpty())
+                    lacks = needs(c.id, p.id);
+            }
+        out << QVariantMap{ { u"id"_s, p.id }, { u"name"_s, p.name }, { u"found"_s, !way.isEmpty() }, { u"way"_s, way }, { u"ways"_s, ways }, { u"needs"_s, lacks },
                             { u"consoles"_s, p.id == "retroarch"_L1 && !way.isEmpty() ? tr("%1 cores").arg(cores().size()) : names.join(u", "_s) } };
     }
     return out;
@@ -186,20 +210,57 @@ static QString configOf(const QString &flatpak, bool sandboxed)
     return sandboxed ? QDir::homePath() + "/.var/app/"_L1 + flatpak + "/config"_L1 : QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
 }
 
+static QString dataOf(const QString &flatpak, bool sandboxed)
+{
+    return sandboxed ? QDir::homePath() + "/.var/app/"_L1 + flatpak + "/data"_L1 : QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+}
+
+static QString textOf(const QString &file)
+{
+    QFile f(file);
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.read(8000000)) : QString();
+}
+
+// One line of an emulator's settings: name = value, name: value, with or without quotes
+static QString setting(const QString &text, const QString &name)
+{
+    const QRegularExpression line(u"^\\s*%1\\s*[=:]\\s*(?:\"([^\"\\r\\n]*)\"|'([^'\\r\\n]*)'|([^\\r\\n]*))"_s.arg(QRegularExpression::escape(name)), QRegularExpression::MultilineOption);
+    const auto m = line.match(text);
+    return (m.captured(1) + m.captured(2) + m.captured(3)).trimmed();
+}
+
+// A folder from RetroArch's settings, when it was changed
+static QString retroFolder(const QString &name, bool sandboxed)
+{
+    QString dir = setting(textOf(configOf(u"org.libretro.RetroArch"_s, sandboxed) + "/retroarch/retroarch.cfg"_L1), name);
+    if (dir.startsWith("~/"_L1))
+        dir = QDir::homePath() + dir.mid(1);
+    return dir.startsWith(u'/') ? dir : QString();
+}
+
+// DuckStation has everything in one place, the regular one mostly not among the settings
+static QString duckFolder(bool sandboxed)
+{
+    const QString config = configOf(u"org.duckstation.DuckStation"_s, sandboxed) + "/duckstation"_L1;
+    return sandboxed || QFileInfo(config).isDir() ? config : dataOf({}, false) + "/duckstation"_L1;
+}
+
+// Where Vita3K has the console's drives
+static QString vitaFolder()
+{
+    QString at = setting(textOf(configOf({}, false) + "/Vita3K/config.yml"_L1), u"pref-path"_s);
+    while (at.endsWith(u'/'))
+        at.chop(1);
+    return at.startsWith(u'/') ? at : dataOf({}, false) + "/Vita3K/Vita3K"_L1;
+}
+
 // The folders RetroArch loads cores from
 static QStringList coreFolders(bool sandboxed)
 {
     const QString config = configOf(u"org.libretro.RetroArch"_s, sandboxed) + "/retroarch"_L1;
     QStringList out;
-    QFile f(config + "/retroarch.cfg"_L1);
-    if (f.open(QIODevice::ReadOnly)) {
-        static const QRegularExpression line(u"^\\s*libretro_directory\\s*=\\s*\"([^\"]+)\""_s, QRegularExpression::MultilineOption);
-        QString dir = line.match(QString::fromUtf8(f.readAll())).captured(1);
-        if (dir.startsWith("~/"_L1))
-            dir = QDir::homePath() + dir.mid(1);
-        if (dir.startsWith(u'/'))
-            out << dir;
-    }
+    if (const QString dir = retroFolder(u"libretro_directory"_s, sandboxed); !dir.isEmpty())
+        out << dir;
     out << config + "/cores"_L1;
     if (!sandboxed)
         out << u"/usr/lib/libretro"_s << u"/usr/lib64/libretro"_s << u"/usr/lib/x86_64-linux-gnu/libretro"_s << u"/usr/local/lib/libretro"_s;
@@ -333,16 +394,97 @@ QString Emulators::missing(const QString &id) const
     return tr("RetroArch has no core for %1 yet. Download one in it, under Online Updater: %2, for example.").arg(c->name, coreName(c->cores.first()));
 }
 
+QString Emulators::resolve(const QString &id, const QString &wanted) const
+{
+    if (!wanted.isEmpty())
+        for (const QVariant &v : choices(id))
+            if (v.toMap().value(u"id"_s) == wanted)
+                return wanted;
+    return choice(id);
+}
+
+QString Emulators::needs(const QString &id, const QString &wanted) const
+{
+    const QString use = resolve(id, wanted);
+    const Program *p = program(use.section(u':', 0, 0));
+    if (!p)
+        return {};
+    const bool sandboxed = wayOf(*p) == "flatpak"_L1;
+    const QString config = configOf(p->flatpak, sandboxed), core = use.section(u':', 1);
+    const auto holds = [](const QString &folder, qint64 atLeast, const QStringList &names = {}) {
+        for (const QFileInfo &f : QDir(folder).entryInfoList(QDir::Files))
+            if (f.size() >= atLeast && (names.isEmpty() || QDir::match(names, f.fileName())))
+                return true;
+        return false;
+    };
+    // Set to another folder in its settings, or the usual one
+    const auto place = [](const QString &root, const QString &set, const QString &usual) {
+        return set.isEmpty() ? root + u'/' + usual : set.startsWith(u'/') ? Importer::realPath(set) : root + u'/' + set;
+    };
+    const auto say = [&](const QString &what, const QString &where) { return tr("%1 needs %2, from your own console. It looks in %3").arg(p->name, what, where.startsWith(QDir::homePath() + u'/') ? u'~' + where.mid(QDir::homePath().size()) : where); };
+    // One that was never opened asks for what it needs by itself
+    if (p->id == "duckstation"_L1) {
+        const QString root = duckFolder(sandboxed), text = textOf(root + "/settings.ini"_L1);
+        const QString at = place(root, setting(text, u"SearchDirectory"_s), u"bios"_s);
+        return text.isEmpty() || holds(at, 262144) ? QString() : say(tr("a BIOS"), at);
+    }
+    if (p->id == "pcsx2"_L1) {
+        const QString root = config + "/PCSX2"_L1, text = textOf(root + "/inis/PCSX2.ini"_L1);
+        const QString at = place(root, setting(text, u"Bios"_s), u"bios"_s);
+        return text.isEmpty() || holds(at, 1000000) ? QString() : say(tr("a BIOS"), at);
+    }
+    if (p->id == "xemu"_L1) {
+        const QString file = dataOf(p->flatpak, sandboxed) + "/xemu/xemu/xemu.toml"_L1, text = textOf(file);
+        QStringList missing;
+        for (const auto &[key, name] : { std::pair(u"bootrom_path"_s, tr("the MCPX boot ROM")), std::pair(u"flashrom_path"_s, tr("a BIOS")), std::pair(u"hdd_path"_s, tr("a hard disk image")) })
+            if (const QString at = setting(text, key); at.isEmpty() || !QFileInfo::exists(Importer::realPath(at)))
+                missing << name;
+        return text.isEmpty() || missing.isEmpty() ? QString() : tr("xemu needs %1. Choose the files in its settings, under System.").arg(missing.join(u", "_s));
+    }
+    if (p->id == "rpcs3"_L1) {
+        const QString root = config + "/rpcs3"_L1;
+        const QString moved = setting(textOf(root + "/vfs.yml"_L1), u"/dev_flash/"_s);
+        if (!QFileInfo(root).isDir() || (!moved.isEmpty() && !moved.startsWith(u'$')) || !QDir(root + "/dev_flash/sys"_L1).isEmpty())
+            return {};
+        return tr("RPCS3 needs the PlayStation 3's firmware, which Sony offers on its site. Install it in RPCS3, under File.");
+    }
+    if (p->id == "eden"_L1) {
+        const QString root = dataOf(p->flatpak, sandboxed) + "/eden"_L1;
+        return !QFileInfo(root).isDir() || holds(root + "/keys"_L1, 1, { u"prod.keys"_s }) ? QString() : say(tr("the file prod.keys"), root + "/keys"_L1);
+    }
+    if (p->id == "vita3k"_L1)
+        return !QFileInfo(vitaFolder()).isDir() || !QDir(vitaFolder() + "/vs0"_L1).isEmpty() ? QString()
+               : tr("Vita3K needs the PlayStation Vita's firmware, which Sony offers on its site. Install it in Vita3K, under File.");
+    if (p->id == "retroarch"_L1) {
+        // Cores that can do without have their own stand-in for it
+        static const QHash<QString, QStringList> files{
+            { u"psx"_s, { u"scph*.bin"_s, u"ps1_rom.bin"_s, u"psxonpsp660.bin"_s, u"openbios.bin"_s } },
+            { u"saturn"_s, { u"sega_101.bin"_s, u"mpr-17933.bin"_s, u"saturn_bios.bin"_s, u"sega1003.bin"_s } },
+            { u"segacd"_s, { u"bios_CD_?.bin"_s } },
+            { u"ps2"_s, { u"*"_s } },
+        };
+        static const QStringList without{ u"pcsx_rearmed"_s, u"yabasanshiro"_s };
+        const QString system = retroFolder(u"system_directory"_s, sandboxed), at = (system.isEmpty() ? config + "/retroarch/system"_L1 : system) + (id == "ps2"_L1 ? "/pcsx2/bios"_L1 : ""_L1);
+        if (!files.contains(id) || without.contains(core) || holds(at, 1, files.value(id)) || (id == "saturn"_L1 && holds(at + "/kronos"_L1, 1)))
+            return {};
+        return say(tr("a BIOS (%1)").arg(files.value(id).first().contains(u'*') || files.value(id).first().contains(u'?') ? files.value(id).join(u", "_s).replace(u"scph*.bin"_s, u"scph5501.bin"_s).replace(u"bios_CD_?.bin"_s, u"bios_CD_E.bin"_s).replace(u"*"_s, tr("any version")) : files.value(id).join(u", "_s)), at);
+    }
+    return {};
+}
+
+bool Emulators::there(const Game &g)
+{
+    const QFileInfo file(g.path);
+    return file.isFile() || (g.platform == "scummvm"_L1 && g.path.endsWith(".scummvm"_L1) && QFileInfo(file.path()).isDir());
+}
+
 Emulators::Start Emulators::start(const QString &id, const QString &file, const QString &wanted) const
 {
     Start out;
     const Console *c = console(id);
     if (!c)
         return { {}, false, tr("That console isn't known.") };
-    QString use = choice(id);
-    for (const QVariant &v : choices(id))
-        if (!wanted.isEmpty() && v.toMap().value(u"id"_s) == wanted)
-            use = wanted;
+    const QString use = resolve(id, wanted);
     if (use.isEmpty()) {
         out.error = missing(id);
         return out;
@@ -351,7 +493,7 @@ Emulators::Start Emulators::start(const QString &id, const QString &file, const 
     const QString way = wayOf(p), core = use.section(u':', 1);
     out.flatpak = way == "flatpak"_L1;
     // The real place: a link may lead somewhere the sandbox isn't let into
-    const QString real = QFileInfo(file).canonicalFilePath();
+    const QString folder = QFileInfo(QFileInfo(file).path()).canonicalFilePath(), real = QFileInfo::exists(file) ? QFileInfo(file).canonicalFilePath() : folder + u'/' + QFileInfo(file).fileName();
     if (out.flatpak) {
         out.command << u"flatpak"_s << u"run"_s;
         // Several of them can't see the games by themselves. This lets it into their folder, for
@@ -360,14 +502,26 @@ Emulators::Start Emulators::start(const QString &id, const QString &file, const 
         for (const QLatin1StringView inner : { "/USRDIR"_L1, "/PS3_GAME"_L1 }) // a PlayStation 3 game is all of its folder
             if (root.endsWith(inner))
                 root.chop(inner.size());
+        if (id == "wiiu"_L1 && root.endsWith("/code"_L1) && real.endsWith(".rpx"_L1, Qt::CaseInsensitive)) // and so is a Wii U's
+            root.chop(5);
         if (!root.startsWith(QDir::homePath() + "/.var/app/"_L1 + p.flatpak + u'/'))
             out.command << "--filesystem="_L1 + QString(root).replace(u'\\', "\\\\"_L1).replace(u':', "\\:"_L1) + (p.savesBeside ? QString() : u":ro"_s);
         out.command << p.flatpak;
     } else {
         out.command << (way == "native"_L1 ? nativeProgram(p.names) : way);
     }
-    for (QString a : p.arguments)
-        out.command << (a == "%file%"_L1 ? real : a == "%core%"_L1 ? coreFile(core, out.flatpak) : a);
+    QStringList arguments = p.arguments;
+    if (p.id == "shadps4"_L1 && !out.flatpak && !out.command.last().contains("qtlauncher"_L1, Qt::CaseInsensitive))
+        arguments = { u"-g"_s, u"%file%"_s, u"-f"_s, u"true"_s };
+    // The file says which game it is, as other programs write them, or its name does
+    const QString target = [&] {
+        QFile f(real);
+        const QString said = id == "scummvm"_L1 && f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.read(200)).section(u'\n', 0, 0).trimmed() : QString();
+        static const QRegularExpression plain(u"^[A-Za-z0-9_][A-Za-z0-9_:.-]*$"_s);
+        return plain.match(said).hasMatch() ? said : QFileInfo(real).completeBaseName();
+    }();
+    for (const QString &a : std::as_const(arguments))
+        out.command << (a == "%file%"_L1 ? real : a == "%folder%"_L1 ? folder : a == "%title%"_L1 ? QFileInfo(folder).fileName() : a == "%target%"_L1 ? target : a == "%core%"_L1 ? coreFile(core, out.flatpak) : a);
     return out;
 }
 
@@ -392,6 +546,8 @@ QString Emulators::open(const QString &id) const
 QString Emulators::cleanName(const QString &file)
 {
     QString name = QFileInfo(file).completeBaseName();
+    if (name.endsWith(".xiso"_L1, Qt::CaseInsensitive))
+        name.chop(5);
     const QString whole = name;
     if (!name.contains(u' '))
         name.replace(u'_', u' ');
@@ -428,6 +584,12 @@ QString Emulators::discConsole(const QString &file)
     f.seek(0x800);
     if (f.read(16).startsWith("PlayStation3"))
         return u"ps3"_s;
+    // An Xbox disc's own file system. The 360's is the same, so its first program tells
+    f.seek(0x10000);
+    if (const QByteArray xbox = f.read(28); xbox.startsWith("MICROSOFT*XBOX*MEDIA") && xbox.size() == 28) {
+        f.seek(qint64(qFromLittleEndian<quint32>(xbox.constData() + 20)) * 2048);
+        return f.read(std::min<quint32>(qFromLittleEndian<quint32>(xbox.constData() + 24), 1048576)).toLower().contains("default.xbe") ? u"xbox"_s : QString();
+    }
     f.seek(0x8000);
     const QByteArray volume = f.read(0x30);
     if (volume.mid(1, 5) != "CD001")
@@ -491,6 +653,191 @@ static void ps3In(const QDir &dir, int depth, QList<Game> &out)
             ps3In(QDir(dir.filePath(sub)), depth - 1, out);
 }
 
+// Consoles whose games are folders with a certain file in them, or come from an emulator's own list
+static bool asFolders(const QString &console)
+{
+    static const QStringList all{ u"ps3"_s, u"ps4"_s, u"vita"_s, u"wiiu"_s, u"scummvm"_s };
+    return all.contains(console);
+}
+
+// The folder that is all of such a game; "" for a game that's one file
+static QString rootOf(const Game &g)
+{
+    const QString at = g.path.section(u'/', 0, -2);
+    if (g.platform == "ps3"_L1)
+        return g.path.section(g.path.contains("/PS3_GAME/"_L1) ? u"/PS3_GAME/"_s : u"/USRDIR/"_s, 0, 0);
+    if (g.platform == "ps4"_L1 || g.platform == "vita"_L1 || g.platform == "scummvm"_L1)
+        return at;
+    return g.platform == "wiiu"_L1 && at.endsWith("/code"_L1) ? at.chopped(5) : QString();
+}
+
+// PlayStation 4 and Vita games look the same, but the Vita's have to be installed in Vita3K
+static bool sonyIn(const QDir &dir, QList<Game> &out)
+{
+    const QString eboot = dir.filePath(u"eboot.bin"_s);
+    QFile sfo(dir.filePath(u"sce_sys/param.sfo"_s));
+    if (!QFileInfo::exists(eboot) || !sfo.open(QIODevice::ReadOnly))
+        return false;
+    const auto about = Emulators::readSfo(sfo.read(65536));
+    const bool installed = dir.path().contains("/ux0/app/"_L1), vita = about.value(u"TITLE_ID"_s).startsWith("PCS"_L1) || installed;
+    // Updates and add-ons have the same files next to the game's
+    if (!about.value(u"CATEGORY"_s, u"gd"_s).startsWith("gd"_L1) || (vita && !installed))
+        return true;
+    const QString title = about.value(u"TITLE"_s).simplified();
+    Game g = made(vita ? u"vita"_s : u"ps4"_s, dir.dirName(), title.isEmpty() ? dir.dirName() : title, eboot, 0);
+    for (const QString &picture : { u"sce_sys/pic1.png"_s, u"sce_sys/pic0.png"_s })
+        if (g.hero.isEmpty() && QFileInfo::exists(dir.filePath(picture)))
+            g.hero = dir.filePath(picture);
+    out << g;
+    return true;
+}
+
+// A Wii U game that was unpacked: code, content and meta
+static bool wiiuIn(const QDir &dir, QList<Game> &out)
+{
+    const QString code = dir.filePath(u"code"_s), about = textOf(dir.filePath(u"meta/meta.xml"_s));
+    const QStringList programs = QDir(code).entryList({ u"*.rpx"_s }, QDir::Files);
+    if (about.isEmpty() || (programs.isEmpty() && !QFileInfo(code).isDir()))
+        return false;
+    const auto value = [&about](const QString &name) {
+        return QRegularExpression(u"<%1[^>]*>([^<]*)<"_s.arg(name)).match(about).captured(1).replace("&lt;"_L1, "<"_L1).replace("&gt;"_L1, ">"_L1).replace("&quot;"_L1, "\""_L1).replace("&apos;"_L1, "'"_L1).replace("&amp;"_L1, "&"_L1).simplified();
+    };
+    const QString id = value(u"title_id"_s);
+    if (programs.isEmpty() || id.startsWith("0005000E"_L1, Qt::CaseInsensitive) || id.startsWith("0005000C"_L1, Qt::CaseInsensitive)) // an update, or add-ons
+        return true;
+    const QString title = value(u"longname_en"_s);
+    out << made(u"wiiu"_s, id.isEmpty() ? dir.dirName() : id, title.isEmpty() ? Emulators::cleanName(dir.dirName() + u'.') : title, code + u'/' + programs.first(), 0);
+    return true;
+}
+
+// The games that were added in ScummVM
+static void scummIn(const QString &ini, QList<Game> &out)
+{
+    QString section;
+    QHash<QString, QString> about;
+    const auto took = [&] {
+        const QString at = QDir::cleanPath(Importer::realPath(about.value(u"path"_s)));
+        if (section.isEmpty() || !at.startsWith(u'/') || (!about.contains(u"gameid"_s) && !about.contains(u"engineid"_s)))
+            return;
+        // "Salt Island (CD/DOS/English)"
+        const QString all = about.value(u"description"_s).simplified();
+        const qsizetype marks = all.indexOf(" ("_L1);
+        const QString name = marks > 0 ? all.first(marks) : all;
+        out << made(u"scummvm"_s, section, name.isEmpty() ? section : name, at + u'/' + section + ".scummvm"_L1, 0);
+        out.last().version = marks > 0 ? all.mid(marks + 1) : QString();
+        if (!QFileInfo(at).isDir())
+            out.removeLast();
+    };
+    for (const QString &raw : textOf(ini).split(u'\n')) {
+        const QString line = raw.trimmed();
+        if (line.startsWith(u'[') && line.endsWith(u']')) {
+            took();
+            section = line.sliced(1, line.size() - 2);
+            about.clear();
+        } else if (const qsizetype at = line.indexOf(u'='); at > 0 && !line.startsWith(u'#')) {
+            about.insert(line.first(at).trimmed(), line.mid(at + 1).trimmed());
+        }
+    }
+    took();
+}
+
+static void foldersIn(const QDir &dir, const QString &console, int depth, QList<Game> &out)
+{
+    if (console == "scummvm"_L1 || console.isEmpty())
+        if (const QString ini = dir.filePath(u"scummvm.ini"_s); QFileInfo::exists(ini))
+            scummIn(ini, out);
+    if (console != "scummvm"_L1) {
+        QList<Game> here;
+        const bool ends = sonyIn(dir, here) || wiiuIn(dir, here);
+        for (const Game &g : std::as_const(here))
+            if (console.isEmpty() || g.platform == console)
+                out << g;
+        if (ends || depth <= 0)
+            return;
+        for (const QString &sub : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            foldersIn(QDir(dir.filePath(sub)), console, depth - 1, out);
+    }
+}
+
+// ---- Versions and discs
+
+QString Emulators::setOf(const Game &g)
+{
+    if (g.source != "rom"_L1)
+        return {};
+    const QString plain = Online::plainName(rootOf(g).isEmpty() ? cleanName(g.path) : g.name);
+    return plain.isEmpty() ? QString() : g.platform + u'\n' + plain;
+}
+
+QStringList Emulators::tags(const Game &g)
+{
+    QStringList out;
+    if (g.platform == "ps3"_L1 || g.platform == "ps4"_L1 || g.platform == "vita"_L1)
+        return { rootOf(g).section(u'/', -1) };
+    static const QRegularExpression mark(u"\\(([^)]+)\\)|\\[([^\\]]+)\\]"_s), languages(u"^[A-Z][a-z](-[A-Za-z]+)?([,+][A-Z][a-z](-[A-Za-z]+)?)+$"_s), number(u"^(!|v?\\d+|[0-9A-Fa-f]{16}|Track.*)$"_s);
+    const QString from = g.platform == "scummvm"_L1 && !g.version.isEmpty() ? g.version : QFileInfo(g.path).completeBaseName();
+    for (auto it = mark.globalMatch(from); it.hasNext();) {
+        const auto m = it.next();
+        const QString tag = (m.captured(1) + m.captured(2)).simplified();
+        if (!languages.match(tag).hasMatch() && !number.match(tag).hasMatch() && !out.contains(tag))
+            out << tag;
+    }
+    return out;
+}
+
+QStringList Emulators::labels(const QList<const Game *> &versions)
+{
+    QList<QStringList> all;
+    for (const Game *g : versions)
+        all << tags(*g);
+    QStringList out;
+    for (qsizetype i = 0; i < all.size(); ++i) {
+        QStringList own = all.at(i);
+        own.removeIf([&all](const QString &t) { return std::all_of(all.begin(), all.end(), [&t](const QStringList &o) { return o.contains(t); }); });
+        out << (own.isEmpty() ? all.at(i) : own).join(u", "_s);
+        if (out.last().isEmpty())
+            out.last() = QFileInfo(versions.at(i)->path).completeBaseName();
+    }
+    const QStringList plain = out;
+    for (qsizetype i = 0; i < out.size(); ++i)
+        if (plain.count(plain.at(i)) > 1) {
+            const QString kind = QFileInfo(versions.at(i)->path).suffix().toLower();
+            const auto same = std::count_if(versions.begin(), versions.end(), [&](const Game *o) { return QFileInfo(o->path).suffix().toLower() == kind; });
+            out[i] += " ("_L1 + (same > 1 ? QFileInfo(versions.at(i)->path).dir().dirName() : kind) + u')';
+        }
+    return out;
+}
+
+bool Emulators::before(const Game &a, const Game &b)
+{
+    static const bool american = QLocale::system().territory() == QLocale::UnitedStates || QLocale::system().territory() == QLocale::Canada;
+    static const QRegularExpression disc(u"^(?:Disc|Disk|CD) ([0-9A-Z]+)"_s, QRegularExpression::CaseInsensitiveOption), trial(u"^(Beta|Demo|Proto|Sample|Kiosk|Promo|Unl|Hack|Pirate|T[+-]|b\\d*$|h\\d)"_s, QRegularExpression::CaseInsensitiveOption),
+        revision(u"^(?:Rev|v) ?([0-9A-Z.]+)$"_s, QRegularExpression::CaseInsensitiveOption);
+    const auto rank = [](const Game &g) {
+        int number = 0, unfinished = 0, region = 4;
+        QString newer;
+        for (const QString &tag : tags(g)) {
+            if (const auto m = disc.match(tag); m.hasMatch()) {
+                const QString n = m.captured(1);
+                number = n.at(0).isDigit() ? n.toInt() : n.at(0).toUpper().unicode() - 'A' + 1;
+            } else if (const auto m = revision.match(tag); m.hasMatch()) {
+                newer = m.captured(1).toUpper();
+            }
+            unfinished |= trial.match(tag).hasMatch();
+            const QStringList order = american ? QStringList{ u"USA"_s, u"World"_s, u"Europe"_s } : QStringList{ u"Europe"_s, u"World"_s, u"USA"_s };
+            for (int i = 0; i < order.size(); ++i)
+                if (tag.contains(order.at(i)))
+                    region = std::min(region, i);
+        }
+        return std::tuple(unfinished, region, number, newer);
+    };
+    const auto [u1, r1, n1, v1] = rank(a);
+    const auto [u2, r2, n2, v2] = rank(b);
+    if (std::tie(u1, r1, n1) != std::tie(u2, r2, n2))
+        return std::tie(u1, r1, n1) < std::tie(u2, r2, n2);
+    return v1 != v2 ? v1 > v2 : a.path < b.path;
+}
+
 // ---- Which console a file is for
 
 // Consoles whose games one emulator runs, and which are often kept in one folder
@@ -505,6 +852,8 @@ static QStringList family(const QString &console)
 
 static bool takes(const QString &console, const QString &ext)
 {
+    if (asFolders(console) && ext == console) // stands for a game that's a folder
+        return true;
     for (const QString &id : family(console))
         if (const Emulators::Console *c = Emulators::console(id); c && c->extensions.contains(ext))
             return true;
@@ -562,6 +911,8 @@ static QStringList words(const QString &name)
 static QString consoleNamed(const QString &folder)
 {
     const QStringList all = words(folder);
+    if (all.contains("360"_L1) || all.contains("xbox360"_L1)) // that's another Xbox
+        return {};
     const auto exactly = [](const QString &name) {
         for (const Emulators::Console &c : Emulators::consoles())
             if (c.folders.contains(name) || words(c.name).join(QString()) == name || (!c.covers.isEmpty() && words(c.covers).join(QString()) == name))
@@ -622,6 +973,19 @@ QList<Game> Emulators::gamesIn(const Folder &folder, const QStringList &except, 
         out.removeIf([&](const Game &g) { return skipped(g.path); });
     }
 
+    if (mixed || asFolders(c->id))
+        if (mixed || c->id != "ps3"_L1) {
+            const qsizetype from = out.size();
+            foldersIn(QDir(folder.path), mixed ? QString() : c->id, 4, out);
+            for (qsizetype i = out.size(); i-- > from;)
+                if (skipped(out.at(i).path))
+                    out.removeAt(i);
+        }
+    QStringList inside; // everything in those belongs to them
+    for (const Game &g : std::as_const(out))
+        if (const QString root = rootOf(g); !root.isEmpty() && g.platform != "scummvm"_L1)
+            inside << root + u'/';
+
     // Kinds of files that are games, but don't say for which console
     static const QStringList vague{ u"iso"_s, u"chd"_s, u"cue"_s, u"ccd"_s, u"mdf"_s, u"pbp"_s, u"zip"_s, u"7z"_s, u"m3u"_s };
     struct Item { QFileInfo info; QString console; };
@@ -632,7 +996,10 @@ QList<Game> Emulators::gamesIn(const Folder &folder, const QStringList &except, 
     while (it.hasNext()) {
         const QFileInfo info = it.nextFileInfo();
         const QString ext = info.suffix().toLower(), path = info.filePath();
-        if (path.contains("/PS3_GAME/"_L1) || path.contains("/USRDIR/"_L1) || (!mixed && !takes(c->id, ext)) || skipped(path))
+        if (path.contains("/PS3_GAME/"_L1) || path.contains("/USRDIR/"_L1) || (!mixed && !takes(c->id, ext)) || skipped(path)
+            || std::any_of(inside.cbegin(), inside.cend(), [&path](const QString &r) { return path.startsWith(r); }))
+            continue;
+        if (ext == "rpx"_L1 && QFileInfo::exists(info.path() + "/../meta/meta.xml"_L1)) // an update's; games were found above
             continue;
         QString of = mixed ? consoleByPlace(path, folder.path) : c->id;
         of = of.isEmpty() ? consoleOf(path) : exactConsole(path, of);
@@ -660,17 +1027,11 @@ QList<Game> Emulators::gamesIn(const Folder &folder, const QStringList &except, 
     // Updates and add-ons for the Switch lie next to the games, and only their number tells them apart
     static const QRegularExpression title(u"[\\[(](0100[0-9a-f]{12})[\\])]"_s, QRegularExpression::CaseInsensitiveOption),
         addon(u"[\\[(](upd|update|dlc|patch)\\b[^\\])]*[\\])]"_s, QRegularExpression::CaseInsensitiveOption),
-        number(u"\\((?:Disc|Disk|CD) ([0-9A-Z]+)[^)]*\\)"_s, QRegularExpression::CaseInsensitiveOption),
         track(u"\\(Track 0*([0-9]+)\\)"_s, QRegularExpression::CaseInsensitiveOption);
-    QSet<QString> firsts, whole; // first discs; Switch games that aren't marked as an add-on
-    for (const Item &i : std::as_const(items)) {
-        const QString file = i.info.fileName();
-        if (const QString n = number.match(file).captured(1); n == "1"_L1 || n.compare("A"_L1, Qt::CaseInsensitive) == 0)
-            firsts.insert(i.info.absolutePath().section(u'/', 0, -2) + cleanName(file));
-        if (i.console == "switch"_L1 && !addon.match(file).hasMatch())
-            whole.insert(cleanName(file));
-    }
-    QHash<QString, int> names;
+    QSet<QString> whole; // Switch games that aren't marked as an add-on
+    for (const Item &i : std::as_const(items))
+        if (i.console == "switch"_L1 && !addon.match(i.info.fileName()).hasMatch())
+            whole.insert(cleanName(i.info.fileName()));
     for (const Item &i : std::as_const(items)) {
         const QString file = i.info.fileName();
         if (parts.contains(QDir::cleanPath(i.info.absoluteFilePath())))
@@ -681,22 +1042,10 @@ QList<Game> Emulators::gamesIn(const Folder &folder, const QStringList &except, 
             if (id.isEmpty() ? addon.match(file).hasMatch() && whole.contains(cleanName(file)) : !id.endsWith("000"_L1))
                 continue;
         }
-        // Later discs are put in from within the emulator
-        const QString disc = number.match(file).captured(1);
-        if (!disc.isEmpty() && disc != "1"_L1 && disc.compare("A"_L1, Qt::CaseInsensitive) != 0
-            && firsts.contains(i.info.absolutePath().section(u'/', 0, -2) + cleanName(file)))
-            continue;
         if (track.match(file).captured(1).toInt() > 1)
             continue;
         out << made(i.console, file, cleanName(file), i.info.absoluteFilePath(), i.info.size());
-        ++names[i.console + u'\n' + out.last().name];
     }
-    // Two versions of one game keep what tells them apart
-    static const QRegularExpression region(u"\\(([^)]*)\\)"_s);
-    for (Game &g : out)
-        if (names.value(g.platform + u'\n' + g.name) > 1)
-            if (const QString r = region.match(QFileInfo(g.path).completeBaseName()).captured(1); !r.isEmpty())
-                g.name += " ("_L1 + r + u')';
     return out;
 }
 
@@ -737,7 +1086,7 @@ QVariantList Emulators::look(const QString &path)
     QSet<QString> kinds;
     for (const Game &g : gamesIn({ top, several }, {}, &unknown)) {
         QString place;
-        const QString by = consoleByPlace(g.platform == "ps3"_L1 ? g.path.section("/USRDIR/"_L1, 0, 0) + "/x.iso"_L1 : g.path, top, &place);
+        const QString by = consoleByPlace(rootOf(g).isEmpty() ? g.path : rootOf(g).section(u'/', 0, -2) + "/x."_L1 + g.platform, top, &place);
         if (!by.isEmpty() && place != top) {
             named.insert(place, by);
         } else {
@@ -798,7 +1147,7 @@ QList<Emulators::Hint> Emulators::hints() const
         melondsLast(u"^LastROMFolder\\s*=\\s*[\"'](/[^\"'\\r\\n]+)"_s, lines),
         mgba(u"^lastDirectory\\s*=\\s*(/[^\\r\\n]+)"_s, lines),
         ppsspp(u"^(?:FileName\\d+|CurrentDirectory|Path\\d*|\\d+)\\s*=\\s*\"?(/[^\"\\r\\n]+)"_s, lines);
-    for (const bool sandboxed : { true }) {
+    for (const bool sandboxed : { true, false }) {
         const auto config = [&](const char *id) { return configOf(program(QLatin1String(id))->flatpak, sandboxed); };
         all(u"dolphin"_s, config("dolphin") + "/dolphin-emu/Dolphin.ini"_L1, dolphin);
         // Dolphin only has those folders once one was added to its list. Games opened by hand are
@@ -820,6 +1169,29 @@ QList<Emulators::Hint> Emulators::hints() const
         all(u"melonds"_s, config("melonds") + "/melonDS/melonDS.toml"_L1, melondsLast);
         all(u"melonds"_s, config("melonds") + "/melonDS/melonDS.toml"_L1, melonds);
         all(u"ppsspp"_s, config("ppsspp") + "/ppsspp/PSP/SYSTEM/ppsspp.ini"_L1, ppsspp);
+
+        const auto data = [&](const char *id) { return dataOf(program(QLatin1String(id))->flatpak, sandboxed); };
+        static const QRegularExpression entry(u"<Entry>(/[^<]+)</Entry>"_s), xbox(u"^\\s*(?:games_dir|dvd_path)\\s*=\\s*[\"'](/[^\"'\\r\\n]+)"_s, lines),
+            shadOld(u"^installDirs\\s*=\\s*\\[\\s*\"(/[^\"]+)"_s, lines);
+        all(u"duckstation"_s, duckFolder(sandboxed) + "/settings.ini"_L1, pcsx2);
+        all(u"azahar"_s, config("azahar") + "/azahar-emu/qt-config.ini"_L1, eden);
+        all(u"azahar"_s, config("azahar") + "/azahar-emu/qt-config.ini"_L1, edenRecent);
+        all(u"xemu"_s, data("xemu") + "/xemu/xemu/xemu.toml"_L1, xbox);
+        const qsizetype before = out.size();
+        all(u"cemu"_s, config("cemu") + "/Cemu/settings.xml"_L1, entry);
+        for (qsizetype i = before; i < out.size(); ++i)
+            out[i].path.replace("&amp;"_L1, "&"_L1).replace("&apos;"_L1, "'"_L1);
+        const QString fly = config("flycast") + "/flycast/emu.cfg"_L1;
+        for (const QString &at : setting(text(fly), u"Dreamcast.ContentPath"_s).split(u';', Qt::SkipEmptyParts))
+            out << Hint{ u"flycast"_s, fly, at };
+        if (const QString scumm = config("scummvm") + "/scummvm"_L1; QFileInfo::exists(scumm + "/scummvm.ini"_L1))
+            out << Hint{ u"scummvm"_s, scumm + "/scummvm.ini"_L1, scumm };
+        const QString shad = data("shadps4") + "/shadPS4"_L1;
+        for (const QJsonValue &v : QJsonDocument::fromJson(text(shad + "/config.json"_L1).toUtf8()).object().value("General"_L1).toObject().value("install_dirs"_L1).toArray())
+            out << Hint{ u"shadps4"_s, shad + "/config.json"_L1, v.toObject().value("path"_L1).toString() };
+        all(u"shadps4"_s, shad + "/config.toml"_L1, shadOld);
+        if (!sandboxed)
+            out << Hint{ u"vita3k"_s, configOf({}, false) + "/Vita3K/config.yml"_L1, vitaFolder() + "/ux0/app"_L1 };
 
         const QString boy = config("mgba") + "/mgba"_L1;
         all(u"mgba"_s, boy + "/config.ini"_L1, mgba);
@@ -873,7 +1245,7 @@ QList<Emulators::Hint> Emulators::hints() const
         known << f.path;
     for (const QString &path : std::as_const(known)) {
         const QString parent = QFileInfo(path).path();
-        if (path.isEmpty() || path.contains("/.var/"_L1) || path.contains("/.config/"_L1) || !QFileInfo(path).isDir() || parent == "/"_L1 || parents.contains(parent))
+        if (path.isEmpty() || path.contains("/.var/"_L1) || path.contains("/.config/"_L1) || path.contains("/.local/"_L1) || !QFileInfo(path).isDir() || parent == "/"_L1 || parents.contains(parent))
             continue;
         parents << parent;
         for (const QString &sub : QDir(parent).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
@@ -961,6 +1333,9 @@ QString Emulators::report() const
     for (const Program &p : programs()) {
         const QString way = wayOf(p);
         s << "  " << p.name << ": " << (way.isEmpty() ? u"not found"_s : way) << '\n';
+        for (const Console &c : consoles())
+            if (const QString lacks = c.emulators.contains(p.id) && !way.isEmpty() ? needs(c.id, p.id) : QString(); !lacks.isEmpty())
+                s << "    " << lacks << '\n';
     }
     s << "  RetroArch's cores: " << cores().join(u", "_s) << "\n\nWhat they remember\n";
     for (const Hint &h : hints()) {
@@ -1004,6 +1379,18 @@ Emulators::Emulators(QObject *parent) : QObject(parent)
     m_again.setInterval(3000);
     connect(&m_again, &QTimer::timeout, this, &Emulators::scan);
     connect(&m_watch, &QFileSystemWatcher::directoryChanged, &m_again, qOverload<>(&QTimer::start));
+    connect(&m_watch, &QFileSystemWatcher::fileChanged, &m_again, qOverload<>(&QTimer::start));
+    // Before 0.18 only RetroArch ran these, so whoever has games and saves there goes on with it
+    if (QSettings set; !set.contains(u"emulatorDefaults"_s)) {
+        set.setValue(u"emulatorDefaults"_s, 18);
+        for (const QString &id : { u"psx"_s, u"dreamcast"_s, u"3ds"_s })
+            if (!m_folders.isEmpty() && !set.contains("consoles/"_L1 + id))
+                for (const QVariant &v : choices(id))
+                    if (const QString core = v.toMap().value(u"id"_s).toString(); core.startsWith("retroarch:"_L1)) {
+                        set.setValue("consoles/"_L1 + id, core);
+                        break;
+                    }
+    }
 }
 
 QVariantList Emulators::folders() const
@@ -1044,13 +1431,15 @@ void Emulators::remove(const QString &path)
 
 void Emulators::watch()
 {
-    if (const QStringList old = m_watch.directories(); !old.isEmpty())
+    if (const QStringList old = m_watch.directories() + m_watch.files(); !old.isEmpty())
         m_watch.removePaths(old);
     QStringList dirs;
     for (const Folder &f : std::as_const(m_folders)) {
         if (!QFileInfo(f.path).isDir())
             continue;
         dirs << f.path;
+        if (const QString ini = f.path + "/scummvm.ini"_L1; QFileInfo::exists(ini))
+            dirs << ini; // its list of games
         for (const QString &sub : QDir(f.path).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
             if (dirs.size() < 500)
                 dirs << f.path + u'/' + sub;

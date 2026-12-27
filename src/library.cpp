@@ -64,7 +64,7 @@ QVariant GameModel::data(const QModelIndex &index, int role) const
     case IdRole: return g.id;
     case SourceRole: return g.source;
     case Qt::DisplayRole:
-    case NameRole: return g.name;
+    case NameRole: return nameOf(g);
     case InstalledRole: return g.installed;
     case SizeRole: return g.size;
     case CoverRole: return art(g, u"cover");
@@ -112,7 +112,12 @@ QVariant GameModel::data(const QModelIndex &index, int role) const
 
 QString GameModel::keyOf(const Game &g) const
 {
-    // A console's version of a game isn't the PC's, so those are only taken together by hand
+    // A console's version of a game isn't the PC's, so those are only taken together by hand.
+    // Regions, revisions and discs of the same one belong together, though.
+    if (g.source == "rom"_L1 && g.merge.isEmpty() && m_merging && g.installed) {
+        const QString set = Emulators::setOf(g);
+        return set.isEmpty() ? QString() : u'#' + set;
+    }
     if (g.merge == "-"_L1 || (g.emulated() && g.merge.isEmpty()) || g.isLauncher() || (g.absent && !g.installed))
         return {};
     if (!g.merge.isEmpty())
@@ -148,7 +153,9 @@ QStringList GameModel::copies(const QString &id) const
     if (!ids)
         return { id };
     QStringList out = *ids;
-    std::sort(out.begin(), out.end(), [](const QString &a, const QString &b) {
+    std::sort(out.begin(), out.end(), [this](const QString &a, const QString &b) {
+        if (a.startsWith("rom:"_L1) && b.startsWith("rom:"_L1))
+            return Emulators::before(*find(a), *find(b));
         const auto x = order.indexOf(a.section(u':', 0, 0)), y = order.indexOf(b.section(u':', 0, 0));
         return x != y ? x < y : a < b;
     });
@@ -160,10 +167,12 @@ QString GameModel::lead(const QString &id) const
     if (!group(id))
         return id;
     const Game *best = nullptr;
-    auto worth = [](const Game &g) {
+    // Of a game's discs and versions, the one that was played last goes on
+    const bool versions = m_keys.value(id).startsWith(u'#');
+    auto worth = [versions](const Game &g) {
         // Hidden copies come last, so hiding one of them by hand keeps working
         const bool begun = (g.fromStore() || g.fromLauncher()) && !g.path.isEmpty();
-        return std::tuple(!g.hidden, g.preferred, g.installed, begun, g.playtime);
+        return std::tuple(!g.hidden, g.preferred, g.installed, begun, versions ? g.lastPlayed : g.playtime);
     };
     for (const QString &one : copies(id))
         if (const Game *g = find(one); !best || worth(*g) > worth(*best))
@@ -190,8 +199,20 @@ QString GameModel::art(const Game &game, QStringView kind) const
     return game.art(kind);
 }
 
+QString GameModel::nameOf(const Game &g) const
+{
+    if (g.source != "rom"_L1 || group(g.id) || m_versions.value(m_sets.value(g.id)) < 2)
+        return g.name;
+    const QString tags = Emulators::tags(g).join(u", "_s);
+    return tags.isEmpty() ? g.name : g.name + " ("_L1 + tags + u')';
+}
+
 void GameModel::join(const Game &game)
 {
+    if (const QString set = game.installed ? Emulators::setOf(game) : QString(); !set.isEmpty()) {
+        m_sets.insert(game.id, set);
+        ++m_versions[set];
+    }
     if (const QString key = keyOf(game); !key.isEmpty()) {
         m_keys.insert(game.id, key);
         m_groups[key] << game.id;
@@ -200,6 +221,8 @@ void GameModel::join(const Game &game)
 
 void GameModel::leave(const QString &id)
 {
+    if (const QString set = m_sets.take(id); !set.isEmpty() && --m_versions[set] <= 0)
+        m_versions.remove(set);
     const QString key = m_keys.take(id);
     if (const auto it = m_groups.find(key); it != m_groups.end()) {
         it->removeOne(id);
@@ -226,6 +249,8 @@ void GameModel::setMerging(bool on)
     m_merging = on;
     m_keys.clear();
     m_groups.clear();
+    m_sets.clear();
+    m_versions.clear();
     for (const Game &g : std::as_const(m_games))
         join(g);
     if (!m_games.isEmpty())
@@ -256,7 +281,7 @@ void GameModel::put(const Game &game)
     } else if (m_games.at(*it) != game) {
         const int row = int(*it);
         const QString before = m_keys.value(game.id);
-        const bool moves = keyOf(game) != before;
+        const bool moves = keyOf(game) != before || (game.installed ? Emulators::setOf(game) : QString()) != m_sets.value(game.id);
         if (moves)
             leave(game.id);
         m_games[row] = game;
@@ -601,15 +626,23 @@ QVariantMap Library::get(const QString &id, int) const
     QVariantList copies;
     qint64 played = 0, last = 0;
     bool favorite = false;
-    for (const QString &c : m_model.copies(id)) {
+    const QStringList ids = m_model.copies(id);
+    QList<const Game *> roms;
+    for (const QString &c : ids)
+        if (const Game *copy = m_model.find(c); copy->source == "rom"_L1)
+            roms << copy;
+    const QStringList labels = roms.size() > 1 ? Emulators::labels(roms) : QStringList();
+    const bool versions = roms.size() == ids.size(); // of one game for one console
+    for (const QString &c : ids) {
         const Game &copy = *m_model.find(c);
-        copies << QVariantMap{ { u"id"_s, c }, { u"source"_s, copy.source }, { u"platform"_s, copy.platform }, { u"name"_s, copy.name }, { u"installed"_s, copy.installed }, { u"preferred"_s, copy.preferred } };
+        const QString console = copy.emulated() ? Emulators::consoleName(copy.platform) : QString(), label = labels.value(roms.indexOf(&copy));
+        copies << QVariantMap{ { u"label"_s, versions ? label : label.isEmpty() ? console : console + u", "_s + label }, { u"id"_s, c }, { u"source"_s, copy.source }, { u"platform"_s, copy.platform }, { u"name"_s, copy.name }, { u"installed"_s, copy.installed }, { u"preferred"_s, copy.preferred } };
         played += copy.playtime;
         last = std::max(last, copy.lastPlayed);
         favorite = favorite || copy.favorite;
     }
     const Game *runner = g->fromLauncher() && !g->isLauncher() ? m_model.find(Launchers::entryId(g->source)) : g;
-    return { { u"id"_s, g->id }, { u"source"_s, g->source }, { u"sourceId"_s, g->sourceId }, { u"name"_s, g->name },
+    return { { u"id"_s, g->id }, { u"source"_s, g->source }, { u"sourceId"_s, g->sourceId }, { u"name"_s, m_model.nameOf(*g) }, { u"versions"_s, versions && ids.size() > 1 },
              { u"installed"_s, g->installed }, { u"size"_s, g->size }, { u"cover"_s, m_model.art(*g, u"cover") }, { u"hero"_s, m_model.art(*g, u"hero") },
              { u"logo"_s, m_model.art(*g, u"logo") }, { u"ownCover"_s, g->cover }, { u"path"_s, g->path }, { u"options"_s, g->options },
              { u"playtime"_s, played }, { u"lastPlayed"_s, last }, { u"favorite"_s, favorite }, { u"copies"_s, copies }, { u"apart"_s, g->merge == "-"_L1 }, { u"status"_s, m_model.status(id) },
@@ -1278,7 +1311,7 @@ QString Library::play(const QString &id)
     }
 
     const QFileInfo file(g.path);
-    if (!file.isFile())
+    if (!Emulators::there(g))
         return fail(tr("%1 isn't there any more.").arg(g.path));
     const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QProcessEnvironment env = gameEnvironment(token);

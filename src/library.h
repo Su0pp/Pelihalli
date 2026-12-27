@@ -63,6 +63,8 @@ public:
     // Copies of one game from different stores. Only the first of them, its lead, is shown, with
     // the playtime of all. Alone in the list when there's no other.
     QStringList copies(const QString &id) const;
+    // Two versions of one game that aren't shown as one have something added to tell them apart
+    QString nameOf(const Game &game) const;
     // The copy to show and play: the one chosen by hand, or else an installed one
     QString lead(const QString &id) const;
     // Whether same-named games of different stores are taken together by themselves
@@ -83,6 +85,8 @@ private:
     QList<Game> m_games;
     QHash<QString, qsizetype> m_rows;
     QHash<QString, QString> m_keys;       // id → the key of its group
+    QHash<QString, QString> m_sets;       // emulated games: id → what its other versions have too
+    QHash<QString, int> m_versions;       // and how many there are
     QHash<QString, QStringList> m_groups; // key → ids
     bool m_merging = true;
     QHash<QString, QString> m_states;

@@ -10,6 +10,7 @@ Rectangle {
     readonly property var info: gameId === "" ? ({}) : Library.online.info(gameId, Library.online.revision)
     readonly property var shots: info.screenshots ?? []
     readonly property bool shown: gameId !== ""
+    readonly property string needs: game.emulated && Library.emulators.list ? Library.emulators.needs(game.platform, game.proton ?? "") : ""
     readonly property var emulator: {
         if (!game.emulated || !Library.emulators.list) return null
         const all = Library.emulators.choices(game.platform), wanted = Library.emulators.choice(game.platform)
@@ -239,18 +240,24 @@ Rectangle {
             width: parent.width
             spacing: 10
             visible: page.copies.length > 1
-            Text { height: 40; verticalAlignment: Text.AlignVCenter; text: qsTr("Play from"); color: Theme.textMuted; font { family: Theme.font; pixelSize: Theme.textSmall } }
+            Text { height: 40; verticalAlignment: Text.AlignVCenter; text: page.game.versions ? qsTr("Version") : qsTr("Play from"); color: Theme.textMuted; font { family: Theme.font; pixelSize: Theme.textSmall } }
             Repeater {
                 model: page.copies
                 Chip {
                     required property var modelData
                     icon: Theme.sourceIcon(modelData.source)
-                    text: modelData.source === "rom" ? Theme.sourceName("rom:" + modelData.platform) : Theme.sourceName(modelData.source)
-                    note: modelData.installed ? qsTr("installed") : ""
+                    text: modelData.label || Theme.sourceName(modelData.source)
+                    note: modelData.installed && !page.game.versions ? qsTr("installed") : ""
                     checked: modelData.id === page.gameId
                     onClicked: if (!checked) { const id = modelData.id; playButton.forceActiveFocus(Qt.TabFocusReason); Library.prefer(page.gameId, id); page.gameId = id; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id) }
                 }
             }
+        }
+        Row {
+            visible: page.needs !== ""
+            spacing: 10
+            Icon { path: Icons.shieldAlert; size: 20; color: Theme.orange }
+            Text { width: Math.min(page.width - 140, 860); text: page.needs; color: Theme.textDim; wrapMode: Text.Wrap; textFormat: Text.PlainText; font { family: Theme.font; pixelSize: Theme.textSmall } }
         }
         AchievementsCard { visible: page.awards.total > 0; width: Math.min(parent.width, 900); awards: page.awards; onOpened: page.achievements(page.gameId) }
         Text {

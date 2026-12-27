@@ -318,7 +318,7 @@ Window {
             , { text: qsTr("Shortcuts…"), icon: Icons.shortcut, action: "shortcuts" }
         ]).concat(Library.mods.covers(id) ? [{ text: qsTr("Mods…"), icon: Icons.puzzle, action: "mods" }] : [])
           .concat(Library.backups.covers(id) ? [{ text: qsTr("Save backups…"), icon: Icons.saveBackup, action: "backups" }] : [])
-          .concat(g.kind !== "game" ? [] : [g.copies.length > 1 ? { text: qsTr("Copies…"), icon: Icons.copies, action: "copies" } : { text: qsTr("Merge with…"), icon: Icons.merge, action: "merge" }],
+          .concat(g.kind !== "game" ? [] : [g.copies.length > 1 ? { text: g.versions ? qsTr("Versions…") : qsTr("Copies…"), icon: Icons.copies, action: "copies" } : { text: qsTr("Merge with…"), icon: Icons.merge, action: "merge" }],
                  store ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
                         { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" }].concat(
                         Library.saves.state(id).supported && g.installed ? [{ text: qsTr("Cloud saves…"), icon: Icons.cloud, action: "saves" }] : [], [
@@ -642,8 +642,8 @@ Window {
                 submenu.openAt(anchor.item, anchor.x, anchor.y)
                 break
             case "copies":
-                submenu.items = [{ header: qsTr("Which one to play") }, { text: qsTr("Automatic, installed ones first"), icon: g.copies.some(c => c.preferred) ? "" : Icons.check, action: "prefer:" }]
-                    .concat(g.copies.map(c => ({ text: Theme.sourceName(c.source) + (c.installed ? qsTr(", installed") : ""), icon: c.preferred ? Icons.check : "", action: "prefer:" + c.id })),
+                submenu.items = [{ header: qsTr("Which one to play") }, { text: g.versions ? qsTr("Automatic, the last one played") : qsTr("Automatic, installed ones first"), icon: g.copies.some(c => c.preferred) ? "" : Icons.check, action: "prefer:" }]
+                    .concat(g.copies.map(c => ({ text: (c.label || Theme.sourceName(c.source)) + (c.installed && !g.versions ? qsTr(", installed") : ""), icon: c.preferred ? Icons.check : "", action: "prefer:" + c.id })),
                         [{ separator: true }, { text: qsTr("Merge with another…"), icon: Icons.merge, action: "merge" }, { text: qsTr("Show each on its own"), icon: Icons.split, action: "separate" }])
                 submenu.openAt(anchor.item, anchor.x, anchor.y)
                 break

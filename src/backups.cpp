@@ -203,7 +203,9 @@ QString Backups::keyOf(const Game &g) const
 QStringList Backups::sharedPlaces(const QString &emulator, bool sandboxed)
 {
     static const QHash<QString, QString> apps{ { u"pcsx2"_s, u"net.pcsx2.PCSX2"_s }, { u"ppsspp"_s, u"org.ppsspp.PPSSPP"_s }, { u"rpcs3"_s, u"net.rpcs3.RPCS3"_s },
-                                               { u"dolphin"_s, u"org.DolphinEmu.dolphin-emu"_s }, { u"eden"_s, u"dev.eden_emu.eden"_s } };
+                                               { u"dolphin"_s, u"org.DolphinEmu.dolphin-emu"_s }, { u"eden"_s, u"dev.eden_emu.eden"_s },
+                                               { u"duckstation"_s, u"org.duckstation.DuckStation"_s }, { u"cemu"_s, u"info.cemu.Cemu"_s }, { u"azahar"_s, u"org.azahar_emu.Azahar"_s }, { u"scummvm"_s, u"org.scummvm.ScummVM"_s },
+                                               { u"shadps4"_s, u"net.shadps4.shadPS4"_s }, { u"vita3k"_s, {} } };
     if (!apps.contains(emulator))
         return {};
     const QString app = QDir::homePath() + "/.var/app/"_L1 + apps.value(emulator);
@@ -217,6 +219,18 @@ QStringList Backups::sharedPlaces(const QString &emulator, bool sandboxed)
         return { config + "/rpcs3/dev_hdd0/home/00000001/savedata"_L1 };
     if (emulator == "eden"_L1)
         return { data + "/eden/nand/user/save"_L1 };
+    if (emulator == "duckstation"_L1)
+        return { config + "/duckstation/memcards"_L1, data + "/duckstation/memcards"_L1 };
+    if (emulator == "cemu"_L1)
+        return { data + "/Cemu/mlc01/usr/save/00050000"_L1 };
+    if (emulator == "azahar"_L1)
+        return { data + "/azahar-emu/sdmc/Nintendo 3DS"_L1 };
+    if (emulator == "scummvm"_L1)
+        return { data + "/scummvm/saves"_L1 };
+    if (emulator == "shadps4"_L1)
+        return { data + "/shadPS4/home"_L1, data + "/shadPS4/savedata"_L1 };
+    if (emulator == "vita3k"_L1)
+        return { data + "/Vita3K/Vita3K/ux0/user/00/savedata"_L1 };
     // Wii discs and WiiWare; the rest there belongs to the console
     return { data + "/dolphin-emu/GC"_L1, data + "/dolphin-emu/Wii/title/00010000"_L1, data + "/dolphin-emu/Wii/title/00010001"_L1, data + "/dolphin-emu/Wii/title/00010004"_L1 };
 }
