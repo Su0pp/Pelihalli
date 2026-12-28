@@ -3127,7 +3127,8 @@ last: 'wrapped
     }
 
     void deals();
-    void dealsPace(); // both below
+    void dealsPace();
+    void gameDisplay(); // all below
 
     void captures()
     {
@@ -3475,6 +3476,158 @@ void TestCore::dealsPace()
     QCOMPARE(asked[0].second + asked[1].second + asked[2].second, 230);
     QVERIFY2(asked[1].first - asked[0].first >= 450 && asked[2].first - asked[1].first >= 450, "too close together");
     QCOMPARE(d.wishes(u"name"_s)[0].toMap()[u"state"_s].toString(), u"unknown"_s);
+}
+// ---- The screen while a game runs
+
+void TestCore::gameDisplay()
+{
+    const QByteArray monitors = R"([
+      {"id":1,"name":"HDMI-A-1","width":1920,"height":1080,"refreshRate":60.0,"x":2560,"y":0,"scale":1.0,"transform":0,"focused":false,"vrr":false,"currentFormat":"XRGB8888","availableModes":["1920x1080@60.00Hz"]},
+      {"id":0,"name":"DP-3","width":2560,"height":1440,"refreshRate":164.998,"x":0,"y":0,"scale":1.25,"transform":0,"focused":true,"vrr":false,"currentFormat":"XRGB2101010","colorManagementPreset":"wide","sdrBrightness":1.2,"sdrSaturation":1.0,
+       "availableModes":["2560x1440@59.95Hz","2560x1440@165.00Hz","2560x1440@143.91Hz","1920x1080@60.00Hz","1920x1080@59.94Hz","1920x1080@119.98Hz","bad"]}])";
+    const GameDisplay::Screen s = GameDisplay::fromHyprland(monitors);
+    QCOMPARE(s.name, u"DP-3"_s);
+    QCOMPARE(s.modes.size(), 6);
+    QCOMPARE(s.bits, 10);
+    QCOMPARE(GameDisplay::choose(s, {}, 144).text, u"2560x1440@143.91"_s);
+    QCOMPARE(GameDisplay::choose(s, u"1920x1080"_s, 0).text, u"1920x1080@119.98"_s);
+    QCOMPARE(GameDisplay::choose(s, u"1920x1080"_s, 60).text, u"1920x1080@60.00"_s);
+    QCOMPARE(GameDisplay::choose(s, u"1920x1080"_s, 240).text, u"1920x1080@119.98"_s);
+    QCOMPARE(GameDisplay::choose(s, u"800x600"_s, 60).width, 0);
+    QCOMPARE(GameDisplay::lua(s, u"1920x1080@60.00"_s, 2, false),
+             u"hl.monitor({ output = \"DP-3\", mode = \"1920x1080@60.00\", position = \"0x0\", scale = 1.25, transform = 0, bitdepth = 10, cm = \"wide\", sdrbrightness = 1.2, vrr = 2 })"_s);
+    QVERIFY(GameDisplay::lua(s, u"1920x1080@60.00"_s, -1, true).contains("bitdepth = 10, cm = \"hdr\""_L1));
+    QCOMPARE(GameDisplay::rule(s, u"1920x1080@60.00"_s, 1, false), u"DP-3,1920x1080@60.00,0x0,1.25,transform,0,bitdepth,10,cm,wide,vrr,1"_s);
+    const QByteArray outputs = R"({"DP-1":{"name":"DP-1","modes":[{"width":2560,"height":1440,"refresh_rate":59951,"is_preferred":true},{"width":2560,"height":1440,"refresh_rate":143912,"is_preferred":false},{"width":1920,"height":1080,"refresh_rate":60000,"is_preferred":false}],"current_mode":1,"vrr_supported":true,"vrr_enabled":true,"logical":{"x":0,"y":0,"scale":1.0}}})";
+    const GameDisplay::Screen n = GameDisplay::fromNiri(outputs, u"DP-1"_s);
+    QVERIFY(n.vrr && n.hz > 143 && n.width == 2560);
+    QCOMPARE(GameDisplay::choose(n, {}, 60).text, u"2560x1440@59.951"_s);
+    QVERIFY(GameDisplay::fromNiri(outputs, u"DP-9"_s).name.isEmpty());
+
+    // With programs that stand in for the compositors'
+    QTemporaryDir dir;
+    const auto put = [&](const QString &name, const QByteArray &data) {
+        QFile f(dir.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly) && f.write(data) == data.size());
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    };
+    const auto read = [&](const QString &name) { QFile f(dir.filePath(name)); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
+    // Only one screen, in lines that sed can change
+    const QByteArray one = R"([{"name":"DP-3","focused":true,"x":0,"y":0,"scale":1.0,"vrr":false,
+"width":2560,"height":1440,"refreshRate":165.0,
+"availableModes":["2560x1440@165.00Hz","2560x1440@60.00Hz","1920x1080@120.00Hz"]}])";
+    put(u"hyprctl"_s, "#!/bin/sh\ncd \"" + dir.path().toUtf8() + "\"\necho \"$*\" >> log\n" R"sh(
+mode() { w=${1%%x*}; r=${1#*x}; h=${r%%@*}; hz=${r#*@}; sed "s/^\"width\".*/\"width\":$w,\"height\":$h,\"refreshRate\":$hz,/" monitors > m2; mv m2 monitors; echo ok; }
+case "$1" in
+-j) cat monitors;;
+eval) if [ -e old ]; then echo "unknown request"; else mode "$(echo "$2" | sed 's/.*mode = "\([^"]*\)".*/\1/')"; fi;;
+keyword) if [ -e old ]; then mode "$(echo "$3" | cut -d, -f2)"; else echo "keyword can't work with non-legacy parsers. Use eval."; fi;;
+reload) mode 2560x1440@165.0;;
+esac
+)sh");
+    put(u"monitors"_s, one);
+    const QByteArray path = qgetenv("PATH");
+    const QString file = m_home.path() + "/.local/state/pelihalli/display.json"_L1;
+    const auto back = qScopeGuard([&] { qputenv("PATH", path); qunsetenv("HYPRLAND_INSTANCE_SIGNATURE"); qunsetenv("NIRI_SOCKET"); QFile::remove(file); });
+    qunsetenv("NIRI_SOCKET");
+    qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+    QVERIFY(!GameDisplay().works());
+    qputenv("PATH", dir.path().toUtf8() + ':' + path);
+    qputenv("HYPRLAND_INSTANCE_SIGNATURE", "one");
+    const auto log = [&] { const QString l = read(u"log"_s); QFile::remove(dir.filePath(u"log"_s)); return l; };
+    {
+        GameDisplay d;
+        QSignalSpy failed(&d, &GameDisplay::failed);
+        QVERIFY(d.works() && d.hdr());
+        d.look();
+        QCOMPARE(d.sizes(), (QStringList{ u"2560x1440"_s, u"1920x1080"_s }));
+        QCOMPARE(d.rates({}), (QVariantList{ 165, 60 }));
+        log();
+        d.begin(u"own:1"_s, u"One"_s, { { u"fps"_s, 60 } }); // nothing about the screen
+        QCOMPARE(log(), QString());
+        d.begin(u"own:1"_s, u"One"_s, { { u"hz"_s, 165 } }); // it's so already
+        QVERIFY(d.changedFor().isEmpty());
+        d.begin(u"own:1"_s, u"One"_s, { { u"screen"_s, u"640x480"_s } });
+        QCOMPARE(failed.count(), 1);
+        QVERIFY(d.changedFor().isEmpty() && !QFile::exists(file));
+
+        d.begin(u"own:1"_s, u"One"_s, { { u"screen"_s, u"1920x1080"_s } });
+        QCOMPARE(d.changedFor(), u"own:1"_s);
+        QCOMPARE(d.size(), QSize(1920, 1080));
+        QVERIFY(QFile::exists(file) && read(u"monitors"_s).contains("\"width\":1920"_L1));
+        d.begin(u"own:2"_s, u"Two"_s, { { u"hz"_s, 60 } }); // the first one has it
+        QCOMPARE(d.changedFor(), u"own:1"_s);
+        log();
+        d.follow({ u"own:1"_s, u"own:2"_s });
+        QCOMPARE(log(), QString());
+    }
+    {
+        GameDisplay d; // Pelihalli was closed while the game went on
+        QCOMPARE(d.changedFor(), u"own:1"_s);
+        d.follow({ u"own:2"_s });
+        QVERIFY(d.changedFor().isEmpty() && !QFile::exists(file));
+        QVERIFY(read(u"monitors"_s).contains("\"width\":2560,\"height\":1440,\"refreshRate\":165"_L1));
+        QVERIFY(!log().contains("reload"_L1)); // it knew all there was to put back
+
+        // Variable refresh rate: its rule isn't known, so the settings are read again
+        d.begin(u"own:1"_s, u"One"_s, { { u"vrr"_s, u"full"_s }, { u"hdr"_s, u"on"_s } });
+        QVERIFY(log().contains("cm = \"hdr\", vrr = 2"_L1));
+        d.follow({});
+        QVERIFY(log().contains("reload"_L1));
+
+        // Changed by hand while playing: that stays
+        d.begin(u"own:1"_s, u"One"_s, { { u"screen"_s, u"1920x1080"_s } });
+        put(u"monitors"_s, QByteArray(one).replace("165.0,", "60.0,"));
+        d.follow({});
+        QVERIFY(read(u"monitors"_s).contains("\"refreshRate\":60.0"_L1));
+
+        // Hyprland before 0.55
+        put(u"monitors"_s, one);
+        put(u"old"_s, "x");
+        d.begin(u"own:1"_s, u"One"_s, { { u"hz"_s, 60 } });
+        QVERIFY(log().contains("keyword monitor DP-3,2560x1440@60.00,0x0,1,transform,0"_L1));
+        QCOMPARE(d.changedFor(), u"own:1"_s);
+        d.follow({});
+        QVERIFY(read(u"monitors"_s).contains("\"refreshRate\":165"_L1));
+        QFile::remove(dir.filePath(u"old"_s));
+        d.begin(u"own:1"_s, u"One"_s, { { u"hz"_s, 60 } });
+    }
+    qputenv("HYPRLAND_INSTANCE_SIGNATURE", "two"); // logged in again
+    QVERIFY(GameDisplay().changedFor().isEmpty() && !QFile::exists(file));
+
+    // From a game's start to its end, in the library
+    put(u"monitors"_s, one);
+    put(u"game.sh"_s, "#!/bin/sh\nsleep 3\n");
+    {
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        const QString id = lib.saveOwn({}, { { u"path"_s, dir.filePath(u"game.sh"_s) }, { u"name"_s, u"Little"_s } });
+        lib.setExtra(id, u"screen"_s, u"1920x1080"_s);
+        QCOMPARE(lib.play(id), QString());
+        QVERIFY(read(u"monitors"_s).contains("\"width\":1920"_L1));
+        QTRY_VERIFY_WITH_TIMEOUT(read(u"monitors"_s).contains("\"width\":2560"_L1), 20000);
+        QVERIFY(lib.get(id)[u"state"_s].toString().isEmpty());
+        lib.removeOwn(id);
+    }
+
+    qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+    qputenv("NIRI_SOCKET", "/x");
+    put(u"outputs"_s, outputs);
+    put(u"niri"_s, "#!/bin/sh\ncd \"" + dir.path().toUtf8() + "\"\necho \"$*\" >> log\ncase \"$*\" in *focused-output) echo '{\"name\":\"DP-1\"}';; *-j*outputs) cat outputs;; *' mode 2560x1440@59.951') sed -i 's/\"current_mode\":1/\"current_mode\":0/' outputs;; *' mode 2560x1440@143.912') sed -i 's/\"current_mode\":0/\"current_mode\":1/' outputs;; esac\n");
+    log();
+    GameDisplay d;
+    QVERIFY(d.works() && !d.hdr());
+    d.begin(u"own:1"_s, u"One"_s, { { u"hz"_s, 60 }, { u"vrr"_s, u"off"_s }, { u"hdr"_s, u"on"_s } });
+    QString said = log();
+    QVERIFY(said.contains("msg output DP-1 mode 2560x1440@59.951"_L1) && said.contains("msg output DP-1 vrr off"_L1));
+    d.follow({});
+    said = log();
+    QVERIFY(said.contains("msg output DP-1 mode 2560x1440@143.912"_L1) && said.contains("msg output DP-1 vrr on"_L1));
+
+    // The game hears of HDR as well
+    const Extras::Wrap w = Extras::wrap({ { u"hdr"_s, u"auto"_s } }, {}, {}, true);
+    QVERIFY(w.env.contains(std::pair(u"PROTON_ENABLE_HDR"_s, u"1"_s)));
+    QVERIFY(Extras::forSteam({ { u"hdr"_s, u"auto"_s } }, {}, {}).endsWith("PROTON_ENABLE_HDR=1 %command%"_L1));
 }
 #endif
 

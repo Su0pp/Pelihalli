@@ -1316,7 +1316,9 @@ sleep 60
         m_pages["/file"] = program;
         const QString path = home("/.local/share/pelihalli/tools/legendary-0.21.1");
         Library lib;
-        QSignalSpy failed(&lib, &Library::failed);
+        // GOG may still be signed in from another test, and says at any time that its program can't be had
+        QStringList failed;
+        connect(&lib, &Library::failed, &lib, [&](const QString &text) { if (!text.startsWith("gogdl"_L1)) failed << text; });
         const QString code = u"0123456789abcdef0123"_s;
         lib.stores()->signIn(u"epic"_s, code); // GitHub is away
         QTRY_VERIFY(!failed.isEmpty() && !lib.stores()->accounts()[u"epic"_s].toMap()[u"state"_s].toString().startsWith("work"_L1));
@@ -1324,14 +1326,14 @@ sleep 60
         m_pages[page] = release("sha256:" + QByteArray(64, '0'));
         QVERIFY(lib.stores()->signIn(u"epic"_s, code));
         QTRY_VERIFY(!failed.isEmpty() && !lib.stores()->accounts()[u"epic"_s].toMap()[u"state"_s].toString().startsWith("work"_L1));
-        QVERIFY(failed.first().first().toString().contains("checksum"_L1));
+        QVERIFY(failed.first().contains("checksum"_L1));
         QVERIFY(!QFile::exists(path));
         failed.clear();
         m_pages[page] = release("sha256:" + sum);
         write(home("/.local/share/pelihalli/tools/legendary-0.1"), "old");
         QVERIFY(lib.stores()->signIn(u"epic"_s, code));
         QTRY_COMPARE(lib.stores()->accounts()[u"epic"_s].toMap()[u"state"_s].toString(), u"in"_s);
-        QVERIFY(failed.isEmpty());
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.join(u' ')));
         QVERIFY(QFileInfo(path).isExecutable());
         QVERIFY(!QFile::exists(home("/.local/share/pelihalli/tools/legendary-0.1")));
     }

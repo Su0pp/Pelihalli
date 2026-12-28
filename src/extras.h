@@ -15,6 +15,7 @@
 //     size: "1920x1080"   what the game sees; "" for the screen's own
 //     window: "x11" | "sdl" | "wayland"      how Gamescope opens its window; "" for what suits
 //     upscale: "fsr" | "nis" | "integer"     how that's made to fit; "" leaves it to Gamescope
+//   screen, hz, vrr, hdr   the screen while it runs; see GameDisplay
 //   fps: int         frames a second at most, 0 for no limit
 namespace Extras {
 

@@ -117,6 +117,7 @@ controller, a keyboard or a mouse.
 **Playing**
 - Steam games start through Steam, so its own settings, overlay and cloud saves apply
 - Switches for MangoHud, GameMode, Gamescope and a frame limit, for all games or one by one
+- Another resolution, refresh rate, variable refresh rate or HDR while a game runs, on Hyprland and niri, and everything back afterwards
 - Steam-style launch options for the others, such as `MANGOHUD=1 gamemoderun %command% -w`
 - Windows games run with Proton through umu-launcher, each with a prefix of its own
 - Run installers, Wine settings and winetricks components in a game's prefix
@@ -270,7 +271,7 @@ hl.bind("SUPER + F12", hl.dsp.exec_cmd("pelihalli --screenshot"))
 ### Deals
 
 - **Free now** has games that are free to keep for a while, from Steam, Epic Games, GOG, itch.io and other places. Choosing
-  one opens its page in your browser, where you claim it. *Add-ons too* shows DLC as well. *Key* means that another site hands
+  one opens its page in your browser, where you claim it. The first button shows one store only. *Add-ons too* shows DLC as well. *Key* means that another site hands
   out a key, often after signing up there. The lists come from [GamerPower](https://www.gamerpower.com) and
   [freesteamgames.now](https://www.freesteamgames.now).
 - **Wishlist:** search for games, take over your wishlist from Steam, or copy links to games and choose *Links I've
@@ -452,6 +453,25 @@ a game's menu can differ from them, and takes options written as in Steam too.
   other choices in *Launch options…*.
 - **Gamescope's Vulkan layer** is also turned off with NVIDIA's driver, as games may fail to open their
   picture through it. `DISABLE_GAMESCOPE_WSI= %command%` as a game's own option turns it on again.
+
+### The screen while a game runs
+
+On Hyprland and niri, *Launch options…* in a game's menu can give it another resolution, refresh rate, and variable refresh
+rate, and on Hyprland also HDR. *Playing* in Settings has the same for all games. It counts for games of every
+store, Steam's too, also when they're started outside Pelihalli while it's open or in the tray.
+
+- **Which screen:** the one that has the focus when the game starts. Only what the screen offers by itself can be chosen.
+  On a screen without the chosen resolution nothing is changed; without the chosen refresh rate, it gets the highest.
+- **Afterwards** everything is put back. If Pelihalli is closed before the game, that happens the next time it's
+  opened. If you change the resolution or refresh rate yourself meanwhile, that stays.
+- **Variable refresh rate and HDR on Hyprland:** it doesn't tell how these were set up, so Pelihalli has it read its settings
+  again afterwards (`hyprctl reload`). Changes made by hand or by other programs without saving them are lost then.
+  On niri, `on-demand` isn't known either: put `variable-refresh-rate on-demand=true` back by saving niri's settings.
+- **HDR** tells the game that it may use HDR, through Proton's own Wayland window. That needs an HDR screen and a recent
+  GE-Proton or CachyOS' Proton, and the game's own HDR setting. *Let Hyprland switch* leaves the screen to Hyprland, which
+  changes it for a game in full screen (0.55 or newer, `render:cm_auto_hdr`). *On for the whole screen* forces it, for when
+  that doesn't work. For Steam's games it's part of the text to copy. It doesn't reach games in the EA app, Ubisoft Connect and Battle.net.
+  With NVIDIA's driver this is still new. If a game closes right away or its colours are washed out, turn it off again.
 
 ### Backlog
 
@@ -665,6 +685,7 @@ All of them are free and are added in Settings.
 | `~/.cache/pelihalli/covers/` | Names of the covers RetroArch has for each console |
 | `~/.cache/pelihalli/save-places.tsv` | Where games keep their saves |
 | `~/.cache/pelihalli/installers/` | Installers of the EA app, Ubisoft Connect and Battle.net |
+| `~/.local/state/pelihalli/display.json` | How the screen was, while a game has changed it |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each game not from Steam, and of its first set-up |
 
 Proton downloads go to `compatibilitytools.d` in Steam's folder. Apart from mods, nothing
@@ -754,6 +775,7 @@ src/          C++
   proton      Proton versions: finding, downloading, removing
   online      info and artwork: Steam's store, SteamGridDB, IGDB
   stores      Epic Games and GOG, through Legendary and gogdl
+  gamedisplay resolution, refresh rate and HDR while a game runs
   galaxy      achievements in GOG games, through Comet
   direct      itch.io and Humble Bundle: files, unpacking, what to start
   saves       cloud saves: which side is newer, copies, asking

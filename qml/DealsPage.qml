@@ -7,7 +7,18 @@ FocusScope {
     property string order: "deal"
     readonly property var deals: Library.deals
     readonly property int tick: deals.revision + Library.revision
-    readonly property var free: { Settings.freeDlc; return deals.free(tick) }
+    readonly property var allFree: { Settings.freeDlc; return deals.free(tick) }
+    property string store: "" // the name of the one whose free games are shown
+    onStoreChanged: { grid.currentIndex = 0; grid.positionViewAtBeginning() }
+    readonly property var free: store === "" ? allFree : allFree.filter(o => o.storeName === store)
+    // The big ones are always there to choose: that there's nothing is an answer too
+    readonly property var stores: {
+        const n = {}
+        for (const o of allFree) n[o.storeName] = (n[o.storeName] ?? 0) + 1
+        const usual = ["Steam", "Epic Games", "GOG", "itch.io"], rest = Object.keys(n).filter(s => !usual.includes(s))
+        if (store !== "" && !usual.includes(store) && !rest.includes(store)) rest.push(store)
+        return [{ label: qsTr("All stores"), value: "" }].concat(usual.concat(rest.sort()).map(s => ({ label: s + "  ·  " + (n[s] ?? 0), value: s })))
+    }
     readonly property var wishes: { Settings.keyshops; return deals.wishes(order, tick) }
     readonly property var bundles: deals.bundles(tick)
     readonly property Item view: tab === "free" ? grid : tab === "wishes" ? list : packs
@@ -74,6 +85,7 @@ FocusScope {
         anchors { left: parent.left; leftMargin: 12; right: parent.right; rightMargin: Theme.edge; top: header.bottom; topMargin: 14 }
         height: 40
         spacing: 8
+        Picker { visible: page.tab === "free"; options: page.stores; current: page.store; onPicked: v => page.store = v }
         Button { visible: page.tab === "free"; icon: Settings.freeDlc ? Icons.check : Icons.plus; text: qsTr("Add-ons too"); onClicked: Settings.freeDlc = !Settings.freeDlc }
         Button { id: adder; visible: page.tab === "wishes"; icon: Icons.plus; text: qsTr("Add…"); onClicked: page.addMenu(adder) }
         Picker {
@@ -323,7 +335,7 @@ FocusScope {
         Text {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            text: page.tab === "free" ? qsTr("Nothing is free to keep right now, or the lists couldn't be reached.")
+            text: page.tab === "free" ? (page.store !== "" && page.allFree.length ? qsTr("Nothing on %1 is free to keep right now.").arg(page.store) : qsTr("Nothing is free to keep right now, or the lists couldn't be reached."))
                 : page.tab === "wishes" ? qsTr("Games you'd like to have go here. Search for one, take over your wishlist from Steam, or paste links to games.")
                                           + (page.deals.hasKey ? "" : " " + qsTr("With a free key from GG.deals you see what they cost, and hear about it when they're cheap."))
                 : page.deals.hasKey ? qsTr("There are no bundles right now, or GG.deals couldn't be reached.")

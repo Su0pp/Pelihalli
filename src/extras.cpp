@@ -35,6 +35,14 @@ Extras::Wrap Extras::wrap(const QVariantMap &x, const QVariantMap &tools, const 
     const auto has = [&](const char *key) { return tools.value(QLatin1String(key)).toBool(); };
     const int fps = std::clamp(x.value(u"fps"_s).toInt(), 0, 1000);
     const bool gamescope = on("gamescope") && has("gamescope");
+    // The game has to be told that it may use HDR. DXVK's variable is for Gamescope and older
+    // Protons; the others need Proton's own Wayland window, as X11 has no HDR.
+    const bool hdr = !x.value(u"hdr"_s).toString().isEmpty();
+    if (hdr) {
+        out.env << std::pair(u"DXVK_HDR"_s, u"1"_s);
+        if (!gamescope)
+            out.env << std::pair(u"PROTON_ENABLE_WAYLAND"_s, u"1"_s) << std::pair(u"PROTON_ENABLE_HDR"_s, u"1"_s);
+    }
     if (gamescope) {
         // Without a size it would open a small window and stretch that
         out.before << u"gamescope"_s;
@@ -55,6 +63,8 @@ Extras::Wrap Extras::wrap(const QVariantMap &x, const QVariantMap &tools, const 
         else if (window == "wayland"_L1)
             out.before << u"--backend"_s << u"wayland"_s;
         out.before << u"-f"_s;
+        if (hdr)
+            out.before << u"--hdr-enabled"_s;
         if (screen.isValid())
             out.before << u"-W"_s << QString::number(screen.width()) << u"-H"_s << QString::number(screen.height());
         const QStringList size = x.value(u"size"_s).toString().split(u'x');

@@ -74,7 +74,7 @@ Dialog {
                 Text { text: qsTr("For Steam"); color: Theme.text; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
                 Text {
                     width: parent.width
-                    text: qsTr("Steam starts this game, so it needs these in its own launch options. Copy them, open the game's properties there and paste them under General.")
+                    text: qsTr("Steam starts this game, so it needs these in its own launch options. Copy them, open the game's properties there and paste them under General.") + (Library.display.works ? " " + qsTr("Resolution and refresh rates aren't among them, as Pelihalli changes those itself while it's open.") : "")
                     color: Theme.textMuted
                     wrapMode: Text.Wrap
                     font { family: Theme.font; pixelSize: Theme.textSmall }

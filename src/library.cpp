@@ -565,6 +565,7 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(&m_captures, &Captures::message, this, &Library::message);
     connect(&m_captures, &Captures::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_captures, [this] { m_captures.setSteam(m_steam.root, m_user.accountId); });
+    connect(&m_display, &GameDisplay::failed, this, &Library::failed);
     connect(&m_deals, &Deals::message, this, &Library::message);
     connect(&m_deals, &Deals::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_deals, [this] { m_deals.setSteam(m_user.id64); });
@@ -1268,8 +1269,12 @@ QString Library::play(const QString &id)
         // Steam prints a lot, and may keep running after this
         p.setStandardOutputFile(QProcess::nullDevice());
         p.setStandardErrorFile(QProcess::nullDevice());
-        if (!p.startDetached())
+        if (g.installed)
+            beginDisplay(g);
+        if (!p.startDetached()) {
+            followDisplay();
             return fail(tr("Steam couldn't be started."));
+        }
         if (g.installed) {
             m_starting.insert(id, nowSecs());
             m_waiting.insert(id, waiting);
@@ -1286,8 +1291,12 @@ QString Library::play(const QString &id)
     if (g.isLauncher())
         return startLauncher(g.source, {}) ? QString() : u"error"_s;
     if (g.fromLauncher()) {
-        if (!startLauncher(g.source, Launchers::arguments(g, !g.installed)))
+        if (g.installed)
+            beginDisplay(g);
+        if (!startLauncher(g.source, Launchers::arguments(g, !g.installed))) {
+            followDisplay();
             return u"error"_s;
+        }
         if (g.installed) { // it's running once its own program is
             m_starting.insert(id, nowSecs());
             m_model.setState(id, u"starting"_s);
@@ -1524,9 +1533,11 @@ bool Library::start(const Game &g, const QString &token, const QStringList &comm
     QVariantMap defaults = m_extras;
     if (g.emulated()) // they keep the console's own speed, which a limit for all games would upset
         defaults.remove(u"fps"_s);
+    beginDisplay(g);
+    const QSize screen = m_display.size().isValid() ? m_display.size() : screenSize();
     // The launchers are left alone: the switches are for games
     const Extras::Wrap extras = g.isLauncher() ? Extras::Wrap()
-        : Extras::wrap(Extras::together(defaults, Extras::parse(g.extras)), Extras::tools(), screenSize(), isWindowsGame(g) || flatpak);
+        : Extras::wrap(Extras::together(defaults, Extras::parse(g.extras)), Extras::tools(), screen, isWindowsGame(g) || flatpak);
     const QStringList cmd = extras.before + command;
     QProcessEnvironment env = environment;
     for (const auto &[key, value] : extras.env)
@@ -1541,6 +1552,7 @@ bool Library::start(const Game &g, const QString &token, const QStringList &comm
     p.setStandardOutputFile(logPath(id));
     p.setProcessChannelMode(QProcess::MergedChannels);
     if (!p.startDetached()) {
+        followDisplay();
         emit failed(tr("%1 couldn't be started.").arg(g.name));
         return false;
     }
@@ -1761,6 +1773,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         m_sessions.insert(id, s);
         m_db.startSession(s);
         m_achievements.open(id); // to know afterwards what's new
+        beginDisplay(*g); // nothing new when it was started from here
     }
 
     watchSteam(up, running.settingUp, now);
@@ -1849,6 +1862,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         }
     }
 
+    followDisplay();
     if (now - m_lastFlush >= 30)
         flush();
     const bool launcherOpen = std::any_of(m_sessions.keyBegin(), m_sessions.keyEnd(), [](const QString &id) { return id.endsWith(":launcher"_L1); });
@@ -1859,6 +1873,21 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         ++m_revision;
         emit revisionChanged();
     }
+}
+
+void Library::beginDisplay(const Game &g)
+{
+    if (g.kind == "game"_L1 && !g.isLauncher())
+        m_display.begin(g.id, g.name, Extras::together(m_extras, Extras::parse(g.extras)));
+}
+
+void Library::followDisplay()
+{
+    if (m_display.changedFor().isEmpty())
+        return;
+    QSet<QString> on(m_sessions.keyBegin(), m_sessions.keyEnd());
+    on.unite(QSet<QString>(m_starting.keyBegin(), m_starting.keyEnd()));
+    m_display.follow(on);
 }
 
 void Library::flush()

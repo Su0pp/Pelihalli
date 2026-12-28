@@ -80,6 +80,27 @@ ColumnLayout {
         wrapMode: Text.Wrap
         font { family: Theme.font; pixelSize: Theme.textSmall }
     }
+    // One of many, in a menu
+    component Pick: SettingRow {
+        id: pick
+        property string key
+        property var values: []
+        property var show: v => v
+        property var none: ""
+        Picker {
+            row: pick
+            options: (root.forAll ? [] : [{ label: qsTr("Default (%1)").arg(root.defaults[pick.key] ? pick.show(root.defaults[pick.key]) : qsTr("as it is")), value: undefined }])
+                .concat([{ label: qsTr("As it is"), value: pick.none }], pick.values.map(v => ({ label: pick.show(v), value: v })),
+                        // Chosen on another screen, perhaps
+                        root.own[pick.key] && !pick.values.includes(root.own[pick.key]) ? [{ label: pick.show(root.own[pick.key]), value: root.own[pick.key] }] : [])
+            current: root.forAll ? root.own[pick.key] ?? pick.none : root.own[pick.key]
+            onPicked: v => root.set(pick.key, root.forAll && v === pick.none ? undefined : v)
+        }
+    }
+    readonly property var display: Library.display
+    onVisibleChanged: if (visible) display.look()
+    Component.onCompleted: display.look()
+
     Choice { key: "fps"; title: qsTr("Frames a second at most"); values: [0, 30, 40, 60, 75, 90, 120, 144, 165]; show: root.fpsText; none: 0 }
     Text {
         Layout.fillWidth: true
@@ -89,4 +110,14 @@ ColumnLayout {
         wrapMode: Text.Wrap
         font { family: Theme.font; pixelSize: Theme.textSmall }
     }
+    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.outline; visible: root.display.works }
+    Text { visible: root.display.works; text: root.display.name ? qsTr("The screen while it runs (%1)").arg(root.display.name) : qsTr("The screen while it runs"); color: Theme.blue; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
+    Pick { visible: root.display.works; key: "screen"; title: qsTr("Resolution"); values: root.display.sizes; show: root.sizeText }
+    Pick { visible: root.display.works; key: "hz"; none: 0; title: qsTr("Refresh rate"); values: { root.display.sizes; return root.display.rates(root.used.screen ?? "") }
+        show: v => qsTr("%1 Hz").arg(v); description: root.used.screen && !root.used.hz ? qsTr("Without a choice, the highest this resolution has") : "" }
+    Pick { visible: root.display.works; key: "vrr"; title: qsTr("Variable refresh rate"); values: root.display.hdr ? ["on", "full", "off"] : ["on", "off"]
+        show: v => ({ on: qsTr("On"), full: qsTr("In full screen"), off: qsTr("Off") })[v]; description: qsTr("G-Sync and FreeSync. For screens that can do it.") }
+    Pick { visible: root.display.works && root.display.hdr; key: "hdr"; title: qsTr("HDR"); values: ["auto", "on"]
+        show: v => v === "on" ? qsTr("On for the whole screen") : qsTr("Let Hyprland switch")
+        description: qsTr("For an HDR screen. The game is told that it may use HDR, which you then turn on in its own settings. Needs a recent GE-Proton or CachyOS' Proton.") }
 }
