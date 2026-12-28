@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.24.0 LANGUAGES CXX)
+project(pelihalli VERSION 0.25.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,6 +24,9 @@ set(core_sources
     src/compat.h src/compat.cpp
     src/galaxy.h src/galaxy.cpp
     src/chime.h src/chime.cpp
+    src/media.h src/media.cpp
+    src/volume.h src/volume.cpp
+    src/hotkey.h src/hotkey.cpp
     src/captures.h src/captures.cpp
     src/deals.h src/deals.cpp
     src/gamedisplay.h src/gamedisplay.cpp

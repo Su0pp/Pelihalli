@@ -48,17 +48,47 @@ bool Layer::works()
 #endif
 }
 
+#ifdef HAVE_LAYER_SHELL
+static LayerShellQt::Window *onTop(QQuickWindow *window, const QString &name)
+{
+    using LayerShellQt::Window;
+    Window *w = Window::get(window);
+    w->setLayer(Window::LayerOverlay);
+    w->setScope(name);
+    w->setExclusiveZone(-1); // bars don't push it away
+#ifdef LAYER_SHELL_ACTIVE_SCREEN
+    w->setWantsToBeOnActiveScreen(true);
+#else
+    w->setScreenConfiguration(Window::ScreenFromCompositor);
+#endif
+    return w;
+}
+#endif
+
+bool Layer::cover(QQuickWindow *window)
+{
+#ifdef HAVE_LAYER_SHELL
+    if (!window || !works())
+        return false;
+    using LayerShellQt::Window;
+    Window *w = onTop(window, u"pelihalli-overlay"_s);
+    w->setAnchors(Window::Anchors(Window::AnchorLeft) | Window::AnchorRight | Window::AnchorTop | Window::AnchorBottom);
+    w->setKeyboardInteractivity(Window::KeyboardInteractivityExclusive);
+    return true;
+#else
+    Q_UNUSED(window)
+    return false;
+#endif
+}
+
 bool Layer::put(QQuickWindow *window, const QString &place, int margin)
 {
 #ifdef HAVE_LAYER_SHELL
     if (!window || !works())
         return false;
     using LayerShellQt::Window;
-    Window *w = Window::get(window);
-    w->setLayer(Window::LayerOverlay);
-    w->setScope(u"pelihalli-achievement"_s);
+    Window *w = onTop(window, u"pelihalli-achievement"_s);
     w->setKeyboardInteractivity(Window::KeyboardInteractivityNone);
-    w->setExclusiveZone(-1); // bars don't push it away
     // Without an edge above or below it's in the middle
     Window::Anchors edges = Window::AnchorLeft;
     if (place == "top"_L1)
@@ -67,11 +97,6 @@ bool Layer::put(QQuickWindow *window, const QString &place, int margin)
         edges |= Window::AnchorBottom;
     w->setAnchors(edges);
     w->setMargins(QMargins(0, place == "top"_L1 ? margin : 0, 0, place == "bottom"_L1 ? margin : 0));
-#ifdef LAYER_SHELL_ACTIVE_SCREEN
-    w->setWantsToBeOnActiveScreen(true);
-#else
-    w->setScreenConfiguration(Window::ScreenFromCompositor);
-#endif
     return true;
 #else
     Q_UNUSED(window) Q_UNUSED(place) Q_UNUSED(margin)

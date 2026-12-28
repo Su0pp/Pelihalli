@@ -39,6 +39,10 @@ class Settings : public QObject
     Q_PROPERTY(bool achievementSound READ achievementSound WRITE setAchievementSound NOTIFY changed)
     Q_PROPERTY(int achievementVolume READ achievementVolume WRITE setAchievementVolume NOTIFY changed) // percent
     Q_PROPERTY(QString achievementSoundFile READ achievementSoundFile WRITE setAchievementSoundFile NOTIFY changed) // "": Pelihalli's own
+    // The overlay over a game: whether there's one, its key as Hyprland writes it, and Input::overlayButton
+    Q_PROPERTY(bool overlay READ overlay WRITE setOverlay NOTIFY changed)
+    Q_PROPERTY(QString overlayKeys READ overlayKeys WRITE setOverlayKeys NOTIFY changed)
+    Q_PROPERTY(QString overlayPad READ overlayPad WRITE setOverlayPad NOTIFY changed)
     Q_PROPERTY(bool padCapture READ padCapture WRITE setPadCapture NOTIFY changed)
     Q_PROPERTY(bool couchPictures READ couchPictures WRITE setCouchPictures NOTIFY changed)
     Q_PROPERTY(int couchSaver READ couchSaver WRITE setCouchSaver NOTIFY changed) // minutes, 0 for never
@@ -87,7 +91,7 @@ public:
     void setAchievementPopups(bool v) { set("achievementPopups", v); }
     bool achievementCards() const { return get("achievementCards", true).toBool(); }
     void setAchievementCards(bool v) { set("achievementCards", v); }
-    QString achievementPlace() const { return get("achievementPlace", QStringLiteral("middle")).toString(); }
+    QString achievementPlace() const { return get("achievementPlace", QStringLiteral("top")).toString(); }
     void setAchievementPlace(const QString &v) { set("achievementPlace", v); }
     bool achievementSound() const { return get("achievementSound", true).toBool(); }
     void setAchievementSound(bool v) { set("achievementSound", v); }
@@ -95,6 +99,12 @@ public:
     void setAchievementVolume(int v) { set("achievementVolume", v); }
     QString achievementSoundFile() const { return get("achievementSoundFile", QString()).toString(); }
     void setAchievementSoundFile(const QString &v) { set("achievementSoundFile", v); }
+    bool overlay() const { return get("overlay", true).toBool(); }
+    void setOverlay(bool v) { set("overlay", v); }
+    QString overlayKeys() const { return get("overlayKeys", QStringLiteral("CTRL + SHIFT + Tab")).toString(); }
+    void setOverlayKeys(const QString &v) { set("overlayKeys", v); }
+    QString overlayPad() const { return get("overlayPad", QStringLiteral("hold")).toString(); }
+    void setOverlayPad(const QString &v) { set("overlayPad", v); }
     bool padCapture() const { return get("padCapture", true).toBool(); }
     void setPadCapture(bool v) { set("padCapture", v); }
     bool couchPictures() const { return get("couchPictures", true).toBool(); }

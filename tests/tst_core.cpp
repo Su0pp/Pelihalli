@@ -2,6 +2,10 @@
 #include "../src/desktop.h"
 #include "../src/portal.h"
 #include "../src/windowwatch.h"
+#include "../src/hotkey.h"
+#include "../src/media.h"
+#include "../src/processes.h"
+#include "../src/volume.h"
 #include "../src/library.h"
 #include "../src/modfiles.h"
 #include "../src/yaml.h"
@@ -3129,6 +3133,10 @@ last: 'wrapped
     void deals();
     void dealsPace();
     void gameDisplay(); // all below
+    void overlayMedia();
+    void overlayVolume();
+    void overlayKey();
+    void processTree();
 
     void captures()
     {
@@ -3628,6 +3636,193 @@ esac
     const Extras::Wrap w = Extras::wrap({ { u"hdr"_s, u"auto"_s } }, {}, {}, true);
     QVERIFY(w.env.contains(std::pair(u"PROTON_ENABLE_HDR"_s, u"1"_s)));
     QVERIFY(Extras::forSteam({ { u"hdr"_s, u"auto"_s } }, {}, {}).endsWith("PROTON_ENABLE_HDR=1 %command%"_L1));
+}
+
+void TestCore::overlayMedia()
+{
+    const QString p = u"org.mpris.MediaPlayer2."_s;
+    QCOMPARE(Media::wanted({ u"org.a"_s, p + "playerctld"_L1, p + "vlc"_L1, p + "firefox.instance_1"_L1 }), (QStringList{ p + "firefox.instance_1"_L1, p + "vlc"_L1 }));
+    QCOMPARE(Media::wanted({ p + "firefox.instance_1"_L1, p + "plasma-browser-integration"_L1, p + "kaiku"_L1 }), (QStringList{ p + "kaiku"_L1, p + "plasma-browser-integration"_L1 }));
+
+    QVariantMap meta{ { u"xesam:title"_s, u"Song"_s }, { u"xesam:artist"_s, QStringList{ u"A"_s, u"B"_s } }, { u"mpris:length"_s, qlonglong(200000000) }, { u"mpris:artUrl"_s, u"file:///a.png"_s }, { u"mpris:trackid"_s, QVariant::fromValue(QDBusObjectPath(u"/t/1"_s)) } };
+    QVariantMap all{ { u"PlaybackStatus"_s, u"Playing"_s }, { u"Position"_s, qlonglong(50000000) }, { u"CanSeek"_s, true }, { u"Metadata"_s, meta } };
+    QVariantMap m = Media::parse(all);
+    QCOMPARE(m[u"title"_s].toString(), u"Song"_s);
+    QCOMPARE(m[u"artist"_s].toString(), u"A, B"_s);
+    QCOMPARE(m[u"length"_s].toDouble(), 200.0);
+    QCOMPARE(m[u"position"_s].toDouble(), 50.0);
+    QCOMPARE(m[u"track"_s].toString(), u"/t/1"_s);
+    QVERIFY(m[u"playing"_s].toBool() && m[u"seekable"_s].toBool());
+    // A stream has no end, and nothing to seek in
+    meta.remove(u"mpris:length"_s);
+    meta[u"mpris:artUrl"_s] = u"data:image/png;base64,AAAA"_s;
+    all[u"Metadata"_s] = meta;
+    m = Media::parse(all);
+    QVERIFY(m[u"length"_s].toDouble() == 0 && !m[u"seekable"_s].toBool() && m[u"art"_s].toString().isEmpty());
+    // Nothing is on
+    all[u"PlaybackStatus"_s] = u"Stopped"_s;
+    QVERIFY(Media::parse(all).isEmpty());
+    QVERIFY(Media::parse({}).isEmpty());
+}
+
+void TestCore::overlayVolume()
+{
+    QCOMPARE(Volume::percentIn("Volume: front-left: 26214 /  40% / -23.88 dB"), 40);
+    QCOMPARE(Volume::percentIn("nothing"), -1);
+    const QList<Volume::Stream> all = Volume::parse(R"json([{"index":41,"volume":{"front-left":{"value_percent":"30%"},"front-right":{"value_percent":"45%"}},"properties":{"application.name":"Firefox","application.process.id":"999999998"}},
+        {"index":42,"volume":{"mono":{"value_percent":"100%"}},"properties":{"application.name":"Game"}}, {"volume":{}},
+        {"index":43,"client":"50","volume":{"mono":{"value_percent":"70%"}},"properties":{"application.name":"Native"}}])json",
+        R"json([{"index":50,"properties":{"application.process.id":"4","pipewire.sec.pid":"60","application.process.binary":"a-very-long-game"}}])json");
+    QCOMPARE(all.size(), 3);
+    QCOMPARE(all[0].index, 41);
+    QCOMPARE(all[0].level, 45);
+    QCOMPARE(all[0].pids, QList<qint64>{ 999999998 });
+    QCOMPARE(all[2].pids, (QList<qint64>{ 4, 60 }));
+    QVERIFY(Volume::ofGame(all[2], { 7, 60 }) && !Volume::ofGame(all[2], { 7 }) && !Volume::ofGame(all[1], { 7 }));
+    // In a box, by the number and the name it has in there
+    QTemporaryDir dir;
+    const auto put = [&](int pid, const QByteArray &name, const QByteArray &numbers) {
+        QDir(dir.path()).mkpath(QString::number(pid));
+        QFile f(dir.filePath(QString::number(pid) + "/status"_L1));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("Name:\t" + name + "\nNSpid:\t" + numbers + "\n");
+    };
+    put(70, "a-very-long-gam", "70\t4");
+    put(71, "other", "71\t4");
+    put(72, "a-very-long-gam", "72");
+    QVERIFY(Volume::ofGame(all[2], { 70 }, dir.path()));
+    QVERIFY(!Volume::ofGame(all[2], { 71, 72 }, dir.path()));
+    QVERIFY(Volume::belongs(all[0], 0, u"Mozilla Firefox"_s));
+    QVERIFY(Volume::belongs(all[0], 999999998, u"other"_s));
+    QVERIFY(!Volume::belongs(all[1], 0, u"Mozilla Firefox"_s));
+    QVERIFY(!Volume::belongs(all[1], 0, QString()));
+    QVERIFY(Volume::parse("no", "no").isEmpty());
+}
+
+void TestCore::overlayKey()
+{
+    QCOMPARE(Hotkey::mask(u"CTRL + SHIFT + Tab"_s), 5);
+    QCOMPARE(Hotkey::mask(u"F10"_s), 0);
+    QCOMPARE(Hotkey::mask(u"SUPER + O"_s), 64);
+
+    QTemporaryDir dir;
+    const QString at = dir.path();
+    const QByteArray path = qgetenv("PATH"), run = qgetenv("XDG_RUNTIME_DIR"), state = qgetenv("XDG_STATE_HOME");
+    QDir(at).mkpath(u"hypr/sig"_s);
+    const auto put = [&](const QString &name, const QByteArray &data) {
+        QFile f(at + u'/' + name);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(data);
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    };
+    const auto log = [&] {
+        QFile f(at + "/log"_L1);
+        const QString said = f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        f.close();
+        f.remove();
+        return said;
+    };
+    put(u"binds"_s, "[{\"modmask\":64,\"key\":\"Tab\",\"submap\":\"\"}]");
+    put(u"window"_s, "{\"pid\":77}");
+    put(u"hyprctl"_s, "#!/bin/sh\ncd \"" + at.toUtf8() + "\"\ncase \"$*\" in *binds) cat binds;; *activewindow) cat window;; *clients) cat clients;; *monitors) cat monitors;; eval*) echo \"$2\" >> log; echo ok;; esac\n");
+    qputenv("PATH", at.toUtf8() + ":" + path);
+    qputenv("XDG_RUNTIME_DIR", at.toUtf8());
+    qputenv("XDG_STATE_HOME", at.toUtf8());
+    qputenv("HYPRLAND_INSTANCE_SIGNATURE", "sig");
+    QLocalServer server;
+    QVERIFY(server.listen(at + "/hypr/sig/.socket2.sock"_L1));
+    {
+        Hotkey k;
+        k.isGame = [](qint64 pid) { return pid == 77; };
+        k.setKeys(u"CTRL + SHIFT + Tab"_s);
+        QTest::qWait(200);
+        QVERIFY(log().isEmpty()); // not while there's no game
+        k.setActive(true);
+        QTRY_VERIFY(k.bound());
+        QString said = log();
+        QVERIFY(said.startsWith("hl.bind(\"CTRL + SHIFT + Tab\", hl.dsp.exec_cmd(\"'"_L1) && said.contains("' --overlay\"))"_L1));
+        QVERIFY(QFile::exists(at + "/pelihalli/hotkey"_L1));
+        QVERIFY(server.hasPendingConnections() || server.waitForNewConnection(1000));
+        QLocalSocket *s = server.nextPendingConnection();
+        // Reloading the config drops it
+        s->write("configreloaded>>\n");
+        s->flush();
+        QString again;
+        QTRY_VERIFY((again += log()).startsWith("hl.bind("_L1));
+        QVERIFY(k.bound());
+        // With the overlay open: another workspace, while Hyprland still calls the game the active window
+        QSignalSpy left(&k, &Hotkey::left);
+        put(u"clients"_s, R"([{"pid":5,"workspace":{"name":"1"}},{"pid":77,"workspace":{"name":"2"}}])");
+        put(u"monitors"_s, R"([{"activeWorkspace":{"name":"2"},"specialWorkspace":{"name":""}}])");
+        QVERIFY(k.onGame());
+        k.setHeld(true);
+        s->write("workspace>>2\n");
+        s->flush();
+        QTest::qWait(300);
+        QCOMPARE(left.count(), 0);
+        put(u"monitors"_s, R"([{"activeWorkspace":{"name":"1"},"specialWorkspace":{"name":""}}])");
+        s->write("workspace>>1\n");
+        s->flush();
+        QTRY_COMPARE(left.count(), 1);
+        k.setHeld(false);
+        const QByteArray windows = R"([{"pid":77,"workspace":{"name":"2"}}])";
+        QVERIFY(!k.outOfSight(windows, R"([{"activeWorkspace":{"name":"1"}},{"activeWorkspace":{"name":"2"}}])")); // on the other screen
+        QVERIFY(k.outOfSight(windows, R"([{"activeWorkspace":{"name":"2"},"specialWorkspace":{"name":"special:x"}}])"));
+        QVERIFY(!k.outOfSight(windows, "") && !k.outOfSight("[]", R"([{"activeWorkspace":{"name":"2"}}])"));
+        QVERIFY(!k.outOfSight(R"([{"pid":77,"workspace_id":3}])", R"([{"id":3,"is_active":true},{"id":4,"is_active":false}])"));
+        QVERIFY(k.outOfSight(R"([{"pid":77,"workspace_id":3}])", R"([{"id":3,"is_active":false},{"id":4,"is_active":true}])"));
+        // Another window
+        put(u"window"_s, "{\"pid\":5}");
+        QVERIFY(!k.onGame());
+        s->write("activewindow>>a,b\nactivewindowv2>>1\n");
+        s->flush();
+        QTRY_VERIFY(!k.bound());
+        QCOMPARE(log(), u"hl.unbind(\"CTRL + SHIFT + Tab\")\n"_s);
+        QVERIFY(!QFile::exists(at + "/pelihalli/hotkey"_L1));
+        // One that's in use is left alone, both ways
+        put(u"window"_s, "{\"pid\":77}");
+        k.setKeys(u"SUPER + Tab"_s);
+        s->write("activewindow>>a,b\n");
+        s->flush();
+        QTRY_VERIFY(k.taken());
+        k.setActive(false);
+        QVERIFY(log().isEmpty() && !k.bound());
+        // The end takes it away
+        k.setKeys(u"F10"_s);
+        k.setActive(true);
+        QTRY_VERIFY(k.bound());
+        log();
+    }
+    QCOMPARE(log(), u"hl.unbind(\"F10\")\n"_s);
+    // Left behind by one that crashed, in this session and an earlier one
+    put(u"pelihalli/hotkey"_s, "F10\nsig");
+    Hotkey::clean();
+    QCOMPARE(log(), u"hl.unbind(\"F10\")\n"_s);
+    put(u"pelihalli/hotkey"_s, "F10\nold");
+    Hotkey::clean();
+    QVERIFY(log().isEmpty() && !QFile::exists(at + "/pelihalli/hotkey"_L1));
+    qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+    qputenv("PATH", path);
+    run.isNull() ? qunsetenv("XDG_RUNTIME_DIR") : qputenv("XDG_RUNTIME_DIR", run);
+    state.isNull() ? qunsetenv("XDG_STATE_HOME") : qputenv("XDG_STATE_HOME", state);
+}
+
+void TestCore::processTree()
+{
+    QTemporaryDir dir;
+    const auto put = [&](int pid, const QByteArray &name, int parent) {
+        QDir(dir.path()).mkpath(QString::number(pid));
+        QFile f(dir.filePath(QString::number(pid) + "/stat"_L1));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray::number(pid) + " (" + name + ") S " + QByteArray::number(parent) + " 1 1\n");
+    };
+    put(10, "a", 1);
+    put(20, "b) S 99 (", 10);
+    put(30, "c", 20);
+    put(40, "d", 1);
+    QCOMPARE(Processes::ancestors(30, dir.path()), (QList<qint64>{ 20, 10 }));
+    QCOMPARE(Processes::descendants({ 10 }, dir.path()), (QList<qint64>{ 20, 30 }));
+    QVERIFY(Processes::descendants({ 1 }, dir.path()).isEmpty());
 }
 #endif
 

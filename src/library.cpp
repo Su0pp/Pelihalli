@@ -571,6 +571,12 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(&m_deals, &Deals::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_deals, [this] { m_deals.setSteam(m_user.id64); });
     m_deals.load();
+    m_hotkey.isGame = [this](qint64 pid) { return isGameProcess(pid); };
+    m_volume.processes = [this] {
+        const QList<qint64> own = m_gamePids.values();
+        return own + Processes::descendants(own);
+    };
+    m_volume.player = [this] { return QPair(m_media.pid(), m_media.now().value(u"player"_s).toString()); };
     connect(&m_galaxy, &Galaxy::unlocked, this, &Library::achieved);
     connect(&m_galaxy, &Galaxy::message, this, &Library::message);
     connect(&m_galaxy, &Galaxy::failed, this, &Library::failed);
@@ -1670,11 +1676,17 @@ void Library::stop(const QString &id)
         ++m_revision;
         emit revisionChanged();
     }
-    if (!m_sessions.contains(id) || id.startsWith("steam:"_L1))
+    if (!m_sessions.contains(id))
         return;
     // Looked up now rather than from the last poll, so a reused process id is never hit
     const Processes::Running running = Processes::scan();
-    QList<qint64> pids = launched ? running.in(g->path) : running.tokens.value(m_sessions.value(id).token);
+    QList<qint64> pids;
+    if (id.startsWith("steam:"_L1)) {
+        // All but the one of Steam's that waits for the rest
+        pids = Processes::descendants(running.steam.value(id.mid(6)));
+    } else {
+        pids = launched ? running.in(g->path) : running.tokens.value(m_sessions.value(id).token);
+    }
     const bool again = m_model.state(id) == "stopping"_L1;
     if (g && g->emulated() && !again) {
         // The shell and the sandbox around it would take the emulator down with them, before it
@@ -1840,7 +1852,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
     for (const QString &id : m_sessions.keys())
         if (m_model.status(id) == "next"_L1 && m_sessions.value(id).seenOnce)
             setStatus(id, u"playing"_s);
-    if (m_gameMode.enabled()) {
+    {
         QHash<QString, QList<qint64>> playing;
         for (auto it = m_sessions.cbegin(); it != m_sessions.cend(); ++it) {
             const Game *g = m_model.find(it.key());
@@ -1850,7 +1862,13 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
             if (!pids.isEmpty())
                 playing.insert(it.key(), pids);
         }
-        m_gameMode.follow(playing);
+        QSet<qint64> all;
+        for (const QList<qint64> &pids : std::as_const(playing))
+            all.unite(QSet<qint64>(pids.cbegin(), pids.cend()));
+        if (std::exchange(m_gamePids, all) != all)
+            m_hotkey.refresh(); // its window may have been there first
+        if (m_gameMode.enabled())
+            m_gameMode.follow(playing);
     }
 
     for (auto it = m_starting.begin(); it != m_starting.end();) {
@@ -1879,6 +1897,27 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
 
 void Library::chime(bool rare) { Chime::play(rare); }
 bool Library::canChime() { return Chime::canPlay(); }
+
+int Library::sessionSeconds(const QString &id) const
+{
+    const auto it = m_sessions.constFind(id);
+    return it == m_sessions.cend() ? 0 : int(it->before + std::max<qint64>(0, it->seconds));
+}
+
+bool Library::isGameProcess(qint64 pid) const
+{
+    if (pid <= 1)
+        return false;
+    if (m_gamePids.contains(pid))
+        return true;
+    const QList<qint64> above = Processes::ancestors(pid);
+    if (std::any_of(above.cbegin(), above.cend(), [this](qint64 p) { return m_gamePids.contains(p); }))
+        return true;
+    // In Steam's launch options Gamescope starts the game, and shows its window
+    QFile name(u"/proc/%1/comm"_s.arg(pid));
+    return name.open(QIODevice::ReadOnly) && name.readAll().startsWith("gamescope")
+           && std::any_of(m_gamePids.cbegin(), m_gamePids.cend(), [pid](qint64 p) { return Processes::ancestors(p).contains(pid); });
+}
 
 void Library::beginDisplay(const Game &g)
 {

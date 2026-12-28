@@ -5,8 +5,10 @@
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QObject>
+#include <QPointer>
 #include <QPointF>
 #include <QQmlEngine>
+#include <QWindow>
 #include <QTimer>
 #include <QVariantList>
 
@@ -38,6 +40,16 @@ class Input : public QObject
     Q_PROPERTY(QString device READ device NOTIFY deviceChanged)
     // While a game is on, its controller is still listened to for the capture button
     Q_PROPERTY(bool alert MEMBER m_alert WRITE setAlert NOTIFY alertChanged)
+    // What opens the overlay while a game has the focus: "hold" (View for a moment), "both" (View and
+    // Menu together) or ""
+    Q_PROPERTY(QString overlayButton MEMBER m_overlayButton NOTIFY alertChanged)
+    // Gets the keys whatever has the focus: a window over a game only has it when there's a keyboard
+    Q_PROPERTY(QWindow *window READ window WRITE setWindow NOTIFY alertChanged)
+    // Keeps the controllers from everybody else, such as the game behind the overlay
+    Q_PROPERTY(bool alone MEMBER m_alone WRITE setAlone NOTIFY alertChanged)
+    // Percent, -1 when it isn't known or there's no controller; see lookBattery()
+    Q_PROPERTY(int padBattery READ padBattery NOTIFY batteryChanged)
+    Q_PROPERTY(bool padCharging READ padCharging NOTIFY batteryChanged)
     Q_PROPERTY(QString padName READ padName NOTIFY padChanged)
     // "xbox", "playstation" or "nintendo", for the button hints
     Q_PROPERTY(QString padStyle READ padStyle NOTIFY padChanged)
@@ -88,6 +100,15 @@ public:
     Q_INVOKABLE void forgetPad(const QString &guid);
 
     void setAlert(bool on);
+    void setAlone(bool on);
+    QWindow *window() const { return m_window; }
+    void setWindow(QWindow *window);
+    int padBattery() const { return m_battery; }
+    bool padCharging() const { return m_charging; }
+    Q_INVOKABLE void lookBattery();
+    // What the kernel says about the device's battery. Public for the tests.
+    static std::pair<int, bool> batteryOf(const QString &event, const QString &sys = QStringLiteral("/sys/class/input"));
+    static constexpr int holdFor = 650; // ms
     Q_INVOKABLE void rumble(); // a short one, as an answer
 
     // For tests: acts like a controller button being pressed and let go.
@@ -96,6 +117,8 @@ public:
 signals:
     void deviceChanged();
     void alertChanged();
+    void overlayAsked();
+    void batteryChanged();
     void captureAsked(); // the capture or share button
     void used();         // anything was pressed or moved
     void padChanged();
@@ -107,6 +130,15 @@ protected:
     bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
+    void grab(bool on);
+    QWindow *target() const;
+    QPointer<QWindow> m_window;
+    bool resting() const; // nothing is pressed
+    QString m_overlayButton;
+    bool m_alone = false, m_grabbed = false, m_backAsked = false, m_startDown = false, m_charging = false;
+    qint64 m_backDown = 0, m_aloneSince = 0;
+    int m_battery = -1;
+    QList<std::pair<int, bool>> m_devices; // the devices that are kept → whether they're our own to close
     void poll();
     void setDevice(const QString &device);
     void openPads();

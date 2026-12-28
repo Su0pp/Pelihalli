@@ -1,6 +1,7 @@
 #include "processes.h"
 
 #include <QDir>
+#include <QMultiHash>
 #include <QFile>
 #include <QFileInfo>
 
@@ -82,6 +83,65 @@ Processes::Running Processes::scan(const QString &proc)
         out.tokens[QString::fromLatin1(data.mid(from, to < 0 ? -1 : to - from))] << pid;
     }
     return out;
+}
+
+static qint64 parentOf(qint64 pid, const QString &proc)
+{
+    QFile f(proc + u'/' + QString::number(pid) + "/stat"_L1);
+    if (!f.open(QIODevice::ReadOnly))
+        return 0;
+    // "12 (name) S 1 …", where the name may hold anything, brackets too
+    const QByteArray line = f.readAll();
+    return line.mid(line.lastIndexOf(')') + 2).split(' ').value(1).toLongLong();
+}
+
+QList<qint64> Processes::ancestors(qint64 pid, const QString &proc)
+{
+    QList<qint64> out;
+    while (pid > 1 && out.size() < 64) {
+        pid = parentOf(pid, proc);
+        if (pid > 1)
+            out << pid;
+    }
+    return out;
+}
+
+QList<qint64> Processes::descendants(const QList<qint64> &pids, const QString &proc)
+{
+    QMultiHash<qint64, qint64> children;
+    for (const QString &name : QDir(proc).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (const qint64 p = name.toLongLong(); p > 0)
+            children.insert(parentOf(p, proc), p);
+    QList<qint64> out, next = pids;
+    next.removeIf([](qint64 p) { return p <= 1; });
+    while (!next.isEmpty())
+        for (const qint64 c : children.values(next.takeFirst()))
+            if (!out.contains(c)) {
+                out << c;
+                next << c;
+            }
+    return out;
+}
+
+QPair<qint64, QStringList> Processes::boxed(qint64 pid, const QString &proc)
+{
+    const QString at = proc + u'/' + QString::number(pid);
+    QFile status(at + "/status"_L1);
+    if (!status.open(QIODevice::ReadOnly))
+        return {};
+    QStringList names;
+    for (const QByteArray &line : status.readAll().split('\n')) {
+        if (line.startsWith("Name:"))
+            names << QString::fromUtf8(line.mid(5).trimmed());
+        if (!line.startsWith("NSpid:"))
+            continue;
+        const QList<QByteArray> numbers = line.mid(6).simplified().split(' '); // from the outside in
+        if (numbers.size() < 2)
+            return {};
+        names << QFileInfo(QFile::symLinkTarget(at + "/exe"_L1)).fileName();
+        return { numbers.last().toLongLong(), names };
+    }
+    return {};
 }
 
 QString Processes::shellCommand(const QString &options, const QStringList &command)

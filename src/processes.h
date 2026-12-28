@@ -35,6 +35,14 @@ struct Running
 };
 Running scan(const QString &proc = QStringLiteral("/proc"));
 
+// The process a process came from, the one that came from, and so on
+QList<qint64> ancestors(qint64 pid, const QString &proc = QStringLiteral("/proc"));
+
+// Everything they started, and what that started
+QList<qint64> descendants(const QList<qint64> &pids, const QString &proc = QStringLiteral("/proc"));
+// The number a process has inside its box, such as a Flatpak's, and what it's called. 0 without one.
+QPair<qint64, QStringList> boxed(qint64 pid, const QString &proc = QStringLiteral("/proc"));
+
 // Puts Steam-style launch options around a command: "%command%" stands for the command
 // itself, and options without it are added at the end. The result is for /bin/sh.
 QString shellCommand(const QString &options, const QStringList &command);

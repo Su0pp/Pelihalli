@@ -110,14 +110,18 @@ bool Instance::begin(const QString &game, bool couch)
     return bus.call(show, QDBus::Block, 5000).type() != QDBusMessage::ReplyMessage;
 }
 
-bool Instance::screenshot()
+static bool askRunning(const QString &method)
 {
-    QDBusMessage ask = QDBusMessage::createMethodCall(ownName, ownPath, ownName, u"Screenshot"_s);
+    QDBusMessage ask = QDBusMessage::createMethodCall(ownName, ownPath, ownName, method);
     ask.setAutoStartService(false);
     return QDBusConnection::sessionBus().call(ask, QDBus::Block, 5000).type() == QDBusMessage::ReplyMessage;
 }
 
+bool Instance::screenshot() { return askRunning(u"Screenshot"_s); }
+bool Instance::overlay() { return askRunning(u"Overlay"_s); }
+
 void Instance::Screenshot() { emit screenshotAsked(); }
+void Instance::Overlay() { emit overlayAsked(); }
 
 void Instance::Show(const QString &activation)
 {

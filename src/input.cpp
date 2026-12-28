@@ -3,12 +3,19 @@
 #include <QCursor>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QHash>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QWindow>
 
 #include <SDL3/SDL.h>
+
+#include <fcntl.h>
+#include <linux/input.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 #include <cmath>
 
@@ -39,7 +46,7 @@ Input::Input(QObject *parent) : QObject(parent)
 
     connect(&m_poll, &QTimer::timeout, this, &Input::poll);
     connect(&m_repeat, &QTimer::timeout, this, [this] {
-        if (!m_held || !QGuiApplication::focusWindow()) {
+        if (!m_held || !target()) {
             m_repeat.stop();
             return;
         }
@@ -61,6 +68,7 @@ Input::Input(QObject *parent) : QObject(parent)
 
 Input::~Input()
 {
+    grab(false);
     closeSticks();
     for (SDL_Gamepad *p : std::as_const(m_pads))
         SDL_CloseGamepad(p);
@@ -68,11 +76,127 @@ Input::~Input()
         SDL_Quit();
 }
 
+// The kernel gives a device's events to one program alone when it asks for it. A button that's held then
+// would stay pressed for the others, as they never hear of its release, so it waits until
+// everything is let go, both ways.
+void Input::setAlone(bool on)
+{
+    if (on == m_alone)
+        return;
+    m_alone = on;
+    m_aloneSince = SDL_GetTicks();
+    if (m_sdl)
+        m_poll.setInterval(pace());
+    emit alertChanged();
+}
+
+QWindow *Input::target() const { return m_window ? m_window.data() : QGuiApplication::focusWindow(); }
+
+void Input::setWindow(QWindow *window)
+{
+    if (window == m_window)
+        return;
+    m_window = window;
+    if (m_sdl)
+        m_poll.setInterval(pace());
+    emit alertChanged();
+}
+
+bool Input::resting() const
+{
+    for (SDL_Gamepad *p : m_pads) {
+        for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
+            if (SDL_GetGamepadButton(p, SDL_GamepadButton(b)))
+                return false;
+        for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; ++a)
+            if (std::abs(SDL_GetGamepadAxis(p, SDL_GamepadAxis(a))) > stickOn)
+                return false;
+    }
+    return true;
+}
+
+void Input::grab(bool on)
+{
+    if (!on) {
+        for (const auto &[fd, own] : std::as_const(m_devices)) {
+            ::ioctl(fd, EVIOCGRAB, 0);
+            if (own)
+                ::close(fd);
+        }
+        m_devices.clear();
+        m_grabbed = false;
+        return;
+    }
+    // SDL has the devices it reads open already, and only that one may go on reading. The others are
+    // Steam's copies of controllers, which its games listen to.
+    QHash<QString, int> open;
+    for (const QFileInfo &f : QDir(u"/proc/self/fd"_s).entryInfoList(QDir::Files | QDir::System | QDir::NoDotAndDotDot))
+        if (const QString to = QFile::symLinkTarget(f.filePath()); to.startsWith("/dev/input/event"_L1))
+            open.insert(to, f.fileName().toInt());
+    int count = 0;
+    if (SDL_JoystickID *ids = SDL_GetGamepads(&count)) {
+        for (int i = 0; i < count; ++i) {
+            const QString path = QString::fromUtf8(SDL_GetJoystickPathForID(ids[i]));
+            if (!path.startsWith("/dev/input/event"_L1))
+                continue;
+            const bool own = !open.contains(path);
+            const int fd = own ? ::open(path.toUtf8().constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC) : open.value(path);
+            if (fd < 0)
+                continue;
+            if (::ioctl(fd, EVIOCGRAB, 1) == 0)
+                m_devices << std::pair(fd, own);
+            else if (own)
+                ::close(fd);
+        }
+        SDL_free(ids);
+    }
+    m_grabbed = true;
+}
+
+std::pair<int, bool> Input::batteryOf(const QString &event, const QString &sys)
+{
+    // …/event7/device is the input, and its device the controller, which has the battery
+    const QDir dir(sys + u'/' + event + "/device/device/power_supply"_L1);
+    const auto read = [&](const QString &file) { QFile f(dir.filePath(file)); return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()).trimmed() : QString(); };
+    for (const QString &b : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const bool charging = read(b + "/status"_L1) == "Charging"_L1;
+        bool ok = false;
+        if (const int percent = read(b + "/capacity"_L1).toInt(&ok); ok)
+            return { qBound(0, percent, 100), charging };
+        static const QHash<QString, int> words{ { u"Critical"_s, 5 }, { u"Low"_s, 25 }, { u"Normal"_s, 60 }, { u"High"_s, 80 }, { u"Full"_s, 100 } };
+        if (const int percent = words.value(read(b + "/capacity_level"_L1)))
+            return { percent, charging };
+    }
+    return { -1, false };
+}
+
+void Input::lookBattery()
+{
+    std::pair<int, bool> found{ -1, false };
+    for (SDL_Gamepad *p : std::as_const(m_pads)) {
+        found = batteryOf(QString::fromUtf8(SDL_GetGamepadPath(p)).section(u'/', -1));
+        if (found.first < 0) {
+            int percent = -1;
+            const SDL_PowerState state = SDL_GetGamepadPowerInfo(p, &percent);
+            if (percent >= 0 && (state == SDL_POWERSTATE_ON_BATTERY || state == SDL_POWERSTATE_CHARGING || state == SDL_POWERSTATE_CHARGED))
+                found = { percent, state == SDL_POWERSTATE_CHARGING };
+        }
+        if (found.first >= 0)
+            break;
+    }
+    if (found != std::pair(m_battery, m_charging)) {
+        std::tie(m_battery, m_charging) = found;
+        emit batteryChanged();
+    }
+}
+
 int Input::pace() const
 {
+    if (m_alone != m_grabbed)
+        return activePoll;
     if (m_pads.isEmpty() && m_setup.isEmpty())
         return lookPoll;
-    return QGuiApplication::focusWindow() ? activePoll : m_alert ? alertPoll : lookPoll;
+    return target() ? activePoll : m_alert ? alertPoll : lookPoll;
 }
 
 void Input::setAlert(bool on)
@@ -149,7 +273,7 @@ bool Input::eventFilter(QObject *object, QEvent *event)
 
 void Input::send(int key, QEvent::Type type, bool repeat)
 {
-    QWindow *w = QGuiApplication::focusWindow();
+    QWindow *w = target();
     if (!w)
         return;
     if (type == QEvent::KeyPress)
@@ -332,6 +456,12 @@ void Input::poll()
                 break; // these presses are answers, not commands
             m_quiet.restart();
             setPressed(QString::fromLatin1(SDL_GetGamepadStringForButton(SDL_GamepadButton(e.gbutton.button))), e.gbutton.down);
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_START)
+                m_startDown = e.gbutton.down;
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) {
+                m_backDown = e.gbutton.down ? now : 0;
+                m_backAsked = target(); // held on after closing the overlay with it
+            }
             if (e.gbutton.button == SDL_GAMEPAD_BUTTON_MISC1 && e.gbutton.down)
                 emit captureAsked();
             if (const int key = keyFor(e.gbutton.button)) {
@@ -355,8 +485,24 @@ void Input::poll()
             break;
         }
     }
+    // Only over a game: Pelihalli's own window has other uses for the button
+    if (m_alert && m_backDown && !m_backAsked && !m_overlayButton.isEmpty() && !target()
+        && (m_overlayButton == "both"_L1 ? m_startDown : now - m_backDown >= holdFor)) {
+        m_backAsked = true;
+        emit overlayAsked();
+    }
+    // A stick that never quite rests doesn't keep them from the game for good
+    if (m_alone != m_grabbed && (resting() || (!m_alone && now - m_aloneSince > 3000))) {
+        grab(m_alone);
+        m_poll.setInterval(pace());
+    }
     if (rescan) {
+        const bool again = m_grabbed;
+        if (again)
+            grab(false);
         openPads();
+        if (again)
+            grab(true);
         if (m_setup == "pick"_L1)
             startSetup(); // it may have just been plugged in
     }
@@ -418,7 +564,7 @@ void Input::setSetup(const QString &state)
     m_repeat.stop();
     m_held = m_stickX = m_stickY = 0;
     if (m_sdl)
-        m_poll.setInterval(QGuiApplication::focusWindow() && (!m_pads.isEmpty() || !state.isEmpty()) ? activePoll : lookPoll);
+        m_poll.setInterval(pace());
     emit setupChanged();
     emit setupHoldChanged();
 }

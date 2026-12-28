@@ -1,0 +1,191 @@
+#include "volume.h"
+#include "processes.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QStandardPaths>
+
+using namespace Qt::StringLiterals;
+
+Volume::Volume(QObject *parent) : QObject(parent)
+{
+    m_timer.setInterval(1500);
+    connect(&m_timer, &QTimer::timeout, this, &Volume::look);
+    m_settle.setSingleShot(true);
+    m_settle.setInterval(900);
+}
+
+bool Volume::works() { return !QStandardPaths::findExecutable(u"pactl"_s).isEmpty(); }
+
+void Volume::run(QObject *owner, const QStringList &arguments, const std::function<void(const QByteArray &)> &done)
+{
+    auto *p = new QProcess(owner);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(u"LC_ALL"_s, u"C.UTF-8"_s); // it translates what it says, numbers too
+    p->setProcessEnvironment(env);
+    p->setStandardErrorFile(QProcess::nullDevice());
+    const auto finish = [p, done] {
+        if (p->property("done").toBool())
+            return;
+        p->setProperty("done", true);
+        const QByteArray out = p->error() == QProcess::FailedToStart ? QByteArray() : p->readAllStandardOutput();
+        p->deleteLater();
+        done(out);
+    };
+    connect(p, &QProcess::finished, owner, finish);
+    connect(p, &QProcess::errorOccurred, owner, finish);
+    p->start(u"pactl"_s, arguments, QIODevice::ReadOnly);
+}
+
+void Volume::setWatching(bool on)
+{
+    if (on == m_timer.isActive() || (on && !works()))
+        return;
+    if (on) {
+        m_timer.start();
+        look();
+    } else {
+        m_timer.stop();
+    }
+    emit changed();
+}
+
+int Volume::percentIn(const QByteArray &text)
+{
+    static const QRegularExpression percent(u"(\\d+)%"_s);
+    const auto m = percent.match(QString::fromUtf8(text));
+    return m.hasMatch() ? m.captured(1).toInt() : -1;
+}
+
+QList<Volume::Stream> Volume::parse(const QByteArray &json, const QByteArray &clients)
+{
+    QHash<int, QJsonObject> who;
+    const QJsonArray known = QJsonDocument::fromJson(clients).array();
+    for (const QJsonValue &v : known)
+        who.insert(v.toObject().value("index"_L1).toInt(-1), v.toObject().value("properties"_L1).toObject());
+    QList<Stream> out;
+    const QJsonArray all = QJsonDocument::fromJson(json).array();
+    for (const QJsonValue &v : all) {
+        const QJsonObject o = v.toObject();
+        Stream s;
+        s.index = o.value("index"_L1).toInt(-1);
+        if (s.index < 0)
+            continue;
+        const QJsonObject channels = o.value("volume"_L1).toObject();
+        for (const QJsonValue &c : channels) // the loudest one
+            s.level = std::max(s.level, percentIn(c.toObject().value("value_percent"_L1).toString().toUtf8()));
+        bool ok = false;
+        const int client = o.value("client"_L1).toVariant().toString().toInt(&ok);
+        for (const QJsonObject &p : { o.value("properties"_L1).toObject(), ok ? who.value(client) : QJsonObject() }) {
+            // The second is who PipeWire says it is, from the outside
+            for (const char *key : { "application.process.id", "pipewire.sec.pid" })
+                if (const qint64 pid = p.value(QLatin1String(key)).toVariant().toLongLong(); pid > 0 && !s.pids.contains(pid))
+                    s.pids << pid;
+            if (s.binary.isEmpty())
+                s.binary = p.value("application.process.binary"_L1).toString();
+            for (const char *key : { "application.name", "application.process.binary", "pipewire.access.portal.app_id", "node.name" })
+                if (const QString n = p.value(QLatin1String(key)).toString().toLower(); !n.isEmpty() && !s.names.contains(n))
+                    s.names << n;
+        }
+        out << s;
+    }
+    return out;
+}
+
+bool Volume::ofGame(const Stream &s, const QList<qint64> &game, const QString &proc)
+{
+    if (std::any_of(s.pids.cbegin(), s.pids.cend(), [&](qint64 p) { return game.contains(p); }))
+        return true;
+    // Flatpaks and some browsers' engines number their processes from 1, so many share a number: the name has to fit too
+    return !s.binary.isEmpty() && std::any_of(game.cbegin(), game.cend(), [&](qint64 p) {
+        const auto [inside, names] = Processes::boxed(p, proc);
+        return inside > 0 && s.pids.contains(inside)
+               && std::any_of(names.cbegin(), names.cend(), [&](const QString &n) { return !n.isEmpty() && (n == s.binary || (n.size() == 15 && s.binary.startsWith(n))); }); // the kernel cuts them there
+    });
+}
+
+bool Volume::belongs(const Stream &s, qint64 pid, const QString &name)
+{
+    // A browser plays in a process of its own, and its add-on for the desktop is another one
+    if (pid > 1 && std::any_of(s.pids.cbegin(), s.pids.cend(), [pid](qint64 p) { return p > 1 && (pid == p || Processes::ancestors(p).contains(pid) || Processes::ancestors(pid).contains(p)); }))
+        return true;
+    const QString n = name.toLower();
+    return n.size() > 2 && std::any_of(s.names.cbegin(), s.names.cend(), [&](const QString &x) { return x.contains(n) || (x.size() > 2 && n.contains(x)); });
+}
+
+void Volume::look()
+{
+    if (m_setting || m_settle.isActive())
+        return;
+    run(this, { u"get-sink-volume"_s, u"@DEFAULT_SINK@"_s }, [this](const QByteArray &text) {
+        if (!m_setting && !m_settle.isActive() && std::exchange(m_levels[0], percentIn(text)) != m_levels[0])
+            emit changed();
+    });
+    run(this, { u"--format=json"_s, u"list"_s, u"sink-inputs"_s }, [this](const QByteArray &streams) {
+        run(this, { u"--format=json"_s, u"list"_s, u"clients"_s }, [this, streams](const QByteArray &clients) {
+            if (!m_setting && !m_settle.isActive())
+                sort(parse(streams, clients));
+        });
+    });
+}
+
+void Volume::sort(const QList<Stream> &streams)
+{
+    const auto [pid, name] = player ? player() : QPair<qint64, QString>();
+    const QList<qint64> mine = processes ? processes() : QList<qint64>();
+    int levels[3] = { m_levels[0], -1, -1 };
+    m_streams[1].clear();
+    m_streams[2].clear();
+    for (const Stream &s : streams) {
+        const int which = ofGame(s, mine) ? 1 : belongs(s, pid, name) ? 2 : 0;
+        if (!which)
+            continue;
+        m_streams[which] << s.index;
+        levels[which] = std::max(levels[which], s.level);
+    }
+    if (levels[1] != m_levels[1] || levels[2] != m_levels[2]) {
+        m_levels[1] = levels[1];
+        m_levels[2] = levels[2];
+        emit changed();
+    }
+}
+
+void Volume::set(const QString &what, int percent)
+{
+    const int which = what == "all"_L1 ? 0 : what == "game"_L1 ? 1 : 2;
+    if (m_levels[which] < 0)
+        return;
+    m_levels[which] = qBound(0, percent, 100);
+    m_wanted[which] = m_levels[which];
+    m_settle.start();
+    emit changed();
+    apply();
+}
+
+// One after the other. While a slider is dragged only the last place counts.
+void Volume::apply()
+{
+    if (m_setting || m_wanted.isEmpty())
+        return;
+    const int which = m_wanted.cbegin().key(), level = m_wanted.take(which);
+    const QString to = QString::number(level) + u'%';
+    QList<QStringList> all;
+    if (which == 0)
+        all << QStringList{ u"set-sink-volume"_s, u"@DEFAULT_SINK@"_s, to };
+    for (const int s : std::as_const(m_streams[which]))
+        all << QStringList{ u"set-sink-input-volume"_s, QString::number(s), to };
+    if (all.isEmpty())
+        return;
+    m_setting = true;
+    const auto left = std::make_shared<int>(int(all.size()));
+    for (const QStringList &a : std::as_const(all))
+        run(this, a, [this, left](const QByteArray &) {
+            if (--*left)
+                return;
+            m_setting = false;
+            apply();
+        });
+}

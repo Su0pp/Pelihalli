@@ -56,6 +56,13 @@ controller, a keyboard or a mouse.
 - Your own screenshots and recordings, sorted by the game that was on when they were made, with Steam's among them
 - Take one with a controller's capture button, or a key of your choice
 
+**Overlay**
+- Opens on top of the game, Steam's games too, with Ctrl+Shift+Tab or by holding the controller's View button
+- The time and date, how long you've been playing, and the controller's battery
+- What's playing in your music player or browser, with its progress, and its buttons
+- The volume of everything, the game and the music, each by itself
+- The game's achievements, a screenshot, and closing the game
+
 **Achievements**
 - Steam, Epic Games, GOG and RPCS3's trophies, and RetroAchievements for other consoles
 - Achievements unlock in the Windows versions of GOG games, and slide in over the game as they do, with a golden edge for rare ones
@@ -152,7 +159,7 @@ controller, a keyboard or a mouse.
 - SDL 3
 - `tar` with xz support, for unpacking Proton
 - `bsdtar` (from libarchive), for unpacking mods and games from itch.io and Humble Bundle. Arch Linux always has it; elsewhere `unzip` does for zip files
-- `layer-shell-qt` 6 (optional), for showing achievements on top of games on Wayland
+- `layer-shell-qt` 6 (optional), for the overlay and achievements on top of games on Wayland
 - CMake 3.21 or newer and a C++20 compiler
 
 Optional, at run time:
@@ -168,6 +175,7 @@ Optional, at run time:
 | `qt6-imageformats` | WebP covers |
 | `grim`, or `spectacle` on KDE | Taking screenshots |
 | `ffmpeg` | Pictures of recordings |
+| `pactl` (from `libpulse` on Arch Linux) | The volumes in the overlay |
 | `pw-play` (from `pipewire-audio` on Arch Linux) or `paplay` | The sound for achievements |
 
 ## Building
@@ -270,6 +278,36 @@ picture is saved. In Steam's games that's left to Steam. For a key, have your de
 hl.bind("SUPER + F12", hl.dsp.exec_cmd("pelihalli --screenshot"))
 ```
 
+### Overlay
+
+While a game has the focus, Ctrl+Shift+Tab opens the overlay on top of it, and closes it again. On a controller, hold the View
+button (Share or Create on PlayStation, − on Nintendo) for a bit more than half a second; the same button or B closes it. Settings
+has other keys, View together with Menu instead of holding, and a switch for all of it, under *Overlay*. On Hyprland and niri, both only work while
+a game has the focus, and switching to another workspace or window closes the overlay.
+
+- **It needs** `layer-shell-qt` when Pelihalli is built, and a Wayland desktop with the layer-shell protocol, such as Hyprland, niri,
+  Sway or KDE. Pelihalli has to be running, which its tray icon is enough for.
+- **The key on Hyprland** is set by Pelihalli, only while the game has the focus, and taken away after it. Your config isn't
+  touched, and a key that you use for something already is left alone.
+- **The key on other desktops** goes in their own settings. For niri, in its config:
+
+  ```kdl
+  binds {
+      Ctrl+Shift+Tab { spawn "pelihalli" "--overlay"; }
+  }
+  ```
+
+  There it's taken in every window, though it only does something in a game, so choose one you don't need elsewhere.
+- **The controller** is kept from the game while the overlay is open. That works for games that read it from the kernel's
+  input devices, which are most. One that reads it directly over USB or Bluetooth (hidraw), as Steam Input and some games do with PlayStation
+  controllers, still hears the buttons.
+- **The game isn't paused.** Many do that by themselves when they lose the keyboard.
+- **The music** comes from players that tell the desktop about it (MPRIS), as most players and browsers do. The bar isn't there
+  for those that don't say where they are in a song.
+- **The game's volume** is there once the game makes a sound. Emulators from Flathub have it too.
+- **Closing the game** asks it to quit, the way a desktop does at the end. When it doesn't react, the button is there again and
+  ends it at once.
+
 ### Deals
 
 - **Free now** has games that are free to keep for a while, from Steam, Epic Games, GOG, itch.io and other places. Choosing
@@ -364,7 +402,7 @@ version of a GOG game and stops it afterwards. What you earn goes to your GOG ac
 
 A card comes in from the left with the achievement's picture, opens to show its name and description, and goes by itself. One
 that fewer than 10 % of players have gets a golden edge and another sound. Several take turns. The mouse and the
-keyboard stay with the game. Settings has the place, the sound with its volume, and a sound file of your own, under *GOG*.
+keyboard stay with the game. It's at the top; Settings has other places, the sound with its volume, and a sound file of your own, under *GOG*.
 
 - The card needs `layer-shell-qt` when Pelihalli is built, and a Wayland desktop that has the layer-shell protocol, such as Hyprland,
   niri, Sway or KDE. Elsewhere, as on GNOME, it's a notification. That one is marked as important, because desktops tend to
@@ -698,6 +736,7 @@ All of them are free and are added in Settings.
 | `~/.cache/pelihalli/covers/` | Names of the covers RetroArch has for each console |
 | `~/.cache/pelihalli/save-places.tsv` | Where games keep their saves |
 | `~/.cache/pelihalli/installers/` | Installers of the EA app, Ubisoft Connect and Battle.net |
+| `~/.local/state/pelihalli/hotkey` | The key for the overlay, while it's set in Hyprland |
 | `~/.local/state/pelihalli/display.json` | How the screen was, while a game has changed it |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each game not from Steam, and of its first set-up |
 
@@ -738,6 +777,9 @@ Proton folder (`steamapps/compatdata`), with the old file kept as `user.reg.befo
 - **A session is missing from your playtime:** when Pelihalli is closed during a game that isn't
   from Steam, open it again before the game ends to have the whole session counted.
 
+- **The overlay doesn't open:** see in Settings, under *Overlay*, whether its key is in use for something else. Then run
+  `sleep 5; pelihalli --overlay` in a terminal and switch to the game. If that doesn't open it either, the window that has the focus may not belong
+  to the game Pelihalli follows, such as a launcher's.
 - **A Steam game should use another Proton version or launch options:** Steam keeps those itself.
   Choose *Steam properties* in the game's menu.
 - **Proton lists don't load:** GitHub allows 60 requests an hour without signing in. Wait a while.
@@ -752,6 +794,8 @@ when there's no SteamGridDB key. Steam's store is also asked which of your Steam
 
 The list of save folders is downloaded whole from GitHub every two weeks, so it doesn't tell which games you
 have.
+
+The overlay loads the picture of what's playing from where the player says it is, which may be on the web.
 
 Achievements come from Steam (by the game's number, and with your key also your profile's), Epic Games and GOG for
 games there, and RetroAchievements when you've added its key; it gets your user name and which game it's about.
@@ -789,6 +833,9 @@ src/          C++
   online      info and artwork: Steam's store, SteamGridDB, IGDB
   stores      Epic Games and GOG, through Legendary and gogdl
   layer       windows on top of a game in full screen
+  hotkey      the overlay's key, set in Hyprland while a game has the focus
+  media       what's playing, through MPRIS
+  volume      how loud the game and the music are, through pactl
   chime       the sounds for achievements, made by data/sounds/make.py
   gamedisplay resolution, refresh rate and HDR while a game runs
   galaxy      achievements in GOG games, through Comet

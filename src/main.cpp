@@ -12,10 +12,22 @@
 #include "emulators.h"
 #include "library.h"
 
+#include <cstring>
+
 using namespace Qt::StringLiterals;
 
 int main(int argc, char *argv[])
 {
+    // It's pressed in the middle of a game, so without all that an interface needs
+    for (int i = 1; i < argc; ++i)
+        if (!std::strcmp(argv[i], "--overlay")) {
+            QCoreApplication app(argc, argv);
+            if (Instance::overlay())
+                return 0;
+            Hotkey::clean(); // the key was left behind by one that's gone
+            fputs("Pelihalli isn't running.\n", stderr);
+            return 1;
+        }
     QGuiApplication app(argc, argv);
     app.setOrganizationName(u"pelihalli"_s);
     app.setApplicationName(u"pelihalli"_s);
@@ -34,6 +46,7 @@ int main(int argc, char *argv[])
     args.addOption({ u"play"_s, u"Play a game, by its id or its name, without opening the window."_s, u"game"_s });
     args.addOption({ u"list"_s, u"Print the ids and names of the installed games, and quit."_s });
     args.addOption({ u"screenshot"_s, u"Take a screenshot with the Pelihalli that's running, for the game that's on."_s });
+    args.addOption({ u"overlay"_s, u"Open or close the overlay over the game that's on."_s });
     args.process(app);
     if (args.isSet(u"screenshot"_s)) {
         if (Instance::screenshot())
@@ -79,6 +92,7 @@ int main(int argc, char *argv[])
         return 1;
     QObject::connect(&instance, SIGNAL(showAsked()), engine.rootObjects().first(), SLOT(present()));
     QObject::connect(&instance, SIGNAL(screenshotAsked()), engine.rootObjects().first(), SLOT(takeScreenshot()));
+    QObject::connect(&instance, SIGNAL(overlayAsked()), engine.rootObjects().first(), SLOT(toggleOverlay()));
     QObject::connect(&instance, SIGNAL(couchAsked()), engine.rootObjects().first(), SLOT(showCouch()));
     QObject::connect(&instance, &Instance::playAsked, &app, [window = engine.rootObjects().first()](const QString &game) {
         QMetaObject::invokeMethod(window, "playNamed", Q_ARG(QVariant, game));

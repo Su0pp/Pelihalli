@@ -6,6 +6,7 @@ Item {
     id: root
     property alias source: image.source
     property alias fillMode: image.fillMode
+    property real sourceWidth: 720
     property real radius: Theme.radiusLarge
     readonly property bool ready: image.status === Image.Ready
 
@@ -21,7 +22,7 @@ Item {
         anchors.fill: parent
         asynchronous: true
         fillMode: Image.PreserveAspectCrop
-        sourceSize.width: 720
+        sourceSize.width: root.sourceWidth
         visible: false
     }
     Rectangle { id: shape; anchors.fill: parent; radius: root.radius; visible: false; layer.enabled: true }

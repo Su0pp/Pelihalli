@@ -8,8 +8,8 @@ Window {
     property var waiting: []
     property var now: ({ name: "" })
     readonly property bool rare: !!now.rare
-    // Made for a screen of 1080 lines
-    readonly property real unit: Math.max(0.8, Math.min(2.4, Screen.height / 1080))
+    // Made for a screen of 1080 lines, and then a bit smaller
+    readonly property real unit: 0.78 * Math.max(0.9, Math.min(2.4, Screen.height / 1080))
     readonly property color gold: "#ffd479"
     readonly property color accent: rare ? gold : Theme.blue
 
@@ -21,7 +21,7 @@ Window {
         if (!waiting.length) return
         now = waiting[0]
         waiting = waiting.slice(1)
-        Layer.put(win, Settings.achievementPlace, Math.round(Screen.height * 0.09))
+        Layer.put(win, Settings.achievementPlace, Math.round(Screen.height * 0.03))
         card.open = 0
         card.away = 1
         sheen.at = -0.4
@@ -72,7 +72,7 @@ Window {
             id: panel
             anchors.fill: parent
             radius: 36
-            color: Theme.tint(Theme.surface, 0.97)
+            color: Theme.surface
             border { width: win.rare ? 2.5 : 1; color: win.rare ? win.gold : Theme.outline }
         }
         ExpressiveShape {

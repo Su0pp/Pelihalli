@@ -19,4 +19,6 @@ public:
     // the "top", "middle" or "bottom", and neither the keyboard nor the mouse notice it. To be called
     // before it's shown for the first time, and again when the place changes.
     Q_INVOKABLE static bool put(QQuickWindow *window, const QString &place, int margin);
+    // Makes it one over the whole screen, which gets the keyboard while it's shown
+    Q_INVOKABLE static bool cover(QQuickWindow *window);
 };

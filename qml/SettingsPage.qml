@@ -490,6 +490,52 @@ Flickable {
 
         Card {
             Layout.fillWidth: true
+            title: qsTr("Overlay")
+            subtitle: Layer.works ? qsTr("The time, music, volume, achievements and more, on top of the game that's on") : qsTr("Needs a Wayland desktop such as Hyprland, niri, Sway or KDE, and layer-shell-qt when Pelihalli is built")
+            icon: Icons.overlay
+            accent: Theme.blue
+            lobes: 8; hoverLobes: 10
+
+            SettingRow {
+                visible: Layer.works
+                title: qsTr("Overlay over games")
+                description: qsTr("Also over Steam's games, next to Steam's own")
+                Switch { checked: Settings.overlay; onToggled: Settings.overlay = !Settings.overlay }
+            }
+            SettingRow {
+                id: keyRow
+                visible: Layer.works && Settings.overlay
+                title: qsTr("Key")
+                description: !Library.hotkey.works ? qsTr("Your desktop's settings have to start this with a key of your choice: %1").arg(Library.hotkey.command)
+                    : Library.hotkey.taken ? qsTr("Hyprland uses this one for something else already. Choose another.")
+                    : qsTr("Pelihalli sets it in Hyprland while a game has the focus. Elsewhere it does what it always does.")
+                Row {
+                    Picker {
+                        visible: Library.hotkey.works
+                        row: keyRow
+                        options: [["CTRL + SHIFT + Tab", "Ctrl + Shift + Tab"], ["CTRL + Tab", "Ctrl + Tab"], ["ALT + SHIFT + Tab", "Alt + Shift + Tab"], ["CTRL + SHIFT + O", "Ctrl + Shift + O"], ["SUPER + O", "Super + O"], ["F10", "F10"], ["", qsTr("None")]].map(k => ({ label: k[1], value: k[0] }))
+                        current: Settings.overlayKeys
+                        onPicked: v => Settings.overlayKeys = v
+                    }
+                    Button { visible: !Library.hotkey.works; icon: Icons.copy; text: qsTr("Copy"); onClicked: Library.copyText(Library.hotkey.command) }
+                }
+            }
+            SettingRow {
+                id: padRow
+                visible: Layer.works && Settings.overlay
+                title: qsTr("On the controller")
+                description: Settings.overlayPad === "both" ? qsTr("Emulators often close with these two") : Settings.overlayPad === "hold" ? qsTr("The one with two windows, or Share or Create. The game may notice that it's pressed.") : ""
+                Picker {
+                    row: padRow
+                    options: [{ label: qsTr("Hold the View button"), value: "hold" }, { label: qsTr("View and Menu together"), value: "both" }, { label: qsTr("Nothing"), value: "" }]
+                    current: Settings.overlayPad
+                    onPicked: v => Settings.overlayPad = v
+                }
+            }
+        }
+
+        Card {
+            Layout.fillWidth: true
             title: qsTr("Controller")
             subtitle: Input.padName !== "" ? Input.padName : Input.unknownPads.length ? qsTr("%1 needs setting up").arg(Input.unknownPads[0]) : qsTr("None connected")
             icon: Icons.controller

@@ -1,5 +1,6 @@
 #include "../src/input.h"
 
+#include <QDir>
 #include <QKeyEvent>
 #include <QTemporaryDir>
 #include <QTest>
@@ -81,6 +82,76 @@ private slots:
         SDL_CloseJoystick(m_stick);
         SDL_DetachVirtualJoystick(m_id);
         QTRY_VERIFY(input.padName().isEmpty());
+    }
+
+    // Over a game: View, held for a moment, asks for the overlay, which then gets the buttons
+    void opensOverlay()
+    {
+        Input input;
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.name = "Test Pad";
+        const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+        m_stick = SDL_OpenJoystick(id);
+        QTRY_COMPARE(input.padName(), QStringLiteral("Test Pad"));
+        int asked = 0;
+        connect(&input, &Input::overlayAsked, this, [&] { ++asked; });
+        const auto hold = [&](int ms) { button(SDL_GAMEPAD_BUTTON_BACK, true); QTest::qWait(ms); button(SDL_GAMEPAD_BUTTON_BACK, false); QTest::qWait(120); };
+
+        input.setProperty("overlayButton", QStringLiteral("hold"));
+        hold(1000);
+        QCOMPARE(asked, 0); // no game is on
+        input.setAlert(true);
+        hold(200);
+        QCOMPARE(asked, 0);
+        hold(1200);
+        QCOMPARE(asked, 1); // once, however long
+        input.setProperty("overlayButton", QStringLiteral("both"));
+        hold(1000);
+        QCOMPARE(asked, 1);
+        button(SDL_GAMEPAD_BUTTON_START, true);
+        hold(200);
+        button(SDL_GAMEPAD_BUTTON_START, false);
+        QCOMPARE(asked, 2);
+
+        // Without the focus, as when there's no keyboard
+        input.setProperty("overlayButton", QStringLiteral("hold"));
+        Window w;
+        input.setWindow(&w);
+        input.setAlone(true);
+        QTest::qWait(100);
+        tap(SDL_GAMEPAD_BUTTON_SOUTH);
+        QCOMPARE(w.pressed, QList<int>{ Qt::Key_Return });
+        // Closed with the button, which is still held then
+        button(SDL_GAMEPAD_BUTTON_BACK, true);
+        QTest::qWait(60);
+        input.setWindow(nullptr);
+        input.setAlone(false);
+        QTest::qWait(1000);
+        button(SDL_GAMEPAD_BUTTON_BACK, false);
+        QTest::qWait(120);
+        QCOMPARE(asked, 2);
+
+        SDL_CloseJoystick(m_stick);
+        SDL_DetachVirtualJoystick(id);
+    }
+
+    void readsBattery()
+    {
+        QTemporaryDir dir;
+        const QString at = dir.path() + QStringLiteral("/event7/device/device/power_supply/pad");
+        QDir().mkpath(at);
+        const auto put = [&](const char *name, const char *text) { QFile f(at + u'/' + QLatin1String(name)); QVERIFY(f.open(QIODevice::WriteOnly)); f.write(text); };
+        QCOMPARE(Input::batteryOf(QStringLiteral("event7"), dir.path()).first, -1);
+        put("capacity_level", "Low\n");
+        QCOMPARE(Input::batteryOf(QStringLiteral("event7"), dir.path()), std::pair(25, false));
+        put("capacity", "80\n");
+        put("status", "Charging\n");
+        QCOMPARE(Input::batteryOf(QStringLiteral("event7"), dir.path()), std::pair(80, true));
+        QCOMPARE(Input::batteryOf(QStringLiteral("event8"), dir.path()).first, -1);
     }
 
     // A pad whose buttons are in the wrong places is set up by pressing them.

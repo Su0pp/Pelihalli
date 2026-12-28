@@ -51,7 +51,7 @@ Window {
     // The capture button, for games Steam doesn't do it for
     function takeScreenshot() { Library.captures.take() }
     readonly property string onNow: Library.playing(Library.revision)
-    Binding { target: Input; property: "alert"; value: win.onNow !== "" && Settings.padCapture }
+    Binding { target: Input; property: "alert"; value: win.onNow !== "" && (Settings.padCapture || win.overlaid) }
     Connections {
         target: Input
         function onCaptureAsked() { if (win.onNow !== "" && Settings.padCapture && Library.get(win.onNow).source !== "steam") win.takeScreenshot() }
@@ -870,6 +870,26 @@ Window {
     }
     OnScreenKeyboard { id: osk }
     // Achievements that unlock, on top of the game
+    // The overlay over a game. Steam's games can have it as well as Steam's own.
+    readonly property bool overlaid: Layer.works && Settings.overlay && onNow !== ""
+    readonly property bool overlayOpen: overlayLoader.item?.open ?? false
+    function toggleOverlay() { if (overlayOpen || (overlaid && Library.hotkey.onGame())) overlayLoader.item.toggle(onNow) }
+    onOnNowChanged: if (overlayOpen) overlayLoader.item.leave() // it's over
+    Loader {
+        id: overlayLoader
+        property bool keep: false // until it has faded out
+        active: win.overlaid || keep
+        onItemChanged: if (item) keep = Qt.binding(() => overlayLoader.item?.visible ?? false)
+        sourceComponent: Overlay { onCloseGame: id => Library.stop(id) }
+    }
+    Binding { target: Library.hotkey; property: "keys"; value: Settings.overlayKeys }
+    Binding { target: Library.hotkey; property: "active"; value: win.overlaid }
+    Binding { target: Library.hotkey; property: "held"; value: win.overlayOpen }
+    Binding { target: Input; property: "overlayButton"; value: win.overlaid ? Settings.overlayPad : "" }
+    Binding { target: Input; property: "window"; value: win.overlayOpen ? overlayLoader.item : null }
+    Binding { target: Input; property: "alone"; value: win.overlayOpen }
+    Connections { target: Library.hotkey; function onLeft() { if (win.overlayOpen) overlayLoader.item.leave(true) } }
+    Connections { target: Input; function onOverlayAsked() { if (!win.overlayOpen) win.toggleOverlay() } }
     Loader {
         id: cardLoader
         active: Layer.works && Settings.achievementCards
@@ -883,7 +903,7 @@ Window {
         function onScanningChanged() { if (Library.ready && !win.settled) { win.settled = true; if (win.inLibrary && !gamePage.shown && Input.device === "mouse") library.focusGrid() } }
         function onAchieved(what) { cardLoader.item?.show(what) }
         function onMessage(text) { snackbar.show(text) }
-        function onFailed(text) { if (!win.visible && !win.aside) win.present(); snackbar.show(text, true) }
+        function onFailed(text) { if (win.overlayOpen) { overlayLoader.item.shot(text); return } if (!win.visible && !win.aside) win.present(); snackbar.show(text, true) }
     }
     Connections {
         target: Proton
