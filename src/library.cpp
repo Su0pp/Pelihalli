@@ -17,6 +17,7 @@
 #include <QNetworkReply>
 #include <QPointer>
 #include <QProcess>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
@@ -559,6 +560,11 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(&m_mods, &Mods::failed, this, &Library::failed);
     connect(&m_achievements, &Achievements::message, this, &Library::message);
     connect(&m_achievements, &Achievements::failed, this, &Library::failed);
+    m_captures.sessions = [this] { return m_db.played(); };
+    m_captures.playing = [this] { return playing(); };
+    connect(&m_captures, &Captures::message, this, &Library::message);
+    connect(&m_captures, &Captures::failed, this, &Library::failed);
+    connect(this, &Library::steamChanged, &m_captures, [this] { m_captures.setSteam(m_steam.root, m_user.accountId); });
     connect(&m_galaxy, &Galaxy::message, this, &Library::message);
     connect(&m_galaxy, &Galaxy::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_achievements, [this] { m_achievements.setSteam(m_steam.root, m_user.accountId, m_user.id64, m_steamKey); });
@@ -1792,6 +1798,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
                 m_saves.afterPlay(id);
             m_backups.afterPlay(id);
             m_achievements.afterPlay(id);
+            m_captures.look();
             m_mods.afterPlay(id);
             const bool gamescope = !g->isLauncher() && Extras::together(m_extras, Extras::parse(g->extras)).value(u"gamescope"_s).toBool();
             if (shortLived && steam)
@@ -2250,6 +2257,17 @@ void Library::openFolder(const QString &id)
 bool Library::idle() const
 {
     return m_sessions.isEmpty() && m_starting.isEmpty() && m_preparing.isEmpty() && !m_saves.busy() && !m_backups.busy() && !m_mods.busy() && !m_storage.busy() && m_stores.jobs().isEmpty();
+}
+
+QVariantList Library::pictured(int count) const
+{
+    QVariantList out;
+    for (const Game &g : m_model.games())
+        if (g.installed && !g.hidden && g.kind == "game"_L1 && !g.isLauncher())
+            if (const QString hero = g.art(u"hero"_s); !hero.isEmpty())
+                out << QVariantMap{ { u"id"_s, g.id }, { u"name"_s, g.name }, { u"hero"_s, hero } };
+    std::shuffle(out.begin(), out.end(), *QRandomGenerator::global());
+    return out.first(std::min<qsizetype>(count, out.size()));
 }
 
 QString Library::playing(int) const

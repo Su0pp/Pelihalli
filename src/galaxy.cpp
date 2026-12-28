@@ -92,7 +92,7 @@ QString Galaxy::program()
 QString Galaxy::service()
 {
     const QString test = qEnvironmentVariable("PELIHALLI_TOOLS");
-    return test.isEmpty() ? Stores::dataFolder(u"tools/GalaxyCommunication-"_s) + QLatin1String(version) + ".exe"_L1 : test + "/GalaxyCommunication.exe"_L1;
+    return test.isEmpty() ? Stores::dataFolder(u"tools/GalaxyCommunication-"_s) + QLatin1String(version) + ".exe"_L1 : test + "/GalaxyCommunication"_L1;
 }
 
 bool Galaxy::wanted(const Game &g) const

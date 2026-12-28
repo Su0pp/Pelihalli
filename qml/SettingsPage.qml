@@ -276,6 +276,16 @@ Flickable {
                 Slider { from: 0.7; to: 1.5; stepSize: 0.1; value: Settings.couchSize; accent: Theme.orange; onMoved: v => Settings.couchSize = v }
             }
             SettingRow {
+                title: qsTr("Screenshots behind the shelves")
+                description: qsTr("In couch mode, after staying on a game for a moment. Yours first, then the store's.")
+                Switch { checked: Settings.couchPictures; onToggled: Settings.couchPictures = !Settings.couchPictures }
+            }
+            SettingRow {
+                title: qsTr("Screensaver in couch mode")
+                description: qsTr("Pictures of your games, once nothing has been pressed for a while.")
+                Picker { options: [{ label: qsTr("Never"), value: 0 }].concat([2, 5, 10, 20].map(n => ({ label: qsTr("After %1 minutes").arg(n), value: n }))); current: Settings.couchSaver; onPicked: v => Settings.couchSaver = v }
+            }
+            SettingRow {
                 title: qsTr("Icon in the system tray")
                 description: qsTr("With the games you played last. Needs a bar or panel that has a tray.")
                 Switch { checked: Settings.trayIcon; onToggled: Settings.trayIcon = !Settings.trayIcon }
@@ -345,6 +355,35 @@ Flickable {
                 title: qsTr("All installed games")
                 description: round.count ? qsTr("%1 of %2").arg(round.at).arg(round.count) : qsTr("Backs up every game whose saves are found.")
                 Button { icon: Icons.saveBackup; text: Library.backups.round.count ? qsTr("Backing up…") : qsTr("Back up now"); enabled: !Library.backups.round.count; onClicked: Library.backups.backUpAll() }
+            }
+        }
+
+        Card {
+            Layout.fillWidth: true
+            title: qsTr("Screenshots")
+            subtitle: qsTr("Pictures and recordings made while a game was on")
+            icon: Icons.camera
+            accent: Theme.cyan
+            lobes: 8; hoverLobes: 6
+
+            SettingRow {
+                title: qsTr("Take them with the controller")
+                description: Library.captures.canTake ? qsTr("With the capture or share button, if yours has one. It rumbles when it's done. In Steam's games Steam does this.")
+                                                      : qsTr("Needs grim, or Spectacle on KDE, which isn't installed.")
+                Switch { enabled: Library.captures.canTake; checked: Settings.padCapture && Library.captures.canTake; onToggled: Settings.padCapture = !Settings.padCapture }
+            }
+            SettingRow {
+                title: qsTr("Folders")
+                description: qsTr("What was made in them while you played is sorted by game. Steam's screenshots are found by themselves.")
+                Button { icon: Icons.plus; text: qsTr("Add…"); onClicked: page.picker.pickFolder(qsTr("A folder with screenshots or recordings"), "", p => Library.captures.addFolder(p)) }
+            }
+            Repeater {
+                model: Library.captures.folders
+                SettingRow {
+                    required property string modelData
+                    title: modelData
+                    IconButton { icon: Icons.close; tip: qsTr("Don't look here"); onClicked: Library.captures.removeFolder(modelData) }
+                }
             }
         }
 

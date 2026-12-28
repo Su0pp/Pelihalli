@@ -3106,6 +3106,74 @@ last: 'wrapped
         const QList<QRectF> wide{ { 0, 0, 760, 50 }, { 0, 66, 160, 40 }, { 160, 66, 90, 40 }, { 530, 122, 80, 40 }, { 620, 122, 130, 40 } };
         QCOMPARE(Nav::nearest(wide[0], wide, Qt::Key_Down), 2);
     }
+
+    void captures()
+    {
+        QTemporaryDir dir;
+        const auto put = [&](const QString &path, const QDateTime &when) {
+            QDir().mkpath(QFileInfo(dir.filePath(path)).path());
+            QFile f(dir.filePath(path));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write("x") == 1 && f.flush() && f.setFileTime(when, QFileDevice::FileModificationTime));
+        };
+        const QDateTime noon(QDate(2026, 12, 20), QTime(12, 0));
+        const auto at = [&](int minutes) { return noon.addSecs(minutes * 60); };
+        put(u"steam/userdata/7/760/remote/620/screenshots/20261220120500_1.jpg"_s, at(999));
+        put(u"steam/userdata/7/760/remote/620/screenshots/thumbnails/20261220120500_1.jpg"_s, at(999));
+        put(u"steam/userdata/8/760/remote/620/screenshots/20261220120600_1.jpg"_s, at(6)); // another account's
+        put(u"shots/plain.png"_s, at(10));
+        put(u"shots/desk.png"_s, at(200));                       // nothing was on
+        put(u"shots/Screenshot_2026-12-20_12-20-05.png"_s, at(5000)); // copied later
+        put(u"shots/december/deep.png"_s, at(70));
+        put(u"shots/december/deeper/no.png"_s, at(70));
+        put(u"shots/notes.txt"_s, at(10));
+        put(u"clips/late.mp4"_s, at(62));                        // done two minutes after the game closed
+        const QString shots = dir.filePath(u"shots"_s), clips = dir.filePath(u"clips"_s);
+        QList<Captures::Item> items = Captures::find(dir.filePath(u"steam"_s), u"7"_s, { shots, clips, shots, dir.filePath(u"none"_s) });
+        QCOMPARE(items.size(), 6);
+        const qint64 start = noon.toSecsSinceEpoch();
+        Captures::sort(items, { { u"gog:1"_s, start, start + 3600, 3600 }, { u"own:2"_s, start + 1080, start + 1500, 420 }, { u"rom:3"_s, start + 4000, start + 4300, 300 } });
+        QStringList got;
+        for (const auto &i : std::as_const(items))
+            got << QFileInfo(i.path).fileName() + u' ' + i.id;
+        QCOMPARE(got, QStringList({ u"deep.png rom:3"_s, u"late.mp4 gog:1"_s, u"Screenshot_2026-12-20_12-20-05.png own:2"_s, u"plain.png gog:1"_s, u"20261220120500_1.jpg steam:620"_s }));
+        QVERIFY(items[1].video && !items[0].video);
+        QVERIFY(items[4].thumb.contains("thumbnails"_L1));
+        QCOMPARE(Captures::fileName(u"../A: B/C?"_s), u" A B C"_s.trimmed());
+        QCOMPARE(Captures::fileName(u"..."_s), u"Pelihalli"_s);
+
+        // Taking one, with a program that stands in for grim
+        const QByteArray path = qgetenv("PATH"), home = qgetenv("HOME");
+        const auto back = qScopeGuard([&] { qputenv("PATH", path); qputenv("HOME", home); QSettings().remove(u"captureFolders"_s); });
+        put(u"bin/grim"_s, noon);
+        {
+            QFile f(dir.filePath(u"bin/grim"_s));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("#!/bin/sh\nfor last; do :; done\nprintf png > \"$last\"\n");
+            f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        }
+        qputenv("PATH", dir.filePath(u"bin"_s).toUtf8() + ':' + path);
+        QSettings().setValue(u"captureFolders"_s, QStringList(shots));
+        GameModel games;
+        Game g;
+        g.id = u"own:2"_s;
+        g.source = u"own"_s;
+        g.name = u"Tide: Two"_s;
+        games.put(g);
+        Captures c(&games);
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        c.playing = [] { return u"own:2"_s; };
+        c.sessions = [now] { return QList<Database::Played>{ { u"own:2"_s, now - 60, now + 600, 60 } }; };
+        QSignalSpy taken(&c, &Captures::taken);
+        c.take();
+        QTRY_COMPARE(taken.count(), 1);
+        const QString file = taken.first().first().toString();
+        QVERIFY2(file.startsWith(shots + "/Tide Two 20"_L1), qPrintable(file));
+        QTRY_COMPARE_WITH_TIMEOUT(c.of(u"own:2"_s).size(), 1, 5000);
+        QCOMPARE(c.of({}).first().toMap()[u"name"_s].toString(), u"Tide: Two"_s);
+        QCOMPARE(c.games().first().toMap()[u"count"_s].toInt(), 1);
+        c.trash(dir.filePath(u"bin/grim"_s)); // only what's in the list
+        QVERIFY(QFile::exists(dir.filePath(u"bin/grim"_s)));
+    }
 };
 
 QTEST_MAIN(TestCore)

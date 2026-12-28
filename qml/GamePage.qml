@@ -16,6 +16,7 @@ Rectangle {
         const all = Library.emulators.choices(game.platform), wanted = Library.emulators.choice(game.platform)
         return all.find(e => e.id === game.proton) ?? all.find(e => e.id === wanted) ?? null
     }
+    readonly property var own: shown ? Library.captures.of(gameId, Library.captures.revision).slice(0, 30) : []
     readonly property bool steam: game.source === "steam"
     readonly property bool fromStore: Theme.isStore(game.source)
     // The same game from other stores, with this one among them
@@ -325,6 +326,9 @@ Rectangle {
             }
             Button { visible: !page.steam && page.info.state === "none" && page.info.match !== "none"; icon: Icons.search; text: qsTr("Find the game"); onClicked: page.match(page.gameId) }
         }
+        Text { visible: page.own.length > 0; text: qsTr("Yours"); color: Theme.textDim; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
+        ScreenshotStrip { x: -56; width: page.width; side: 56; shots: page.own; onChosen: i => page.screenshots(page.own, i) }
+        Text { visible: page.own.length > 0 && page.shots.length > 0; text: qsTr("From the store"); color: Theme.textDim; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
         ScreenshotStrip { x: -56; width: page.width; side: 56; shots: page.shots; onChosen: i => page.screenshots(page.shots, i) }
     }
     }

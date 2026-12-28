@@ -21,6 +21,7 @@ FocusScope {
     signal storageMade(Item page)
     signal picture(var data)
     signal surprise()
+    signal shotMenu(var shot, Item item)
     function openPage(which) { sheet.show(which) } // "settings", "proton", "storage", "year" or "collections"
     function openCollection(id) { details.gameId = ""; sheet.collection = id; sheet.show("collection") }
     // After something was changed about the collections
@@ -107,19 +108,40 @@ FocusScope {
         y: details.shown ? -details.scrolled * Theme.zoom : 0
         property string wanted: couch.game.hero ?? ""
         property bool second: false
-        onWantedChanged: change.restart()
+        // After staying on a game for a while, its screenshots take turns: the user's own, then the store's
+        property var turns: []
+        property int turn: 0
+        function put(source) { const next = second ? one : two; next.source = source; second = !second }
+        onWantedChanged: { turns = []; change.restart(); linger.restart() }
+        Timer {
+            id: linger
+            interval: backdrop.turns.length ? 9000 : 5000
+            repeat: true
+            running: Settings.couchPictures && couch.lively && !couch.playing && !details.shown && !sheet.shown && !saver.shown && couch.gameId !== ""
+            onRunningChanged: if (!running && backdrop.turns.length) { backdrop.turns = []; change.restart() }
+            onTriggered: {
+                if (!backdrop.turns.length) {
+                    const own = Library.captures.of(couch.gameId, 0).filter(s => !s.video).slice(0, 12).map(s => Theme.art(s.path, 0))
+                    const store = (Library.online.info(couch.gameId, 0).screenshots ?? []).slice(0, 8).map(s => s.full)
+                    if (own.length + store.length < 2) { backdrop.turns = [""]; return } // nothing to change to
+                    backdrop.turns = own.concat(store, backdrop.wanted ? [Theme.art(backdrop.wanted, 0)] : [])
+                    backdrop.turn = -1
+                }
+                if (backdrop.turns.length < 2) return
+                backdrop.turn = (backdrop.turn + 1) % backdrop.turns.length
+                backdrop.put(backdrop.turns[backdrop.turn])
+            }
+        }
         Timer {
             id: change
             interval: 220
-            onTriggered: {
-                const next = backdrop.second ? one : two
-                next.source = Theme.art(backdrop.wanted, 0)
-                backdrop.second = !backdrop.second
-            }
+            onTriggered: backdrop.put(Theme.art(backdrop.wanted, 0))
         }
         component Art: Image {
             property bool shown
             anchors.fill: parent
+            asynchronous: true
+            fillMode: Image.PreserveAspectCrop
             sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio))
             opacity: shown && status === Image.Ready ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.slow } }
@@ -167,6 +189,7 @@ FocusScope {
                 text: job ? qsTr("Downloads, %1 %").arg(Math.floor(job.progress * 100)) : qsTr("Downloads")
                 onClicked: sheet.show("downloads")
             }
+            IconButton { icon: Icons.dice; container: Theme.tint(Theme.surfaceHigh, 0.8); tip: qsTr("Surprise me"); onClicked: couch.surprise() }
             Button { id: sortButton; icon: Icons.sort; text: qsTr("Sort"); onClicked: sortMenu.openAt(sortButton, 0, sortButton.height + 8) }
             TextEntry { id: search; pill: true; width: 240; icon: Icons.search; placeholder: qsTr("Search"); color: editing ? Theme.surfaceHighest : Theme.tint(Theme.surfaceHigh, 0.8); onAccepted: shelfList.forceActiveFocus() }
             IconButton { id: more; icon: Icons.power; container: Theme.tint(Theme.surfaceHigh, 0.8); onClicked: couch.systemMenu(more, more.width - 260, more.height + 8) }
@@ -343,7 +366,7 @@ FocusScope {
             }
             // Where it was, on pages that know
             function settle() {
-                if (!(page === "collections" ? list.focusCurrent() : page === "collection" && list.refocus()) && !Nav.first(list)) forceActiveFocus()
+                if (!(page === "collections" ? list.focusCurrent() : ["collection", "captures"].includes(page) && list.refocus()) && !Nav.first(list)) forceActiveFocus()
             }
             function close() {
                 if (page === "collection") { show("collections"); return }
@@ -363,7 +386,7 @@ FocusScope {
                 id: loader
                 readonly property real edge: ["settings", "proton", "storage", "year"].includes(sheet.page) ? Math.max(couch.side, (sheet.width - 1100) / 2) : couch.side // these are a column
                 anchors { fill: parent; leftMargin: edge - 6; rightMargin: edge - Theme.edge }
-                sourceComponent: ({ collections: collectionsPage, collection: collectionPage, downloads: downloadsPage, proton: protonPage, settings: settingsPage, storage: storagePage, year: yearPage })[sheet.page] ?? null
+                sourceComponent: ({ collections: collectionsPage, collection: collectionPage, downloads: downloadsPage, proton: protonPage, settings: settingsPage, storage: storagePage, captures: capturesPage, year: yearPage })[sheet.page] ?? null
             }
             Component {
                 id: collectionsPage
@@ -386,6 +409,7 @@ FocusScope {
                     onSort: button => sortMenu.openAt(button, button.width - sortMenu.width, button.height + 8)
                 }
             }
+            Component { id: capturesPage; CapturesPage { onShow: (list, i) => couch.screenshots(list, i); onShotMenu: (shot, item) => couch.shotMenu(shot, item) } }
             Component { id: storagePage; StoragePage { Component.onCompleted: couch.storageMade(this) } }
             Component { id: yearPage; YearPage { backButton: false; onOpenGame: id => couch.open(id); onPicture: data => couch.picture(data) } }
             Component { id: protonPage; ProtonPage { Component.onCompleted: couch.protonMade(this) } }
@@ -402,6 +426,7 @@ FocusScope {
             readonly property var info: shown ? Library.online.info(gameId, Library.online.revision) : ({})
             readonly property var awards: shown ? Library.achievements.of(gameId, Library.achievements.revision) : ({ total: 0, items: [] })
             readonly property var compat: shown ? Library.compat.info(gameId, Library.compat.revision + Library.online.revision) : ({})
+            readonly property var own: shown ? Library.captures.of(gameId, Library.captures.revision).slice(0, 30) : []
             readonly property var job: Library.stores.jobs[gameId]
             readonly property string state_: game.state ?? ""
             readonly property bool steam: game.source === "steam"
@@ -556,6 +581,8 @@ FocusScope {
                         font { family: Theme.font; pixelSize: Theme.textTitle }
                     }
                     AchievementsCard { visible: details.awards.total > 0; width: Math.min(parent.width, 900); awards: details.awards; onOpened: couch.achievements(details.gameId) }
+                    Text { visible: details.own.length > 0; text: qsTr("Your screenshots"); color: Theme.textDim; font { family: Theme.font; pixelSize: Theme.textTitle; weight: Font.Medium } }
+                    ScreenshotStrip { x: -couch.side; width: details.width; side: couch.side; shots: details.own; onChosen: i => couch.screenshots(details.own, i) }
                     ScreenshotStrip { x: -couch.side; width: details.width; side: couch.side; shots: details.info.screenshots ?? []; onChosen: i => couch.screenshots(details.info.screenshots, i) }
                 }
             }
@@ -600,6 +627,16 @@ FocusScope {
         }
     }
 
+    CouchSaver { id: saver; anchors.fill: parent; z: 10 }
+    Timer {
+        id: resting
+        interval: Settings.couchSaver * 60000
+        running: Settings.couchSaver > 0 && couch.lively && couch.playing === "" && !saver.shown
+        onTriggered: if (couch.activeFocus) saver.start(); else restart() // not over a question
+    }
+    Connections { target: Input; function onUsed() { if (saver.shown) wake.start(); else resting.restart() } }
+    Timer { id: wake; interval: 60; onTriggered: saver.stop() } // after the press that did it
+    onLivelyChanged: if (!lively) saver.stop()
     // In front of it all from pressing Play until the game shows itself
     FocusScope {
         id: curtain

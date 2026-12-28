@@ -58,15 +58,18 @@ class Instance : public QObject
 public:
     using QObject::QObject;
     // False when another one is running, which has then been told to show itself, or to play a game
+    static bool screenshot(); // asks the running one; false when there is none
     bool begin(const QString &game = {}, bool couch = false);
 
 public slots:
     Q_SCRIPTABLE void Show(const QString &activation);
     Q_SCRIPTABLE void Couch(const QString &activation);
+    Q_SCRIPTABLE void Screenshot();
     Q_SCRIPTABLE void Play(const QString &game, const QString &activation); // by id or name
 
 signals:
     void showAsked();
     void couchAsked();
+    void screenshotAsked();
     void playAsked(const QString &game);
 };

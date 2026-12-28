@@ -25,7 +25,9 @@ public:
         reader.setAutoTransform(true);
         reader.setDecideFormatFromContent(true); // covers are often misnamed
         const QSize full = reader.size();
-        if (full.isValid() && !want.isEmpty() && scalesWhileLoading(reader)
+        if (want.width() > 0 && want.height() <= 0 && full.width() > want.width()) // only as wide as asked
+            reader.setScaledSize(QSize(want.width(), qMax(1, qRound(double(full.height()) * want.width() / full.width()))));
+        else if (full.isValid() && !want.isEmpty() && scalesWhileLoading(reader)
             && full.width() > want.width() && full.height() > want.height())
             reader.setScaledSize(full.scaled(want, Qt::KeepAspectRatioByExpanding));
         QImage img = reader.read();

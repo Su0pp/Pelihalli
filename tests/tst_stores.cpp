@@ -1691,7 +1691,7 @@ void TestStores::galaxy()
     // Its own set-up, then what makes the game look for Galaxy, then the game
     const qsizetype own = ran.indexOf("VC_redist"), path = ran.indexOf("GalaxyClient\\paths"), wake = ran.indexOf("sc create GalaxyCommunication binpath=C:\\ProgramData\\GOG.com\\Galaxy\\redists\\GalaxyCommunication.exe");
     QVERIFY2(own > 0 && own < path && path < wake && wake < ran.indexOf("lantern.exe"), ran);
-    QCOMPARE(read(prefix + "/drive_c/ProgramData/GOG.com/Galaxy/redists/GalaxyCommunication.exe"_L1), "MZ");
+    QCOMPARE(read(prefix + "/drive_c/ProgramData/GOG.com/Galaxy/redists/GalaxyCommunication.exe"_L1), read(QString::fromUtf8(STAND_INS) + "/GalaxyCommunication"_L1));
     const QJsonObject log = QJsonDocument::fromJson(read(config + "/comet.log"_L1).split('\n').first()).object();
     QCOMPARE(log[u"args"_s].toArray().toVariantList(), QVariantList({ u"--from-heroic"_s, u"--username"_s, s->accounts()[u"gog"_s].toMap()[u"name"_s], u"--quit"_s }));
     QVERIFY(!log[u"session"_s].toBool() && log[u"account"_s].toObject().contains(u"46899977096215655"_s));

@@ -21,18 +21,21 @@ Window {
         { icon: Icons.disk, label: qsTr("Installed"), page: 1 },
         { icon: Icons.star, label: qsTr("Favourites"), page: 2 },
         { icon: Icons.collections, label: qsTr("Collections"), page: 3 },
+        { icon: Icons.pictures, label: qsTr("Screenshots"), page: 9 },
         { icon: Icons.downloads, label: qsTr("Downloads"), page: 4 },
         { icon: Icons.chart, label: qsTr("Stats"), page: 5 },
         { icon: Icons.proton, label: qsTr("Proton"), page: 6 },
         { icon: Icons.storage, label: qsTr("Storage"), page: 7 },
         { icon: Icons.cog, label: qsTr("Settings"), page: 8, bottom: true }
     ]
-    readonly property Item other: page === 3 ? collections : page === 4 ? downloads : page === 5 ? (reviewing ? review : stats) : page === 6 ? proton : page === 7 ? storage : settings
+    readonly property Item other: page === 3 ? collections : page === 4 ? downloads : page === 5 ? (reviewing ? review : stats) : page === 6 ? proton : page === 7 ? storage : page === 9 ? captures : settings
     property int page: 0
     property bool reviewing: false // the year in review, on the stats' page
     property bool settled: false
     property string collection: "" // the one that's open on its page
     readonly property bool inLibrary: page < 3 || collection !== ""
+    // The pages as they are in the rail, round and round
+    function beside(by) { const all = pageInfo.map(p => p.page); return all[(all.indexOf(page) + by + all.length) % all.length] }
     function go(i) {
         if (couch) return
         if (gamePage.shown) gamePage.close()
@@ -40,9 +43,19 @@ Window {
         reviewing = false
         page = i
         if (inLibrary) library.focusGrid()
-        else { other.reset(); if (!(page === 3 && collections.focusCurrent()) && !Nav.first(other)) rail.focusCurrent() }
+        else { other.reset(); if (!(page === 3 && collections.focusCurrent() || page === 9 && captures.refocus()) && !Nav.first(other)) rail.focusCurrent() }
     }
     function openReview(on) { reviewing = on; other.reset(); if (!Nav.first(other)) rail.focusCurrent() }
+    function openShot(shot, item) { shotMenu.shot = shot; shotMenu.openAt(item, Math.max(0, item.width - shotMenu.width - 8), Math.min(item.height, 48)) }
+    // The capture button, for games Steam doesn't do it for
+    function takeScreenshot() { Library.captures.take() }
+    readonly property string onNow: Library.playing(Library.revision)
+    Binding { target: Input; property: "alert"; value: win.onNow !== "" && Settings.padCapture }
+    Connections {
+        target: Input
+        function onCaptureAsked() { if (win.onNow !== "" && Settings.padCapture && Library.get(win.onNow).source !== "steam") win.takeScreenshot() }
+    }
+    Connections { target: Library.captures; function onTaken() { Input.rumble() } }
     // What can be done about the space a game takes
     function openSpace(id, item) {
         const g = Library.get(id), store = Theme.isStore(g.source), busy = !!g.state || !!Library.stores.jobs[id]
@@ -357,9 +370,10 @@ Window {
     Shortcut { sequence: "Ctrl+6"; onActivated: win.go(5) }
     Shortcut { sequence: "Ctrl+7"; onActivated: win.go(6) }
     Shortcut { sequence: "Ctrl+8"; onActivated: win.go(7) }
+    Shortcut { sequence: "Ctrl+9"; onActivated: win.go(9) }
     Shortcut { sequence: "Ctrl+,"; onActivated: win.go(8) }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go((win.page + 1) % 9) }
-    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go((win.page + 8) % 9) }
+    Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go(win.beside(1)) }
+    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go(win.beside(-1)) }
     Shortcut { sequence: "Ctrl+F"; onActivated: { if (!win.inLibrary || gamePage.shown) win.go(0); library.focusSearch() } }
     Shortcut { sequence: "Ctrl+D"; onActivated: if (gamePage.shown) gamePage.toggleFavorite(); else if (win.inLibrary) library.toggleFavorite() }
     Shortcut { sequence: "Ctrl+N"; onActivated: gameDialog.edit("") }
@@ -380,8 +394,8 @@ Window {
         Keys.onPressed: event => {
             event.accepted = true
             if (event.key === Qt.Key_F14) { if (win.inLibrary) library.focusSearch(); else win.go(0) }
-            else if (event.key === Qt.Key_F15) win.go((win.page + 8) % 9)
-            else if (event.key === Qt.Key_F16) win.go((win.page + 1) % 9)
+            else if (event.key === Qt.Key_F15) win.go(win.beside(-1))
+            else if (event.key === Qt.Key_F16) win.go(win.beside(1))
             else if (event.key === Qt.Key_Escape) {
                 if (win.inLibrary && library.back()) return
                 if (win.collection !== "") win.leaveCollection()
@@ -458,6 +472,13 @@ Window {
                 onLeave: win.openReview(false)
                 onPicture: data => yearPicture.show(data)
             }
+            CapturesPage {
+                id: captures
+                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                visible: win.page === 9
+                onShow: (list, i) => viewer.show(list, i)
+                onShotMenu: (shot, item) => win.openShot(shot, item)
+            }
             StoragePage {
                 id: storage
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
@@ -529,6 +550,7 @@ Window {
             onSettingsMade: page => { page.picker = files; win.connectSettings(page) }
             onStorageMade: page => { page.gameMenu.connect((id, item) => win.openSpace(id, item)); page.clean.connect((paths, size, saves, title) => win.askClean(paths, size, saves, title)) }
             onPicture: data => yearPicture.show(data)
+            onShotMenu: (shot, item) => win.openShot(shot, item)
             onProtonMade: page => page.removeBuild.connect(build => win.askRemoveBuild(build))
             onCollectionMenu: (id, item, x, y) => win.collectionMenu(id, item, x, y)
             onNewCollection: collectionDialog.begin("")
@@ -553,12 +575,12 @@ Window {
     ContextMenu {
         id: powerMenu
         width: 260
-        items: [{ text: qsTr("Settings"), icon: Icons.cog, action: "settings" }, { text: qsTr("Proton versions"), icon: Icons.proton, action: "proton" }, { text: qsTr("Storage"), icon: Icons.storage, action: "storage" }, { text: qsTr("Year in review"), icon: Icons.yearReview, action: "year" }, { separator: true }, { text: qsTr("Leave couch mode"), icon: Icons.fullscreenExit, action: "leave" }, { text: qsTr("Exit Pelihalli"), icon: Icons.exit, action: "exit" }]
+        items: [{ text: qsTr("Settings"), icon: Icons.cog, action: "settings" }, { text: qsTr("Proton versions"), icon: Icons.proton, action: "proton" }, { text: qsTr("Storage"), icon: Icons.storage, action: "storage" }, { text: qsTr("Screenshots"), icon: Icons.pictures, action: "captures" }, { text: qsTr("Year in review"), icon: Icons.yearReview, action: "year" }, { separator: true }, { text: qsTr("Leave couch mode"), icon: Icons.fullscreenExit, action: "leave" }, { text: qsTr("Exit Pelihalli"), icon: Icons.exit, action: "exit" }]
             .concat(power.can.length ? [{ separator: true }] : [],
                     [["Suspend", qsTr("Sleep"), Icons.powerSleep], ["Reboot", qsTr("Restart the computer"), Icons.restart], ["PowerOff", qsTr("Shut down"), Icons.power]]
                         .filter(p => power.can.includes(p[0])).map(p => ({ text: p[1], icon: p[2], action: p[0] })))
         onTriggered: action => {
-            if (["settings", "proton", "storage", "year"].includes(action)) couchLoader.item.openPage(action)
+            if (["settings", "proton", "storage", "captures", "year"].includes(action)) couchLoader.item.openPage(action)
             else if (action === "leave") win.couch = false
             else if (action === "exit") Qt.exit(0)
             else if (action === "Suspend") power.ask(action)
@@ -748,7 +770,25 @@ Window {
     }
     MatchDialog { id: matchDialog }
     AchievementsDialog { id: achievementsDialog }
-    ScreenshotViewer { id: viewer }
+    ScreenshotViewer { id: viewer; onMenu: (shot, item) => win.openShot(shot, item) }
+    ContextMenu {
+        id: shotMenu
+        property var shot: ({})
+        width: 260
+        items: [{ text: shot.video ? qsTr("Play it") : qsTr("Open with another program"), icon: shot.video ? Icons.play : Icons.open, action: "open" }, { text: qsTr("Copy"), icon: Icons.copy, action: "copy" }, { text: qsTr("Open folder"), icon: Icons.folder, action: "folder" }]
+            .concat(shot.video ? [] : [{ text: qsTr("Use as the game's background"), icon: Icons.brush, action: "hero" }],
+                    viewer.visible && !win.couch && gamePage.shown ? [] : [{ text: qsTr("Open the game's page"), icon: Icons.controller, action: "page" }],
+                    [{ separator: true }, { text: qsTr("Put in the trash"), icon: Icons.trash, action: "trash", danger: true }])
+        onTriggered: action => {
+            const s = shot
+            if (action === "open") Library.captures.openFile(s.path)
+            else if (action === "copy") Library.captures.copy(s.path)
+            else if (action === "folder") Library.captures.showInFolder(s.path)
+            else if (action === "hero") { Library.online.useFile(s.id, "hero", s.path); snackbar.show(qsTr("It's the background of %1 now").arg(s.name)) }
+            else if (action === "page") { viewer.close(); if (win.couch) couchLoader.item.open(s.id); else { win.page = 0; gamePage.show(s.id) } }
+            else if (action === "trash") { Library.captures.trash(s.path); viewer.drop(s.path) }
+        }
+    }
     PadSetup { id: padSetup }
     ConfirmDialog { id: confirm }
     FilePicker { id: files; builtIn: win.couch }

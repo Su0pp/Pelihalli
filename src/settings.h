@@ -34,6 +34,9 @@ class Settings : public QObject
     Q_PROPERTY(bool closeToTray READ closeToTray WRITE setCloseToTray NOTIFY changed)
     Q_PROPERTY(bool gogAchievements READ gogAchievements WRITE setGogAchievements NOTIFY changed)
     Q_PROPERTY(bool achievementPopups READ achievementPopups WRITE setAchievementPopups NOTIFY changed)
+    Q_PROPERTY(bool padCapture READ padCapture WRITE setPadCapture NOTIFY changed)
+    Q_PROPERTY(bool couchPictures READ couchPictures WRITE setCouchPictures NOTIFY changed)
+    Q_PROPERTY(int couchSaver READ couchSaver WRITE setCouchSaver NOTIFY changed) // minutes, 0 for never
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
 public:
@@ -71,6 +74,12 @@ public:
     void setGogAchievements(bool v) { set("gogAchievements", v); }
     bool achievementPopups() const { return get("achievementPopups", true).toBool(); }
     void setAchievementPopups(bool v) { set("achievementPopups", v); }
+    bool padCapture() const { return get("padCapture", true).toBool(); }
+    void setPadCapture(bool v) { set("padCapture", v); }
+    bool couchPictures() const { return get("couchPictures", true).toBool(); }
+    void setCouchPictures(bool v) { set("couchPictures", v); }
+    int couchSaver() const { return qBound(0, get("couchSaver", 5).toInt(), 60); }
+    void setCouchSaver(int v) { set("couchSaver", v); }
     QString version() const { return QStringLiteral(PROJECT_VERSION_STRING); }
     QString qtVersion() const { return QString::fromLatin1(qVersion()); }
 

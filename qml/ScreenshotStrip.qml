@@ -27,7 +27,9 @@ Flickable {
                 height: 166
                 Keys.onReturnPressed: event => { if (!event.isAutoRepeat) strip.chosen(index) }
                 Keys.onEnterPressed: strip.chosen(index)
-                NetImage { anchors.fill: parent; source: shot.modelData.thumb; FocusRing { target: shot } }
+                NetImage { anchors.fill: parent; source: shot.modelData.thumb; FocusRing { target: shot }
+                    Rectangle { anchors.centerIn: parent; width: 44; height: 44; radius: 22; color: Theme.tint(Theme.bgDark, 0.75); visible: !!shot.modelData.video; Icon { anchors.centerIn: parent; path: Icons.play; size: 22; color: Theme.text } }
+                }
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: strip.chosen(shot.index) }
             }
         }

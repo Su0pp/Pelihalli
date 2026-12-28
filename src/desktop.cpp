@@ -110,6 +110,15 @@ bool Instance::begin(const QString &game, bool couch)
     return bus.call(show, QDBus::Block, 5000).type() != QDBusMessage::ReplyMessage;
 }
 
+bool Instance::screenshot()
+{
+    QDBusMessage ask = QDBusMessage::createMethodCall(ownName, ownPath, ownName, u"Screenshot"_s);
+    ask.setAutoStartService(false);
+    return QDBusConnection::sessionBus().call(ask, QDBus::Block, 5000).type() == QDBusMessage::ReplyMessage;
+}
+
+void Instance::Screenshot() { emit screenshotAsked(); }
+
 void Instance::Show(const QString &activation)
 {
     if (!activation.isEmpty())

@@ -47,6 +47,10 @@ controller, a keyboard or a mouse.
 - What games, their Proton folders, mods and backups take up on each drive, what removed games left behind, and
   moving games from the stores to another folder or drive
 
+**Screenshots**
+- Your own screenshots and recordings, sorted by the game that was on when they were made, with Steam's among them
+- Take one with a controller's capture button, or a key of your choice
+
 **Achievements**
 - Steam, Epic Games, GOG and RPCS3's trophies, and RetroAchievements for other consoles
 - Achievements unlock in the Windows versions of GOG games, and show up over the game as they do
@@ -155,6 +159,8 @@ Optional, at run time:
 | `mangohud`, `gamemode`, `gamescope` | Their switches |
 | `qt6-svg` | The window icon |
 | `qt6-imageformats` | WebP covers |
+| `grim`, or `spectacle` on KDE | Taking screenshots |
+| `ffmpeg` | Pictures of recordings |
 
 ## Building
 
@@ -232,6 +238,29 @@ screen, in case the game's window is behind it.
 A game that's in several stores has *Play from* on its page, to choose which one is used. Games from Steam and the other
 launchers are installed in their own window: couch mode makes way when it opens, and is back when it's closed. That
 needs Hyprland; elsewhere the desktop decides which window is in front.
+
+The dice at the top picks a game by chance. After staying on a game for a few seconds, its screenshots take turns behind the
+shelves: yours first, then the ones from the store. When nothing has been pressed for five minutes, pictures of your
+games fill the screen until you press something, move the mouse, or start a game. Both can be changed in Settings, under
+*Appearance*.
+
+### Screenshots
+
+The *Screenshots* page has what you captured while playing, and a game's own page has the ones of that game. In couch mode it's in
+the menu next to the clock. Three dots, or the controller's Menu button, copy one, make it the game's background, show it in
+its folder or put it in the trash.
+
+Pelihalli doesn't care what they were made with. Steam's are found in Steam's folder. Everything else is looked for in
+`Pictures/Screenshots`, `Videos/Recordings` and `Videos`, and one folder below those; Settings has the list, under
+*Screenshots*. The time tells which game one belongs to, so it only works for games Pelihalli saw running, and
+what you captured with no game on isn't shown.
+
+To take them with Pelihalli, press the capture or share button of a controller that has one of its own. It rumbles once the
+picture is saved. In Steam's games that's left to Steam. For a key, have your desktop run `pelihalli --screenshot`, for example in Hyprland's Lua config:
+
+```lua
+hl.bind("SUPER + F12", hl.dsp.exec_cmd("pelihalli --screenshot"))
+```
 
 ### Mods
 
@@ -603,6 +632,7 @@ All of them are free and are added in Settings.
 | `~/.local/share/pelihalli/gog/` | What GOG games need for their first start, such as Visual C++, and in `comet/` GOG's library for achievements and those not sent yet |
 | `~/.local/share/pelihalli/humble.json` | Which games are in which of your purchases at Humble Bundle |
 | `.pelihalli-files.json` in a game's folder | What was put there, for games from itch.io and Humble Bundle |
+| `~/.cache/pelihalli/clips/` | Pictures of recordings |
 | `~/.cache/pelihalli/covers/` | Names of the covers RetroArch has for each console |
 | `~/.cache/pelihalli/save-places.tsv` | Where games keep their saves |
 | `~/.cache/pelihalli/installers/` | Installers of the EA app, Ubisoft Connect and Battle.net |
@@ -694,6 +724,7 @@ src/          C++
   saves       cloud saves: which side is newer, copies, asking
   launchers   the EA app, Ubisoft Connect and Battle.net: setting up, reading what they have
   importer    finding games other launchers have installed
+  captures    the user's screenshots and recordings, and taking them
   storage     what's on the drives, leftovers, moving games
   mods        mods: the sites, downloading, what each game has
   modfiles    where a mod's files go, placing them and taking them out again

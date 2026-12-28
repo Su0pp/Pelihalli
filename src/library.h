@@ -9,6 +9,7 @@
 #include "shortcuts.h"
 #include "stats.h"
 #include "extras.h"
+#include "captures.h"
 #include "galaxy.h"
 #include "game.h"
 #include "gamemode.h"
@@ -161,6 +162,7 @@ class Library : public QObject
     Q_PROPERTY(Achievements *achievements READ achievements CONSTANT)
     Q_PROPERTY(Mods *mods READ mods CONSTANT)
     Q_PROPERTY(Storage *storage READ storage CONSTANT)
+    Q_PROPERTY(Captures *captures READ captures CONSTANT)
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
@@ -198,6 +200,7 @@ public:
     Q_INVOKABLE void samplePopup() { m_galaxy.sample(); }
     Mods *mods() { return &m_mods; }
     Storage *storage() { return &m_storage; }
+    Captures *captures() { return &m_captures; }
     // Nothing is running, starting, downloading or having its saves copied
     Q_INVOKABLE bool idle() const;
     // A game that's starting or running, not counting launchers that stay open; "" when there's none
@@ -244,6 +247,7 @@ public:
 
     // The games played last that can be played now, for the tray: [{ id, name }]
     Q_INVOKABLE QVariantList recent(int count, int revision = 0) const;
+    Q_INVOKABLE QVariantList pictured(int count) const; // games with a background: [{ id, name, hero }], in any order
     // The consoles there are games for: [{ id, name }]
     Q_INVOKABLE QVariantList consoles(int revision = 0) const;
 
@@ -366,6 +370,7 @@ private:
     Galaxy m_galaxy{ &m_model, &m_stores, &m_achievements };
     Mods m_mods{ &m_model, &m_online };
     Storage m_storage{ &m_model, &m_stores };
+    Captures m_captures{ &m_model };
     Collections m_collections{ &m_db, &m_model, &m_online };
     Compat m_compat{ &m_db, &m_model, &m_online };
     GameMode m_gameMode;

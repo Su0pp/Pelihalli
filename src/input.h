@@ -36,6 +36,8 @@ class Input : public QObject
     QML_SINGLETON
     // "mouse", "keyboard" or "gamepad"
     Q_PROPERTY(QString device READ device NOTIFY deviceChanged)
+    // While a game is on, its controller is still listened to for the capture button
+    Q_PROPERTY(bool alert MEMBER m_alert WRITE setAlert NOTIFY alertChanged)
     Q_PROPERTY(QString padName READ padName NOTIFY padChanged)
     // "xbox", "playstation" or "nintendo", for the button hints
     Q_PROPERTY(QString padStyle READ padStyle NOTIFY padChanged)
@@ -85,11 +87,17 @@ public:
     Q_INVOKABLE void cancelSetup();
     Q_INVOKABLE void forgetPad(const QString &guid);
 
+    void setAlert(bool on);
+    Q_INVOKABLE void rumble(); // a short one, as an answer
+
     // For tests: acts like a controller button being pressed and let go.
     Q_INVOKABLE void press(int key);
 
 signals:
     void deviceChanged();
+    void alertChanged();
+    void captureAsked(); // the capture or share button
+    void used();         // anything was pressed or moved
     void padChanged();
     void setupChanged();
     void setupHoldChanged();
@@ -125,6 +133,8 @@ private:
 
     QString m_device = QStringLiteral("mouse"), m_padName, m_padStyle = QStringLiteral("xbox");
     QList<SDL_Gamepad *> m_pads;
+    int pace() const;
+    bool m_alert = false;
     QTimer m_poll, m_repeat;
     int m_held = 0;                     // the arrow key being repeated
     int m_stickX = 0, m_stickY = 0;     // arrow key each stick axis is holding, or 0

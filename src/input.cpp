@@ -17,7 +17,7 @@ using namespace Qt::StringLiterals;
 namespace {
 constexpr int firstRepeat = 380, nextRepeat = 95;    // ms
 constexpr int stickOn = 18000, stickOff = 12000;     // of 32767; the gap stops flicker
-constexpr int activePoll = 12, lookPoll = 1000;      // ms
+constexpr int activePoll = 12, alertPoll = 80, lookPoll = 1000; // ms
 bool isArrow(int key) { return key >= Qt::Key_Left && key <= Qt::Key_Down; }
 }
 
@@ -48,11 +48,11 @@ Input::Input(QObject *parent) : QObject(parent)
     });
     if (m_sdl)
         m_poll.start(lookPoll);
-    connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow *w) {
+    connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, [this] {
         m_held = m_stickX = m_stickY = 0;
         m_repeat.stop();
         if (m_sdl)
-            m_poll.setInterval(w && (!m_pads.isEmpty() || !m_setup.isEmpty()) ? activePoll : lookPoll);
+            m_poll.setInterval(pace());
     });
     qGuiApp->installEventFilter(this);
     if (m_sdl)
@@ -66,6 +66,29 @@ Input::~Input()
         SDL_CloseGamepad(p);
     if (m_sdl)
         SDL_Quit();
+}
+
+int Input::pace() const
+{
+    if (m_pads.isEmpty() && m_setup.isEmpty())
+        return lookPoll;
+    return QGuiApplication::focusWindow() ? activePoll : m_alert ? alertPoll : lookPoll;
+}
+
+void Input::setAlert(bool on)
+{
+    if (on == m_alert)
+        return;
+    m_alert = on;
+    if (m_sdl)
+        m_poll.setInterval(pace());
+    emit alertChanged();
+}
+
+void Input::rumble()
+{
+    for (SDL_Gamepad *p : std::as_const(m_pads))
+        SDL_RumbleGamepad(p, 0x3000, 0x7000, 160);
 }
 
 void Input::setDevice(const QString &device)
@@ -86,6 +109,18 @@ void Input::setDevice(const QString &device)
 
 bool Input::eventFilter(QObject *object, QEvent *event)
 {
+    if (object->isWindowType())
+        switch (event->type()) {
+        case QEvent::KeyPress:
+        case QEvent::MouseMove:
+        case QEvent::MouseButtonPress:
+        case QEvent::Wheel:
+        case QEvent::TouchBegin:
+            emit used();
+            break;
+        default:
+            break;
+        }
     if (!m_sending && object->isWindowType()) {
         switch (event->type()) {
         case QEvent::KeyPress:
@@ -181,7 +216,7 @@ void Input::openPads()
                 unknown << QString::fromUtf8(SDL_GetJoystickNameForID(ids[i]));
         SDL_free(ids);
     }
-    m_poll.setInterval(QGuiApplication::focusWindow() && (!m_pads.isEmpty() || !m_setup.isEmpty()) ? activePoll : lookPoll);
+    m_poll.setInterval(pace());
     if (name != m_padName || style != m_padStyle || unknown != m_unknown) {
         m_unknown = unknown;
         m_padName = name;
@@ -297,6 +332,8 @@ void Input::poll()
                 break; // these presses are answers, not commands
             m_quiet.restart();
             setPressed(QString::fromLatin1(SDL_GetGamepadStringForButton(SDL_GamepadButton(e.gbutton.button))), e.gbutton.down);
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_MISC1 && e.gbutton.down)
+                emit captureAsked();
             if (const int key = keyFor(e.gbutton.button)) {
                 if (!e.gbutton.down)
                     release(key);
