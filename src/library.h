@@ -4,6 +4,7 @@
 #include "collections.h"
 #include "compat.h"
 #include "database.h"
+#include "deals.h"
 #include "backups.h"
 #include "emulators.h"
 #include "shortcuts.h"
@@ -163,6 +164,7 @@ class Library : public QObject
     Q_PROPERTY(Mods *mods READ mods CONSTANT)
     Q_PROPERTY(Storage *storage READ storage CONSTANT)
     Q_PROPERTY(Captures *captures READ captures CONSTANT)
+    Q_PROPERTY(Deals *deals READ deals CONSTANT)
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
@@ -201,6 +203,7 @@ public:
     Mods *mods() { return &m_mods; }
     Storage *storage() { return &m_storage; }
     Captures *captures() { return &m_captures; }
+    Deals *deals() { return &m_deals; }
     // Nothing is running, starting, downloading or having its saves copied
     Q_INVOKABLE bool idle() const;
     // A game that's starting or running, not counting launchers that stay open; "" when there's none
@@ -371,6 +374,7 @@ private:
     Mods m_mods{ &m_model, &m_online };
     Storage m_storage{ &m_model, &m_stores };
     Captures m_captures{ &m_model };
+    Deals m_deals{ &m_model, &m_online };
     Collections m_collections{ &m_db, &m_model, &m_online };
     Compat m_compat{ &m_db, &m_model, &m_online };
     GameMode m_gameMode;

@@ -37,6 +37,12 @@ class Settings : public QObject
     Q_PROPERTY(bool padCapture READ padCapture WRITE setPadCapture NOTIFY changed)
     Q_PROPERTY(bool couchPictures READ couchPictures WRITE setCouchPictures NOTIFY changed)
     Q_PROPERTY(int couchSaver READ couchSaver WRITE setCouchSaver NOTIFY changed) // minutes, 0 for never
+    // Deals: DLC among the free games, notices, key shops' prices, and the country's code or "" for automatic
+    Q_PROPERTY(bool freeDlc READ freeDlc WRITE setFreeDlc NOTIFY changed)
+    Q_PROPERTY(bool freeNotices READ freeNotices WRITE setFreeNotices NOTIFY changed)
+    Q_PROPERTY(bool wishNotices READ wishNotices WRITE setWishNotices NOTIFY changed)
+    Q_PROPERTY(bool keyshops READ keyshops WRITE setKeyshops NOTIFY changed)
+    Q_PROPERTY(QString dealsRegion READ dealsRegion WRITE setDealsRegion NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
 public:
@@ -80,6 +86,16 @@ public:
     void setCouchPictures(bool v) { set("couchPictures", v); }
     int couchSaver() const { return qBound(0, get("couchSaver", 5).toInt(), 60); }
     void setCouchSaver(int v) { set("couchSaver", v); }
+    bool freeDlc() const { return get("freeDlc", false).toBool(); }
+    void setFreeDlc(bool v) { set("freeDlc", v); }
+    bool freeNotices() const { return get("freeNotices", true).toBool(); }
+    void setFreeNotices(bool v) { set("freeNotices", v); }
+    bool wishNotices() const { return get("wishNotices", true).toBool(); }
+    void setWishNotices(bool v) { set("wishNotices", v); }
+    bool keyshops() const { return get("keyshops", false).toBool(); }
+    void setKeyshops(bool v) { set("keyshops", v); }
+    QString dealsRegion() const { return get("dealsRegion", QString()).toString(); }
+    void setDealsRegion(const QString &v) { set("dealsRegion", v); }
     QString version() const { return QStringLiteral(PROJECT_VERSION_STRING); }
     QString qtVersion() const { return QString::fromLatin1(qVersion()); }
 

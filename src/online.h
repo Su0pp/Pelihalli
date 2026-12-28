@@ -92,6 +92,9 @@ public:
     static bool enabled();
     static QString address(const QString &service, const QString &path);
     void get(const QUrl &url, const Answer &done, const QByteArray &bearer = {});
+    // What some of Steam's apps are called, and a wide picture of each; for up to 50 at once
+    struct App { QString name, header; };
+    void apps(const QStringList &appIds, const std::function<void(bool reached, const QHash<QString, App> &)> &done);
     QString steamIdOf(const QString &id) const; // the app a game is on Steam, or ""
 
     // Public for the tests

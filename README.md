@@ -47,6 +47,11 @@ controller, a keyboard or a mouse.
 - What games, their Proton folders, mods and backups take up on each drive, what removed games left behind, and
   moving games from the stores to another folder or drive
 
+**Deals**
+- Games that are free to keep right now, with a notification when there's a new one
+- A wishlist with prices and the lowest ones so far, which can be taken over from Steam
+- Bundles, with the games you have already marked
+
 **Screenshots**
 - Your own screenshots and recordings, sorted by the game that was on when they were made, with Steam's among them
 - Take one with a controller's capture button, or a key of your choice
@@ -261,6 +266,27 @@ picture is saved. In Steam's games that's left to Steam. For a key, have your de
 ```lua
 hl.bind("SUPER + F12", hl.dsp.exec_cmd("pelihalli --screenshot"))
 ```
+
+### Deals
+
+- **Free now** has games that are free to keep for a while, from Steam, Epic Games, GOG, itch.io and other places. Choosing
+  one opens its page in your browser, where you claim it. *Add-ons too* shows DLC as well. *Key* means that another site hands
+  out a key, often after signing up there. The lists come from [GamerPower](https://www.gamerpower.com) and
+  [freesteamgames.now](https://www.freesteamgames.now).
+- **Wishlist:** search for games, take over your wishlist from Steam, or copy links to games and choose *Links I've
+  copied*. Steam's is followed after that: what you add or remove there changes here too. It's only shown to others,
+  and so to Pelihalli, when *Game details* is public in your Steam profile's privacy settings.
+- **Prices and bundles** come from [GG.deals](https://gg.deals) and need a free key; see [Optional keys](#optional-keys).
+  Prices are official shops' unless you count key shops in Settings, where the country is chosen as well. In
+  bundles, the games you have and the ones on your wishlist are marked, by their names.
+- **A wishlist on GG.deals** can't be read from its link, as GG.deals doesn't allow programs on its pages. Open it in your
+  browser, select the whole page, copy it, and choose *Links I've copied*; once for each page of the list. Other games
+  linked on the page come along.
+- **Notifications** tell of new free games, and of games on the wishlist that got down to their lowest price so far or to
+  one you've set. They come while Pelihalli is open or in the tray. Both can be turned off in Settings.
+
+Free games are looked up every three hours, prices and bundles twice a day. In couch mode, Deals is in the power
+button's menu.
 
 ### Mods
 
@@ -604,6 +630,7 @@ All of them are free and are added in Settings.
 | SteamGridDB | Choosing artwork | [steamgriddb.com/profile/preferences/api](https://www.steamgriddb.com/profile/preferences/api) |
 | IGDB | More info for games that aren't from Steam | [dev.twitch.tv/console](https://dev.twitch.tv/console/apps/create): register an app with the type Confidential and `http://localhost` as the redirect address |
 | RetroAchievements | Achievements of emulated games | [retroachievements.org/settings](https://retroachievements.org/settings) |
+| GG.deals | Prices, lowest prices and bundles | [gg.deals/api](https://gg.deals/api/) |
 | mod.io | Mods from there | [mod.io/me/access](https://mod.io/me/access): the key, and the address shown with it, such as `https://u-12345.modapi.io/v1` |
 
 ### Files
@@ -615,6 +642,7 @@ All of them are free and are added in Settings.
 | `~/.config/pelihalli/steamgriddb-key`, `igdb-keys` | Keys for SteamGridDB and IGDB, readable only by you |
 | `~/.config/pelihalli/retroachievements` | Your name and key there, readable only by you |
 | `~/.config/pelihalli/mod-io` | Your address and key there, readable only by you |
+| `~/.config/pelihalli/gg-deals-key` | Your key for GG.deals, readable only by you |
 | `~/.config/pelihalli/epic/`, `gog/` | Your sign-in and what's installed, readable only by you |
 | `~/.config/pelihalli/itch/`, `humble/` | Your key for itch.io and your sign-in at Humble Bundle, readable only by you |
 | `~/.config/pelihalli/controllers.txt` | Controllers you've set up, as SDL mappings |
@@ -630,6 +658,7 @@ All of them are free and are added in Settings.
 | `~/.local/share/applications/pelihalli-*.desktop` | Games in the app menu |
 | `~/.local/share/pelihalli/tools/` | Legendary, gogdl and Comet |
 | `~/.local/share/pelihalli/gog/` | What GOG games need for their first start, such as Visual C++, and in `comet/` GOG's library for achievements and those not sent yet |
+| `~/.local/share/pelihalli/deals.json` | Your wishlist, and the last free games, prices and bundles |
 | `~/.local/share/pelihalli/humble.json` | Which games are in which of your purchases at Humble Bundle |
 | `.pelihalli-files.json` in a game's folder | What was put there, for games from itch.io and Humble Bundle |
 | `~/.cache/pelihalli/clips/` | Pictures of recordings |
@@ -644,6 +673,7 @@ Proton folder (`steamapps/compatdata`), with the old file kept as `user.reg.befo
 
 ## Troubleshooting
 
+- **Steam's wishlist stays empty:** set *Game details* to public in your Steam profile's privacy settings, then try again.
 - **A game closes right after starting:** look at its log (above).
 - **Every button press counts twice, or the pointer moves with the stick:** Steam is turning the
   controller into a mouse and keyboard. Turn off its desktop layout in Steam's controller settings.
@@ -697,6 +727,11 @@ checked for updates then, and once after Pelihalli starts. A profile is only upl
 code for it. GameBanana and mod.io only hear of a game, by its name, when you open their page there. Steam is
 asked for the names of Workshop items.
 
+GamerPower and freesteamgames.now are asked for their whole lists of free games, which tells them nothing about you; pictures
+in the lists come from where they say. With *Tell me about free games* and *Look games up online* on, that happens without opening the page. With a key,
+GG.deals gets the key, the games on your wishlist and your country. Steam is asked for your wishlist, by your profile's number,
+once you've taken it over. The games you own aren't sent: they're compared with the lists on this computer.
+
 Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and
 saves, with your account. While you play a GOG game for Windows, Comet sends
 its achievements, statistics, leaderboard scores and time played to GOG, as GOG Galaxy would. itch.io gets the key you made there. Humble Bundle gets the sign-in copied from your
@@ -724,6 +759,7 @@ src/          C++
   saves       cloud saves: which side is newer, copies, asking
   launchers   the EA app, Ubisoft Connect and Battle.net: setting up, reading what they have
   importer    finding games other launchers have installed
+  deals       free games, the wishlist, prices and bundles
   captures    the user's screenshots and recordings, and taking them
   storage     what's on the drives, leftovers, moving games
   mods        mods: the sites, downloading, what each game has

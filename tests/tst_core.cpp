@@ -1,3 +1,4 @@
+#include "../src/secrets.h"
 #include "../src/desktop.h"
 #include "../src/portal.h"
 #include "../src/windowwatch.h"
@@ -80,6 +81,24 @@ static QByteArray appInfo(int version, const QList<TestApp> &apps)
 }
 
 // What xdg-desktop-portal does, with an answer ready
+// What shows notifications
+class Notices : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Notifications")
+public:
+    QStringList titles, texts;
+public slots:
+    uint Notify(const QString &, uint, const QString &, const QString &title, const QString &text, const QStringList &, const QVariantMap &, int)
+    {
+        titles << title;
+        texts << text;
+        return uint(titles.size());
+    }
+signals:
+    void ActionInvoked(uint id, const QString &action);
+};
+
 class FakePortal : public QObject, protected QDBusContext
 {
     Q_OBJECT
@@ -3107,6 +3126,9 @@ last: 'wrapped
         QCOMPARE(Nav::nearest(wide[0], wide, Qt::Key_Down), 2);
     }
 
+    void deals();
+    void dealsPace(); // both below
+
     void captures()
     {
         QTemporaryDir dir;
@@ -3175,6 +3197,286 @@ last: 'wrapped
         QVERIFY(QFile::exists(dir.filePath(u"bin/grim"_s)));
     }
 };
+
+#ifndef Q_MOC_RUN // it stumbles over the JSON
+// ---- Deals
+
+void TestCore::deals()
+{
+    QByteArray offers = R"({"updatedAt":"x","offers":[
+      {"id":"a","title":"Tide Letters","store":"epic","category":"keep","offerType":"free-to-keep","originalPrice":"$19.99","end":"2099-01-02T16:00:00.000Z","claimUrl":"https://store.epicgames.com/p/tide","detailUrl":"https://www.freesteamgames.now/tide","image":"https://cdn1.epicgames.com/t.jpg"},
+      {"id":"b","title":"Holiday Hats","store":"steam","category":"keep","offerType":"dlc","end":"2099-01-12","claimUrl":"https://store.steampowered.com/app/5","baseGame":{"title":"Hat Shop","url":"x"}},
+      {"id":"c","title":"Weekend","store":"steam","category":"trial","claimUrl":"https://store.steampowered.com/app/6"},
+      {"id":"d","title":"Bad","store":"gog","category":"keep","claimUrl":"javascript:x"},
+      {"id":"e","title":"Long Gone","store":"gog","category":"keep","offerType":"free-to-keep","end":"2020-01-12","claimUrl":"https://www.gog.com/x"}],"trials":[]})";
+    const QByteArray giveaways = R"([
+      {"id":1,"title":"Tide Letters (Epic Games) Giveaway","worth":"$19.99","open_giveaway_url":"https://www.gamerpower.com/open/tide","type":"Game","platforms":"PC, Epic Games Store","end_date":"2099-01-02 23:59:00","status":"Active","gamerpower_url":"https://www.gamerpower.com/tide"},
+      {"id":2,"title":"Fathom (IndieGala) Giveaway","worth":"N/A","open_giveaway_url":"https://www.gamerpower.com/open/f","type":"Game","platforms":"PC, DRM-Free","end_date":"N/A","status":"Active"},
+      {"id":3,"title":"Orbit Steam Key Giveaway","worth":"$3.99","open_giveaway_url":"https://www.gamerpower.com/open/o","type":"Game","platforms":"PC, Steam","end_date":"N/A","status":"Active"},
+      {"id":4,"title":"Little Lamp (Itch.io) Giveaway","open_giveaway_url":"https://www.gamerpower.com/open/l","type":"Game","platforms":"PC, Itch.io","end_date":"N/A","status":"Active"},
+      {"id":5,"title":"Skins (Steam) Giveaway","open_giveaway_url":"https://www.gamerpower.com/open/s","type":"DLC","platforms":"PC, Steam","status":"Active"},
+      {"id":6,"title":"Elsewhere (Steam) Giveaway","open_giveaway_url":"https://evil.example/open","type":"Game","platforms":"PC, Steam","status":"Active"}])";
+    const auto a = Deals::parseOffers(offers), b = Deals::parseGiveaways(giveaways);
+    QCOMPARE(a.size(), 3);
+    QVERIFY(a[0].exact && !a[1].exact && a[1].dlc && a[1].base == u"Hat Shop"_s);
+    QCOMPARE(a[0].end, QDateTime(QDate(2099, 1, 2), QTime(16, 0), QTimeZone::utc()).toSecsSinceEpoch());
+    QCOMPARE(b.size(), 4);
+    QCOMPARE(b[1].storeName, u"IndieGala"_s);
+    QVERIFY(b[1].store.isEmpty() && !b[1].code && b[1].worth.isEmpty() && b[1].title == u"Fathom"_s);
+    QVERIFY(b[2].code && b[2].store == u"steam"_s && b[2].title == u"Orbit"_s);
+    QCOMPARE(b[3].store, u"itch"_s);
+    const auto both = Deals::joined(a, b);
+    QCOMPARE(both.size(), 6);
+    QCOMPARE(both[0].url, u"https://store.epicgames.com/p/tide"_s);
+
+    QCOMPARE(Deals::linksIn(u"<a href=\"https://gg.deals/game/tide-letters/\">x</a> gg.deals/fi/game/orbit/ https://store.steampowered.com/app/620/Portal_2/ https://gg.deals/game/tide-letters/#a https://gg.deals/deals/"_s),
+             (QStringList{ u"gg:tide-letters"_s, u"gg:orbit"_s, u"steam:620"_s }));
+
+    // Everything together, with a server that stands in for all of them
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QList<QByteArray> asked;
+    QByteArray price = "20.00", lowest = "10.00";
+    bool wishlist = true, freeWorks = true, busy = false;
+    QByteArray more;
+    connect(&server, &QTcpServer::newConnection, &server, [&] {
+        QTcpSocket *s = server.nextPendingConnection();
+        auto got = std::make_shared<QByteArray>();
+        connect(s, &QTcpSocket::readyRead, s, [&, s, got] {
+            *got += s->readAll();
+            if (!got->contains("\r\n\r\n"))
+                return;
+            const QByteArray path = got->split(' ').value(1);
+            asked << path;
+            int status = 200;
+            QByteArray out = "{}";
+            const bool gg = path.startsWith("/ggdeals/"), key = path.contains("key=good");
+            if (path.startsWith("/freegames/api/offers")) { out = QByteArray(offers).replace("\"trials\"", more + "\"trials\""); status = freeWorks ? 200 : 500; }
+            else if (path.startsWith("/gamerpower/api/giveaways")) out = giveaways;
+            else if (path.contains("GetWishlist")) out = wishlist ? R"({"response":{"items":[{"appid":11,"priority":1,"date_added":1700000000},{"appid":12,"priority":0,"date_added":1700000009}]}})" : R"({"response":{}})";
+            else if (path.contains("GetItems")) out = R"({"response":{"store_items":[{"appid":11,"name":"Eleven","assets":{"asset_url_format":"steam/apps/11/${FILENAME}?t=1","header":"h.jpg"}},{"appid":12,"name":"Tide Letters"}]}})";
+            else if (gg && busy) { busy = false; status = 429; }
+            else if (gg && !key) { status = 400; out = R"({"success":false})"; }
+            else if (path.contains("by-steam-app-id") && path.contains("ids=620")) out = R"({"success":true,"data":{"620":null}})";
+            else if (path.contains("by-steam-app-id"))
+                out = R"({"success":true,"data":{"11":{"title":"Eleven","url":"https://gg.deals/game/eleven/","prices":{"currentRetail":")" + price + R"(","currentKeyshops":"4.00","historicalRetail":")" + lowest + R"(","historicalKeyshops":"3.00","currency":"EUR"}},"12":null}})";
+            else if (path.contains("by-slug")) out = R"({"success":true,"data":{"eleven":{"title":"Eleven","url":"https://gg.deals/game/eleven/","prices":{"currentRetail":"20.00","currency":"EUR"}}}})";
+            else if (path.contains("bundles/active") && !path.contains("cursor=c2"))
+                out = R"({"success":true,"data":{"previous":null,"next":"https://api.gg.deals/v1/bundles/active/?cursor=c2&offset=1","totalCount":2,"bundles":[
+                    {"title":"Plain","url":null,"dateFrom":"2026-01-01 00:00:00","dateTo":"2099-01-01 00:00:00","tiers":[{"price":"5.00","currency":"EUR","gamesCount":3,"games":[{"title":"Portal 2","url":"https://gg.deals/game/portal-2/"},{"title":"New","url":"https://gg.deals/game/new/"}]}]}]}})";
+            else if (path.contains("bundles/active"))
+                out = R"({"success":true,"data":{"previous":"x","next":null,"bundles":[
+                    {"title":"Wanted","url":"https://gg.deals/news/w/","dateTo":null,"tiers":[{"price":"9.00","currency":"EUR","gamesCount":null,"games":[{"title":"Eleven","url":"https://gg.deals/game/eleven/"}]},{"price":"4.00","currency":"EUR","games":[{"title":"Eleven","url":"https://gg.deals/game/eleven/"}]}]},
+                    {"title":"Over","dateTo":"2020-01-01 00:00:00","tiers":[{"price":"1.00","games":[{"title":"X"}]}]}]}})";
+            else status = 404;
+            s->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nConnection: close\r\nContent-Length: " + QByteArray::number(out.size()) + "\r\n\r\n" + out);
+            s->disconnectFromHost();
+        });
+    });
+    const QString file = m_home.path() + "/.local/share/pelihalli/deals.json"_L1;
+    QFile::remove(file);
+    qputenv("PELIHALLI_ONLINE_API", "http://127.0.0.1:" + QByteArray::number(server.serverPort()));
+    const auto back = qScopeGuard([&] {
+        qputenv("PELIHALLI_ONLINE_API", "http://127.0.0.1:1");
+        Deals::minute = 60000;
+        QSettings s;
+        for (const char *k : { "dealsRegion", "keyshops", "freeDlc" })
+            s.remove(QLatin1String(k));
+        QFile::remove(file);
+    });
+    QSettings().setValue(u"dealsRegion"_s, u"fi"_s);
+
+    Notices notices;
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    const bool listening = bus.registerService(u"org.freedesktop.Notifications"_s) && bus.registerObject(u"/org/freedesktop/Notifications"_s, &notices, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals);
+
+    Database db;
+    QVERIFY(db.open(u":memory:"_s));
+    GameModel games;
+    const auto have = [&](const QString &id, const QString &source, const QString &name) { Game g; g.id = id; g.source = source; g.name = name; games.put(g); };
+    have(u"steam:620"_s, u"steam"_s, u"Portal™ 2"_s);
+    have(u"gog:1"_s, u"gog"_s, u"Tide Letters"_s);
+    Online online(&db, &games);
+    {
+        Deals d(&games, &online);
+        QSignalSpy failed(&d, &Deals::failed), said(&d, &Deals::message);
+        d.load();
+        d.look();
+        QTRY_VERIFY(!d.looking());
+        QVariantList free = d.free();
+        QCOMPARE(free.size(), 4); // no add-ons, nothing that's over
+        QCOMPARE(free[0].toMap()[u"title"_s].toString(), u"Tide Letters"_s);
+        QCOMPARE(free[0].toMap()[u"elsewhere"_s].toString(), u"gog"_s); // had, but not there
+        QVERIFY(!free[0].toMap()[u"owned"_s].toBool());
+        QSettings().setValue(u"freeDlc"_s, true);
+        QCOMPARE(d.free().size(), 5);
+        QSettings().setValue(u"freeDlc"_s, false);
+        d.hide(u"itch:littlelamp"_s);
+        QCOMPARE(d.free().size(), 3);
+        for (const QByteArray &p : std::as_const(asked))
+            QVERIFY2(!p.startsWith("/ggdeals"), p); // no key yet
+
+        // Steam's wishlist, with a name and a picture for each
+        d.setSteam(u"76561190000000000"_s);
+        d.importSteam();
+        QTRY_COMPARE(said.count(), 1);
+        QTRY_VERIFY(!d.looking());
+        QCOMPARE(d.count(), 2);
+        QVariantMap w = d.wishes(u"added"_s)[1].toMap();
+        QCOMPARE(w[u"name"_s].toString(), u"Tide Letters"_s); // there already, so it's last
+        QCOMPARE(w[u"owned"_s].toString(), u"gog"_s);
+        w = d.wishes(u"added"_s)[0].toMap();
+        QVERIFY(w[u"image"_s].toString().endsWith("/cdn/steam/apps/11/h.jpg?t=1"_L1));
+        QCOMPARE(w[u"state"_s].toString(), QString());
+
+        d.setKey(u"bad"_s);
+        QTRY_COMPARE(failed.count(), 1);
+        QVERIFY(!d.hasKey());
+        d.setKey(u" good "_s);
+        QTRY_VERIFY(d.hasKey());
+        QVERIFY(!(QFile::permissions(Secrets::path(u"gg-deals-key"_s)) & (QFile::ReadGroup | QFile::ReadOther)));
+        QTRY_VERIFY(!d.looking() && d.priced());
+        w = d.wishes(u"deal"_s)[0].toMap();
+        QCOMPARE(w[u"value"_s].toDouble(), 20.0);
+        QVERIFY(!w[u"hit"_s].toBool() && !w[u"shop"_s].toBool() && w[u"low"_s].toString().contains(u'€'));
+        for (const QByteArray &p : std::as_const(asked))
+            QVERIFY2(!p.contains("active/") || p.contains("region=fi"), p);
+
+        // The one with something from the wishlist is first. A game in two tiers counts once.
+        const QVariantList bundles = d.bundles();
+        QCOMPARE(bundles.size(), 2);
+        QCOMPARE(bundles[0].toMap()[u"title"_s].toString(), u"Wanted"_s);
+        QCOMPARE(bundles[0].toMap()[u"games"_s].toInt(), 1);
+        QCOMPARE(bundles[0].toMap()[u"wished"_s].toInt(), 1);
+        QVERIFY(bundles[0].toMap()[u"from"_s].toString().contains(u'4'));
+        QCOMPARE(bundles[1].toMap()[u"owned"_s].toInt(), 1);
+        QCOMPARE(bundles[1].toMap()[u"tiers"_s].toList()[0].toMap()[u"choose"_s].toInt(), 3);
+
+        // By GG.deals' name it's the same game, so there's still one. A price set for it moves along.
+        Deals::minute = 200;
+        busy = true; // and one refusal in between
+        QVERIFY(d.add(u"gg:eleven"_s, {}));
+        QVERIFY(!d.add(u"gg:eleven"_s, {}) && !d.add(u"gg:../x"_s, {}) && !d.add(u"steam:x"_s, {}));
+        d.setTarget(u"gg:eleven"_s, 15);
+        QTRY_COMPARE(d.count(), 2);
+        QTRY_VERIFY(!d.looking());
+        QVERIFY(!busy);
+        QCOMPARE(d.wishes(u"deal"_s)[0].toMap()[u"target"_s].toDouble(), 15.0);
+
+        // Key shops only when they're wanted
+        QSettings().setValue(u"keyshops"_s, true);
+        d.regionChanged();
+        w = d.wishes(u"deal"_s)[0].toMap();
+        QVERIFY(w[u"shop"_s].toBool() && w[u"hit"_s].toBool() && w[u"value"_s].toDouble() == 4);
+        QSettings().setValue(u"keyshops"_s, false);
+        d.regionChanged();
+        QTRY_VERIFY(!d.looking());
+        d.remove(u"steam:12"_s);
+        QCOMPARE(d.count(), 1);
+        QTRY_VERIFY(QFile::exists(file));
+        QTest::qWait(1200);
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(notices.titles.size(), 0); // so far everything was there from the start
+    }
+
+    // A day later: a new free game, and a price that's low enough
+    QFile f(file);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QJsonObject kept = QJsonDocument::fromJson(f.readAll()).object();
+    f.close();
+    QVERIFY(!QJsonDocument(kept).toJson().contains("good")); // the key is only in its own file
+    kept[u"freed"_s] = kept[u"bundled"_s] = kept[u"priced"_s] = kept[u"wished"_s] = 1;
+    QJsonArray wishes = kept[u"wishes"_s].toArray();
+    QJsonObject one = wishes[0].toObject();
+    one[u"asked"_s] = 1;
+    wishes[0] = one;
+    kept[u"wishes"_s] = wishes;
+    QVERIFY(f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(kept).toJson()) > 0);
+    f.close();
+    price = "14.00";
+    freeWorks = true;
+    more = R"("x":0,)";
+    const QByteArray fresh = R"({"id":"n","title":"Brand <New>","store":"gog","category":"keep","offerType":"free-to-keep","end":"2099-01-12","claimUrl":"https://www.gog.com/new"},)";
+    offers.replace("\"offers\":[", "\"offers\":[" + fresh);
+    {
+        Deals d(&games, &online);
+        QSignalSpy clicked(&d, &Deals::asked);
+        d.load();
+        d.setSteam(u"76561190000000000"_s);
+        QCOMPARE(d.count(), 1);
+        QCOMPARE(d.free().size(), 3); // from the last time
+        d.look();
+        QTRY_VERIFY(!d.looking());
+        QTRY_COMPARE(d.wishes(u"deal"_s)[0].toMap()[u"value"_s].toDouble(), 14.0);
+        QTRY_VERIFY(!d.looking());
+        QCOMPARE(d.count(), 1); // what was taken off stays off
+        QCOMPARE(d.free().size(), 4);
+        if (listening) {
+            QTRY_COMPARE(notices.titles.size(), 2);
+            QVERIFY(notices.texts.join(u' ').contains("Brand &lt;New&gt; (GOG)"_L1));
+            QVERIFY(notices.texts.join(u' ').contains("Eleven for"_L1));
+            emit notices.ActionInvoked(uint(notices.titles.indexOf(u"A game is free to keep"_s)) + 1, u"default"_s);
+            QTRY_COMPARE(clicked.count(), 1);
+            QCOMPARE(clicked[0][0].toString(), u"free"_s);
+        } else {
+            qWarning("Notifications weren't tested: another program shows them on this bus");
+        }
+
+        // Steam not telling anything takes nothing away
+        wishlist = false;
+        QSignalSpy failed(&d, &Deals::failed);
+        d.importSteam();
+        QTRY_COMPARE(failed.count(), 1);
+        QCOMPARE(d.count(), 1);
+        d.clear();
+        QCOMPARE(d.count(), 0);
+        d.setKey({});
+        QVERIFY(!d.hasKey() && !QFile::exists(Secrets::path(u"gg-deals-key"_s)));
+    }
+    bus.unregisterObject(u"/org/freedesktop/Notifications"_s);
+    bus.unregisterService(u"org.freedesktop.Notifications"_s);
+}
+
+// GG.deals takes 100 games a minute: the rest has to wait
+void TestCore::dealsPace()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QList<std::pair<qint64, int>> asked;
+    QElapsedTimer clock;
+    clock.start();
+    connect(&server, &QTcpServer::newConnection, &server, [&] {
+        QTcpSocket *s = server.nextPendingConnection();
+        connect(s, &QTcpSocket::readyRead, s, [&, s] {
+            const QByteArray path = s->readAll().split(' ').value(1);
+            if (path.contains("by-slug"))
+                asked << std::pair(clock.elapsed(), int(QByteArray(path).replace("%2C", ",").count(',')) + 1);
+            const QByteArray out = R"({"success":true,"data":{}})";
+            s->write("HTTP/1.1 200 X\r\nConnection: close\r\nContent-Length: " + QByteArray::number(out.size()) + "\r\n\r\n" + out);
+            s->disconnectFromHost();
+        });
+    });
+    const QString file = m_home.path() + "/.local/share/pelihalli/deals.json"_L1;
+    QFile::remove(file);
+    qputenv("PELIHALLI_ONLINE_API", "http://127.0.0.1:" + QByteArray::number(server.serverPort()));
+    QVERIFY(Secrets::write(u"gg-deals-key"_s, u"good"_s));
+    const auto back = qScopeGuard([&] { qputenv("PELIHALLI_ONLINE_API", "http://127.0.0.1:1"); Deals::minute = 60000; Secrets::write(u"gg-deals-key"_s, {}); QFile::remove(file); });
+    Deals::minute = 500;
+    Database db;
+    QVERIFY(db.open(u":memory:"_s));
+    GameModel games;
+    Online online(&db, &games);
+    Deals d(&games, &online);
+    d.load();
+    for (int i = 0; i < 230; ++i)
+        QVERIFY(d.add(u"gg:game-%1"_s.arg(i), {}));
+    QTRY_COMPARE(asked.size(), 3);
+    QTRY_VERIFY(!d.looking());
+    QCOMPARE(asked[0].second + asked[1].second + asked[2].second, 230);
+    QVERIFY2(asked[1].first - asked[0].first >= 450 && asked[2].first - asked[1].first >= 450, "too close together");
+    QCOMPARE(d.wishes(u"name"_s)[0].toMap()[u"state"_s].toString(), u"unknown"_s);
+}
+#endif
 
 QTEST_MAIN(TestCore)
 #include "tst_core.moc"

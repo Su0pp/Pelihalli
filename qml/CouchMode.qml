@@ -19,6 +19,7 @@ FocusScope {
     signal collectionMenu(string id, Item item, real x, real y)
     signal newCollection()
     signal storageMade(Item page)
+    signal dealsMade(Item page)
     signal picture(var data)
     signal surprise()
     signal shotMenu(var shot, Item item)
@@ -366,7 +367,7 @@ FocusScope {
             }
             // Where it was, on pages that know
             function settle() {
-                if (!(page === "collections" ? list.focusCurrent() : ["collection", "captures"].includes(page) && list.refocus()) && !Nav.first(list)) forceActiveFocus()
+                if (!(page === "collections" ? list.focusCurrent() : ["collection", "captures", "deals"].includes(page) && list.refocus()) && !Nav.first(list)) forceActiveFocus()
             }
             function close() {
                 if (page === "collection") { show("collections"); return }
@@ -386,7 +387,7 @@ FocusScope {
                 id: loader
                 readonly property real edge: ["settings", "proton", "storage", "year"].includes(sheet.page) ? Math.max(couch.side, (sheet.width - 1100) / 2) : couch.side // these are a column
                 anchors { fill: parent; leftMargin: edge - 6; rightMargin: edge - Theme.edge }
-                sourceComponent: ({ collections: collectionsPage, collection: collectionPage, downloads: downloadsPage, proton: protonPage, settings: settingsPage, storage: storagePage, captures: capturesPage, year: yearPage })[sheet.page] ?? null
+                sourceComponent: ({ collections: collectionsPage, collection: collectionPage, downloads: downloadsPage, proton: protonPage, settings: settingsPage, storage: storagePage, captures: capturesPage, deals: dealsPage, year: yearPage })[sheet.page] ?? null
             }
             Component {
                 id: collectionsPage
@@ -409,6 +410,7 @@ FocusScope {
                     onSort: button => sortMenu.openAt(button, button.width - sortMenu.width, button.height + 8)
                 }
             }
+            Component { id: dealsPage; DealsPage { Component.onCompleted: couch.dealsMade(this) } }
             Component { id: capturesPage; CapturesPage { onShow: (list, i) => couch.screenshots(list, i); onShotMenu: (shot, item) => couch.shotMenu(shot, item) } }
             Component { id: storagePage; StoragePage { Component.onCompleted: couch.storageMade(this) } }
             Component { id: yearPage; YearPage { backButton: false; onOpenGame: id => couch.open(id); onPicture: data => couch.picture(data) } }

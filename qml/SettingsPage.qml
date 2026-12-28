@@ -20,6 +20,7 @@ Flickable {
     signal signIn(string store)
 
     function reset() { contentY = 0 }
+    function toDeals() { Nav.first(dealsCard); contentY = Math.max(0, Math.min(contentHeight - height, dealsCard.mapToItem(contentItem, 0, 0).y - 24)) }
     function toEnd() { contentY = Math.max(0, contentHeight - height) } // to what can't be focused down there
 
     ColumnLayout {
@@ -230,6 +231,58 @@ Flickable {
             Connections {
                 target: Library.online
                 function onKeysChanged() { gridKey.text = ""; igdbId.text = ""; igdbSecret.text = "" }
+            }
+        }
+
+        Card {
+            id: dealsCard
+            Layout.fillWidth: true
+            title: qsTr("Deals")
+            subtitle: Library.deals.hasKey ? qsTr("Free games, and prices and bundles from GG.deals") : qsTr("Free games. Prices and bundles need a key.")
+            icon: Icons.deals
+            accent: Theme.green
+            lobes: 9; hoverLobes: 6
+
+            SettingRow {
+                title: "GG.deals"
+                description: qsTr("What the games on your wishlist cost, and bundles. Free; needs an account. You make the key in your settings there.")
+                Row {
+                    Button { visible: !Library.deals.hasKey; icon: Icons.open; text: qsTr("Get a key"); onClicked: Qt.openUrlExternally("https://gg.deals/api/") }
+                    Button { visible: Library.deals.hasKey; kind: "text"; text: qsTr("Remove key"); onClicked: Library.deals.setKey("") }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !Library.deals.hasKey
+                spacing: 8
+                TextEntry { id: ggKey; Layout.fillWidth: true; secret: true; icon: Icons.key; placeholder: qsTr("GG.deals API key"); onAccepted: saveGg.clicked() }
+                Button { id: saveGg; kind: "filled"; text: Library.deals.checking ? qsTr("Checking…") : qsTr("Save"); enabled: !Library.deals.checking && ggKey.text.trim() !== ""; onClicked: if (enabled) Library.deals.setKey(ggKey.text) }
+            }
+            Connections {
+                target: Library.deals
+                function onKeyChanged() { if (Library.deals.hasKey) ggKey.text = "" }
+            }
+            SettingRow {
+                title: qsTr("Tell me about free games")
+                description: qsTr("A notification when there's a new one, while Pelihalli is open or in the tray. Not for ones you have, or keys from other sites.")
+                Switch { checked: Settings.freeNotices; onToggled: Settings.freeNotices = !Settings.freeNotices }
+            }
+            SettingRow {
+                visible: Library.deals.hasKey
+                title: qsTr("Tell me about the wishlist")
+                description: qsTr("When a game gets down to its lowest price so far, or to the price you've set for it")
+                Switch { checked: Settings.wishNotices; onToggled: Settings.wishNotices = !Settings.wishNotices }
+            }
+            SettingRow {
+                visible: Library.deals.hasKey
+                title: qsTr("Count key shops")
+                description: qsTr("They resell keys, often for less. Where those come from isn't always clear, and a store can take a game back.")
+                Switch { checked: Settings.keyshops; onToggled: { Settings.keyshops = !Settings.keyshops; Library.deals.regionChanged() } }
+            }
+            SettingRow {
+                visible: Library.deals.hasKey
+                title: qsTr("Prices for")
+                Picker { options: Library.deals.regions; current: Settings.dealsRegion; onPicked: v => { Settings.dealsRegion = v; Library.deals.regionChanged() } }
             }
         }
 

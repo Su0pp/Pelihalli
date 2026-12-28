@@ -90,6 +90,7 @@ QString Online::address(const QString &service, const QString &path)
         { u"icons"_s, u"https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps"_s },
         { u"retro"_s, u"https://retroachievements.org"_s }, { u"badges"_s, u"https://media.retroachievements.org"_s },
         { u"boxes"_s, u"https://thumbnails.libretro.com"_s },
+        { u"freegames"_s, u"https://www.freesteamgames.now"_s }, { u"gamerpower"_s, u"https://www.gamerpower.com"_s }, { u"ggdeals"_s, u"https://api.gg.deals"_s },
         { u"thunderstore"_s, u"https://thunderstore.io"_s }, { u"gamebanana"_s, u"https://gamebanana.com/apiv11"_s },
         { u"protondb"_s, u"https://www.protondb.com"_s }, { u"anticheat"_s, u"https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/HEAD"_s },
     };
@@ -761,6 +762,23 @@ QUrl Online::browse(const QStringList &appIds, bool assets)
     QUrl url(address(u"steam"_s, u"/IStoreBrowseService/GetItems/v1/"_s));
     url.setQuery("input_json="_L1 + QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(input).toJson(QJsonDocument::Compact)))));
     return url;
+}
+
+void Online::apps(const QStringList &appIds, const std::function<void(bool, const QHash<QString, App> &)> &done)
+{
+    get(browse(appIds, true), [done](int status, const QByteArray &body) {
+        QHash<QString, App> out;
+        const QJsonArray items = QJsonDocument::fromJson(body).object().value("response"_L1).toObject().value("store_items"_L1).toArray();
+        for (const QJsonValue &v : items) {
+            const QJsonObject o = v.toObject(), a = o.value("assets"_L1).toObject();
+            const QString format = a.value("asset_url_format"_L1).toString(), file = a.value("header"_L1).toString();
+            App app{ o.value("name"_L1).toString(), {} };
+            if (format.startsWith("steam/apps/"_L1) && !file.isEmpty() && !format.contains(".."_L1) && !file.contains(".."_L1))
+                app.header = Online::address(u"cdn"_s, QString(format).replace("${FILENAME}"_L1, file));
+            out.insert(QString::number(o.value("appid"_L1).toInteger()), app);
+        }
+        done(status == 200, out);
+    });
 }
 
 void Online::assets(const QStringList &appIds, const std::function<void(const QHash<QString, QHash<QString, QString>> &)> &done)

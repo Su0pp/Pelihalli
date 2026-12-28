@@ -22,13 +22,14 @@ Window {
         { icon: Icons.star, label: qsTr("Favourites"), page: 2 },
         { icon: Icons.collections, label: qsTr("Collections"), page: 3 },
         { icon: Icons.pictures, label: qsTr("Screenshots"), page: 9 },
+        { icon: Icons.deals, label: qsTr("Deals"), page: 10 },
         { icon: Icons.downloads, label: qsTr("Downloads"), page: 4 },
         { icon: Icons.chart, label: qsTr("Stats"), page: 5 },
         { icon: Icons.proton, label: qsTr("Proton"), page: 6 },
         { icon: Icons.storage, label: qsTr("Storage"), page: 7 },
         { icon: Icons.cog, label: qsTr("Settings"), page: 8, bottom: true }
     ]
-    readonly property Item other: page === 3 ? collections : page === 4 ? downloads : page === 5 ? (reviewing ? review : stats) : page === 6 ? proton : page === 7 ? storage : page === 9 ? captures : settings
+    readonly property Item other: page === 3 ? collections : page === 4 ? downloads : page === 5 ? (reviewing ? review : stats) : page === 6 ? proton : page === 7 ? storage : page === 9 ? captures : page === 10 ? deals : settings
     property int page: 0
     property bool reviewing: false // the year in review, on the stats' page
     property bool settled: false
@@ -43,7 +44,7 @@ Window {
         reviewing = false
         page = i
         if (inLibrary) library.focusGrid()
-        else { other.reset(); if (!(page === 3 && collections.focusCurrent() || page === 9 && captures.refocus()) && !Nav.first(other)) rail.focusCurrent() }
+        else { other.reset(); if (!(page === 3 && collections.focusCurrent() || page === 9 && captures.refocus() || page === 10 && deals.refocus()) && !Nav.first(other)) rail.focusCurrent() }
     }
     function openReview(on) { reviewing = on; other.reset(); if (!Nav.first(other)) rail.focusCurrent() }
     function openShot(shot, item) { shotMenu.shot = shot; shotMenu.openAt(item, Math.max(0, item.width - shotMenu.width - 8), Math.min(item.height, 48)) }
@@ -273,6 +274,13 @@ Window {
         page.listGames.connect(source => ownedDialog.begin(source))
         page.removeLauncher.connect(source => askRemoveLauncher(source))
     }
+    function connectDeals(page) {
+        page.freeMenu.connect((offer, item) => dealMenu.free(offer, item))
+        page.wishMenu.connect((wish, item) => dealMenu.wished(wish, item))
+        page.openBundle.connect(b => bundleDialog.show(b))
+        page.addMenu.connect(item => dealMenu.add(item))
+        page.settings.connect(() => { if (couch) couchLoader.item.openPage("settings"); else { go(8); settings.toDeals() } })
+    }
     function askRemoveBuild(build) {
         const uses = Library.usesOf(build.path)
         confirm.icon = Icons.trash
@@ -479,6 +487,12 @@ Window {
                 onShow: (list, i) => viewer.show(list, i)
                 onShotMenu: (shot, item) => win.openShot(shot, item)
             }
+            DealsPage {
+                id: deals
+                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                visible: win.page === 10
+                Component.onCompleted: win.connectDeals(this)
+            }
             StoragePage {
                 id: storage
                 anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
@@ -525,7 +539,7 @@ Window {
                 PadHint { button: "back"; text: qsTr("Back") }
                 PadHint { visible: win.inLibrary; button: "x"; text: qsTr("Favourite") }
                 PadHint { visible: win.inLibrary && !gamePage.shown; button: "y"; text: qsTr("Search") }
-                PadHint { visible: win.inLibrary; button: "menu"; text: qsTr("Menu") }
+                PadHint { visible: win.inLibrary || win.page === 9 || win.page === 10 && !gamePage.shown; button: "menu"; text: qsTr("Menu") }
                 PadHint { visible: !gamePage.shown; button: "shoulders"; text: qsTr("Page") }
             }
         }
@@ -549,6 +563,7 @@ Window {
             onDiscard: id => win.askUninstall(id)
             onSettingsMade: page => { page.picker = files; win.connectSettings(page) }
             onStorageMade: page => { page.gameMenu.connect((id, item) => win.openSpace(id, item)); page.clean.connect((paths, size, saves, title) => win.askClean(paths, size, saves, title)) }
+            onDealsMade: page => win.connectDeals(page)
             onPicture: data => yearPicture.show(data)
             onShotMenu: (shot, item) => win.openShot(shot, item)
             onProtonMade: page => page.removeBuild.connect(build => win.askRemoveBuild(build))
@@ -556,6 +571,60 @@ Window {
             onNewCollection: collectionDialog.begin("")
             onSurprise: surpriseDialog.begin()
             onSystemMenu: (item, x, y) => powerMenu.openAt(item, x, y)
+        }
+    }
+    ContextMenu {
+        id: dealMenu
+        property var entry
+        property Item from
+        width: 300
+        function free(o, item) {
+            entry = o
+            items = [{ text: o.store ? qsTr("Get it on %1").arg(o.storeName) : qsTr("Get it"), icon: Icons.gift, action: "open:" + o.url }]
+                .concat(o.page && o.page !== o.url ? [{ text: qsTr("Read more about it"), icon: Icons.info, action: "open:" + o.page }] : [],
+                        [{ separator: true }, { text: qsTr("Don't show it any more"), icon: Icons.eyeOff, action: "hide" }])
+            openAt(item, Math.max(0, item.width - width - 16), 48)
+        }
+        function wished(w, item) {
+            entry = w
+            items = (w.url ? [{ text: qsTr("Offers on GG.deals"), icon: Icons.deals, action: "open:" + w.url }] : [])
+                .concat(w.store ? [{ text: qsTr("Page on Steam"), icon: Icons.steam, action: "open:" + w.store }] : [],
+                        Library.deals.hasKey ? [{ text: w.target > 0 ? qsTr("Tell me at another price…") : qsTr("Tell me at a price…"), icon: Icons.bell, action: "price" }] : [],
+                        [{ separator: true }, { text: qsTr("Take off the wishlist"), icon: Icons.trash, action: "remove", danger: true }])
+            openAt(item, Math.max(0, item.width - width - 16), 52)
+        }
+        function add(item) {
+            items = [{ text: qsTr("Search for a game…"), icon: Icons.search, action: "search" },
+                     { text: qsTr("My wishlist from Steam"), icon: Icons.steam, action: "steam", enabled: Library.deals.canImport },
+                     { text: qsTr("Links I've copied"), icon: Icons.paste, action: "paste" }]
+                .concat(Library.deals.count ? [{ separator: true }, { text: qsTr("Empty the wishlist"), icon: Icons.trash, action: "clear", danger: true }] : [])
+            openAt(item, 0, item.height + 6)
+        }
+        onTriggered: action => {
+            if (action.startsWith("open:")) Qt.openUrlExternally(action.slice(5))
+            else if (action === "hide") Library.deals.hide(entry.id)
+            else if (action === "price") priceDialog.ask(entry)
+            else if (action === "remove") Library.deals.remove(entry.key)
+            else if (action === "search") wishDialog.ask()
+            else if (action === "steam") Library.deals.importSteam()
+            else if (action === "paste") Library.deals.paste()
+            else if (action === "clear") {
+                confirm.icon = Icons.trash
+                confirm.accent = Theme.red
+                confirm.ask(qsTr("Empty the wishlist?"), qsTr("All %1 games go, with the prices you're waiting for. Your wishlist on Steam stays as it is.").arg(Library.deals.count), qsTr("Empty it"), () => Library.deals.clear())
+            }
+        }
+    }
+    BundleDialog { id: bundleDialog }
+    WishDialog { id: wishDialog }
+    PriceDialog { id: priceDialog }
+    Connections {
+        target: Library.deals
+        function onAsked(tab) { // a notification was clicked
+            if (win.couch) { win.present(); couchLoader.item.openPage("deals"); return }
+            win.present()
+            deals.tab = tab
+            win.go(10)
         }
     }
     ContextMenu {
@@ -575,12 +644,12 @@ Window {
     ContextMenu {
         id: powerMenu
         width: 260
-        items: [{ text: qsTr("Settings"), icon: Icons.cog, action: "settings" }, { text: qsTr("Proton versions"), icon: Icons.proton, action: "proton" }, { text: qsTr("Storage"), icon: Icons.storage, action: "storage" }, { text: qsTr("Screenshots"), icon: Icons.pictures, action: "captures" }, { text: qsTr("Year in review"), icon: Icons.yearReview, action: "year" }, { separator: true }, { text: qsTr("Leave couch mode"), icon: Icons.fullscreenExit, action: "leave" }, { text: qsTr("Exit Pelihalli"), icon: Icons.exit, action: "exit" }]
+        items: [{ text: qsTr("Settings"), icon: Icons.cog, action: "settings" }, { text: qsTr("Proton versions"), icon: Icons.proton, action: "proton" }, { text: qsTr("Storage"), icon: Icons.storage, action: "storage" }, { text: qsTr("Screenshots"), icon: Icons.pictures, action: "captures" }, { text: qsTr("Deals"), icon: Icons.deals, action: "deals" }, { text: qsTr("Year in review"), icon: Icons.yearReview, action: "year" }, { separator: true }, { text: qsTr("Leave couch mode"), icon: Icons.fullscreenExit, action: "leave" }, { text: qsTr("Exit Pelihalli"), icon: Icons.exit, action: "exit" }]
             .concat(power.can.length ? [{ separator: true }] : [],
                     [["Suspend", qsTr("Sleep"), Icons.powerSleep], ["Reboot", qsTr("Restart the computer"), Icons.restart], ["PowerOff", qsTr("Shut down"), Icons.power]]
                         .filter(p => power.can.includes(p[0])).map(p => ({ text: p[1], icon: p[2], action: p[0] })))
         onTriggered: action => {
-            if (["settings", "proton", "storage", "captures", "year"].includes(action)) couchLoader.item.openPage(action)
+            if (["settings", "proton", "storage", "captures", "deals", "year"].includes(action)) couchLoader.item.openPage(action)
             else if (action === "leave") win.couch = false
             else if (action === "exit") Qt.exit(0)
             else if (action === "Suspend") power.ask(action)

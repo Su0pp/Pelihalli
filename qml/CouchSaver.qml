@@ -94,6 +94,13 @@ FocusScope {
         }
         Text {
             anchors.right: parent.corner % 2 ? parent.right : undefined
+            text: clock.now.toLocaleDateString(Qt.locale(), Locale.LongFormat)
+            color: "#ccffffff"
+            font { family: Theme.font; pixelSize: 24 * Theme.zoom }
+        }
+        Item { width: 1; height: 6 * Theme.zoom }
+        Text {
+            anchors.right: parent.corner % 2 ? parent.right : undefined
             width: Math.min(implicitWidth, saver.width * 0.6)
             elide: Text.ElideRight
             text: saver.now.name ?? ""
