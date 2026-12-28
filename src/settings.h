@@ -32,6 +32,8 @@ class Settings : public QObject
     Q_PROPERTY(bool trayIcon READ trayIcon WRITE setTrayIcon NOTIFY changed)
     // Whether closing the window leaves Pelihalli running in the tray
     Q_PROPERTY(bool closeToTray READ closeToTray WRITE setCloseToTray NOTIFY changed)
+    Q_PROPERTY(bool gogAchievements READ gogAchievements WRITE setGogAchievements NOTIFY changed)
+    Q_PROPERTY(bool achievementPopups READ achievementPopups WRITE setAchievementPopups NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
 public:
@@ -65,6 +67,10 @@ public:
     void setTrayIcon(bool v) { set("trayIcon", v); }
     bool closeToTray() const { return get("closeToTray", true).toBool(); }
     void setCloseToTray(bool v) { set("closeToTray", v); }
+    bool gogAchievements() const { return get("gogAchievements", true).toBool(); }
+    void setGogAchievements(bool v) { set("gogAchievements", v); }
+    bool achievementPopups() const { return get("achievementPopups", true).toBool(); }
+    void setAchievementPopups(bool v) { set("achievementPopups", v); }
     QString version() const { return QStringLiteral(PROJECT_VERSION_STRING); }
     QString qtVersion() const { return QString::fromLatin1(qVersion()); }
 

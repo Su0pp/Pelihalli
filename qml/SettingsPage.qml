@@ -78,7 +78,25 @@ Flickable {
         }
 
         StoreCard { store: "epic"; accent: Theme.blue; lobes: 9; hoverLobes: 7; onSignIn: page.signIn(store) }
-        StoreCard { store: "gog"; accent: Theme.purple; lobes: 6; hoverLobes: 9; onSignIn: page.signIn(store) }
+        StoreCard {
+            store: "gog"; accent: Theme.purple; lobes: 6; hoverLobes: 9; onSignIn: page.signIn(store)
+            SettingRow {
+                visible: Library.stores.accounts.gog?.state === "in"
+                title: qsTr("Unlock achievements while playing")
+                description: qsTr("In Windows versions of games that have them. Comet stands in for GOG Galaxy beside the game and is fetched the first time.")
+                Switch { checked: Settings.gogAchievements; onToggled: Settings.gogAchievements = !Settings.gogAchievements }
+            }
+            SettingRow {
+                visible: Library.stores.accounts.gog?.state === "in" && Settings.gogAchievements
+                title: qsTr("Show them as they unlock")
+                description: qsTr("As a notification over the game, also when others are held back.")
+                Row {
+                    spacing: 8
+                    Button { kind: "text"; text: qsTr("Try it"); visible: Settings.achievementPopups; onClicked: Library.samplePopup() }
+                    Switch { anchors.verticalCenter: parent.verticalCenter; checked: Settings.achievementPopups; onToggled: Settings.achievementPopups = !Settings.achievementPopups }
+                }
+            }
+        }
         StoreCard {
             store: "itch"; accent: Theme.red; lobes: 7; hoverLobes: 9; onSignIn: page.signIn(store)
             about: qsTr("Install, update and play them here. A free game you didn't buy shows up once it's in one of your collections on itch.io.")

@@ -559,6 +559,8 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(&m_mods, &Mods::failed, this, &Library::failed);
     connect(&m_achievements, &Achievements::message, this, &Library::message);
     connect(&m_achievements, &Achievements::failed, this, &Library::failed);
+    connect(&m_galaxy, &Galaxy::message, this, &Library::message);
+    connect(&m_galaxy, &Galaxy::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_achievements, [this] { m_achievements.setSteam(m_steam.root, m_user.accountId, m_user.id64, m_steamKey); });
     connect(&m_shortcuts, &Shortcuts::message, this, &Library::message);
     connect(&m_shortcuts, &Shortcuts::failed, this, &Library::failed);
@@ -1299,7 +1301,17 @@ QString Library::play(const QString &id)
         m_stores.prepare(id, [this, id, token](const Stores::Launch &launch, const QString &error) {
             if (m_preparing.value(id) != token) // stopped meanwhile
                 return;
-            if (error.isEmpty()) {
+            if (const Game *game = m_model.find(id); error.isEmpty() && game && m_galaxy.wanted(*game)) {
+                m_achievements.open(id); // the names for what unlocks
+                m_galaxy.begin(id, [this, id, token, launch](bool works) {
+                    if (m_preparing.value(id) != token)
+                        return;
+                    Stores::Launch with = launch;
+                    if (works)
+                        with.setup << m_galaxy.steps();
+                    setUp(id, token, with, 0);
+                });
+            } else if (error.isEmpty()) {
                 setUp(id, token, launch, 0);
             } else {
                 stopPreparing(id);
@@ -1357,12 +1369,13 @@ QProcessEnvironment Library::storeEnvironment(const Game &g, const QString &toke
 
 // Runs what a store's game has to have run once in its Windows folder, one after the other,
 // and then the game.
-void Library::setUp(const QString &id, const QString &token, const Stores::Launch &launch, qsizetype step)
+void Library::setUp(const QString &id, const QString &token, const Stores::Launch &asked, qsizetype step)
 {
     const Game *found = m_model.find(id);
     if (!found)
         return;
     const Game g = *found;
+    Stores::Launch launch = asked;
     QProcessEnvironment env = storeEnvironment(g, token, launch);
     const bool windows = isWindowsGame(g);
     QString umu;
@@ -1375,14 +1388,19 @@ void Library::setUp(const QString &id, const QString &token, const Stores::Launc
     }
     const QString marker = markerOf(g, u"setup"_s);
     if (windows && step == 0) {
+        // What has been done already is left out
         QFile f(marker);
-        if (f.open(QIODevice::ReadOnly) && QString::fromUtf8(f.readAll()) == launch.setupKey)
-            step = launch.setup.size();
-        else if (!launch.setup.isEmpty())
+        const bool done = f.open(QIODevice::ReadOnly) && QString::fromUtf8(f.readAll()) == launch.setupKey;
+        launch.setup.removeIf([&](const Stores::Step &s) { return s.once.isEmpty() ? done : QFile::exists(markerOf(g, s.once)); });
+        if (std::any_of(launch.setup.cbegin(), launch.setup.cend(), [](const Stores::Step &s) { return s.once.isEmpty(); }))
             emit message(tr("Setting up %1 for its first start. This can take a few minutes.").arg(g.name));
     }
     if (windows && step < launch.setup.size()) {
         const Stores::Step s = launch.setup.at(step);
+        if (const QString to = prefixOf(g) + "/drive_c"_L1 + s.to; !s.file.isEmpty() && !QFile::exists(to)) {
+            QDir().mkpath(QFileInfo(to).path());
+            QFile::copy(s.file, to);
+        }
         auto *p = new QProcess(this);
         p->setProgram(umu);
         p->setArguments(s.command);
@@ -1396,11 +1414,16 @@ void Library::setUp(const QString &id, const QString &token, const Stores::Launc
             if (m_preparing.value(id) != token)
                 return;
             // A step that didn't work is in the log; the game may well run without it
-            if (step + 1 == launch.setup.size()) {
-                QFile f(marker);
-                if (f.open(QIODevice::WriteOnly))
-                    f.write(launch.setupKey.toUtf8());
-            }
+            const auto note = [](const QString &path, const QString &text) {
+                if (QFile f(path); f.open(QIODevice::WriteOnly))
+                    f.write(text.toUtf8());
+            };
+            const Game *now = m_model.find(id);
+            const QString once = launch.setup.at(step).once, next = step + 1 < launch.setup.size() ? launch.setup.at(step + 1).once : u"."_s;
+            if (once.isEmpty() && !next.isEmpty()) // the last of the game's own
+                note(marker, launch.setupKey);
+            else if (now && !once.isEmpty() && once != next)
+                note(markerOf(*now, once), u"1"_s);
             setUp(id, token, launch, step + 1);
         };
         connect(p, &QProcess::finished, this, then);

@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+# Stands in for Comet: answers on the port, and reports what's put into unlock.json
+import json, os, re, signal, socket, sys, time, urllib.request
+
+cfg = os.environ["XDG_CONFIG_HOME"]
+signal.signal(signal.SIGINT, lambda *a: sys.exit(0))
+with open(os.path.join(cfg, "comet.log"), "a") as f:
+    f.write(json.dumps(dict(args=sys.argv[1:], session="PELIHALLI_SESSION" in os.environ, account=json.load(open(os.path.join(os.environ["XDG_CONFIG_PATH"], "heroic/gog_store/auth.json"))))) + "\n")
+url = re.search(r'url = "([^"]+)"', open(os.path.join(cfg, "comet/config.toml")).read()).group(1)
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(os.environ["PELIHALLI_GALAXY_PORT"]))); s.listen(); s.settimeout(0.05)
+peer = os.path.join(os.environ["XDG_DATA_HOME"], "comet/redist"); os.makedirs(peer, exist_ok=True)
+time.sleep(0.4); open(os.path.join(peer, ".desktop-galaxy-peer-windows.toml"), "w").close()
+while True:
+    try: s.accept()[0].close()
+    except socket.timeout: pass
+    news = os.path.join(cfg, "unlock.json")
+    if os.path.exists(news):
+        data = open(news, "rb").read(); os.remove(news)
+        for to in (url + "x", url): # the first one isn't for it
+            try: urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(to, data, {"Content-Type": "application/json"}), timeout=2)
+            except Exception: pass

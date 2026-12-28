@@ -9,6 +9,7 @@
 #include "shortcuts.h"
 #include "stats.h"
 #include "extras.h"
+#include "galaxy.h"
 #include "game.h"
 #include "gamemode.h"
 #include "online.h"
@@ -194,6 +195,7 @@ public:
     Shortcuts *shortcuts() { return &m_shortcuts; }
     Stats *stats() { return &m_stats; }
     Achievements *achievements() { return &m_achievements; }
+    Q_INVOKABLE void samplePopup() { m_galaxy.sample(); }
     Mods *mods() { return &m_mods; }
     Storage *storage() { return &m_storage; }
     // Nothing is running, starting, downloading or having its saves copied
@@ -361,6 +363,7 @@ private:
     Shortcuts m_shortcuts{ &m_model };
     Stats m_stats{ &m_db, &m_model, &m_achievements, &m_online };
     Achievements m_achievements{ &m_model, &m_online, &m_stores };
+    Galaxy m_galaxy{ &m_model, &m_stores, &m_achievements };
     Mods m_mods{ &m_model, &m_online };
     Storage m_storage{ &m_model, &m_stores };
     Collections m_collections{ &m_db, &m_model, &m_online };

@@ -49,6 +49,7 @@ controller, a keyboard or a mouse.
 
 **Achievements**
 - Steam, Epic Games, GOG and RPCS3's trophies, and RetroAchievements for other consoles
+- Achievements unlock in the Windows versions of GOG games, and show up over the game as they do
 - What you have and what's left, when you earned it, and how many players have it
 - Hidden ones stay hidden until you choose them
 - The newest over all games under *Stats*
@@ -281,12 +282,28 @@ A game's page shows them, refreshed when you open it and after playing.
 
 - **Steam:** without a key, the ones of games you've played on this computer. With a Steam Web API key, those of
   all your games, as long as *Game details* is public in your Steam profile's privacy settings.
-- **Epic Games and GOG:** what your account has. GOG games only unlock achievements while GOG Galaxy or something
-  that takes its place is running, which Pelihalli doesn't do yet.
+- **Epic Games and GOG:** what your account has. For unlocking them in GOG games, see below.
 - **PlayStation 3:** the trophies RPCS3 keeps, once a game has run there.
 - **Other consoles:** from [RetroAchievements](https://retroachievements.org), with your user name and web API key
   added in Settings. They're earned in the emulator, so sign in there as well. Games are found by the contents
   of the cartridge's file, or by name for discs and archives.
+
+#### Unlocking them in GOG games
+
+GOG's games hand their achievements to GOG Galaxy, which there isn't for Linux.
+[Comet](https://github.com/imLinguin/comet) (GPL-3.0) takes its place: Pelihalli starts it beside the Windows
+version of a GOG game and stops it afterwards. What you earn goes to your GOG account, and shows up as a notification over
+the game. It's marked as important, because desktops tend to hold others back during games.
+
+- The first time, Comet is downloaded from its releases and checked against a checksum, and Comet gets GOG's library for
+  the games from GOG. Until that's there, the game waits for up to a minute.
+- In the game's Windows folder, a small helper of Comet's is registered as Galaxy's service. Games look for that.
+- Earned offline, they're sent the next time you play that game online.
+- Linux versions of GOG games can't do this. GOG's library for it doesn't exist there.
+- Not every game with achievements on GOG works. `galaxy.log`, next to the games' logs, says what happened.
+- Only one program can take Galaxy's place at a time. If Heroic is running a GOG game, that's the one.
+
+Both the unlocking and the notification can be switched off in Settings, under *GOG*.
 
 ### Starting games from outside
 
@@ -460,7 +477,7 @@ What isn't supported yet:
 - Cloud saves of GOG's Linux versions, which GOG doesn't have either
 - Games on Epic that install through the EA app or Ubisoft Connect. They're listed, but can't be
   installed
-- Unlocking achievements in GOG games, GOG Galaxy's multiplayer, and the Epic overlay
+- GOG Galaxy's multiplayer, and the Epic overlay
 
 ### itch.io and Humble Bundle
 
@@ -582,8 +599,8 @@ All of them are free and are added in Settings.
 | `~/.local/share/pelihalli/mods/` | Each game's mods, and in `placed/originals` the files they replaced |
 | `~/.local/share/pelihalli/icons/` | Icons for the app menu |
 | `~/.local/share/applications/pelihalli-*.desktop` | Games in the app menu |
-| `~/.local/share/pelihalli/tools/` | Legendary and gogdl |
-| `~/.local/share/pelihalli/gog/` | What GOG games need for their first start, such as Visual C++ |
+| `~/.local/share/pelihalli/tools/` | Legendary, gogdl and Comet |
+| `~/.local/share/pelihalli/gog/` | What GOG games need for their first start, such as Visual C++, and in `comet/` GOG's library for achievements and those not sent yet |
 | `~/.local/share/pelihalli/humble.json` | Which games are in which of your purchases at Humble Bundle |
 | `.pelihalli-files.json` in a game's folder | What was put there, for games from itch.io and Humble Bundle |
 | `~/.cache/pelihalli/covers/` | Names of the covers RetroArch has for each console |
@@ -651,7 +668,8 @@ code for it. GameBanana and mod.io only hear of a game, by its name, when you op
 asked for the names of Workshop items.
 
 Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and
-saves, with your account. itch.io gets the key you made there. Humble Bundle gets the sign-in copied from your
+saves, with your account. While you play a GOG game for Windows, Comet sends
+its achievements, statistics, leaderboard scores and time played to GOG, as GOG Galaxy would. itch.io gets the key you made there. Humble Bundle gets the sign-in copied from your
 browser, which stands for your whole account there, so treat it like a password: only the sign-in itself is kept
 of what you copied, it's sent to humblebundle.com alone and not to where the files are, and it's cleared from the clipboard.
 Signing out in Pelihalli deletes both from this computer. To make them worthless as well, delete the key on itch.io, or
@@ -671,6 +689,7 @@ src/          C++
   proton      Proton versions: finding, downloading, removing
   online      info and artwork: Steam's store, SteamGridDB, IGDB
   stores      Epic Games and GOG, through Legendary and gogdl
+  galaxy      achievements in GOG games, through Comet
   direct      itch.io and Humble Bundle: files, unpacking, what to start
   saves       cloud saves: which side is newer, copies, asking
   launchers   the EA app, Ubisoft Connect and Battle.net: setting up, reading what they have
@@ -687,7 +706,7 @@ src/          C++
   colorscheme wallpaper colours (OKLCH)
 qml/          the interface; Theme.qml holds colours, shapes and motion
 tests/        tests, with a made-up Steam folder, a virtual controller, and stand-ins for
-              Legendary and gogdl
+              Legendary, gogdl and Comet
 ```
 
 ```sh

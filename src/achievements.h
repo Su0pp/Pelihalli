@@ -64,6 +64,8 @@ public:
     Q_INVOKABLE void open(const QString &id);
     Q_INVOKABLE void refresh(const QString &id);
     void afterPlay(const QString &id);
+    // One that was earned just now. False when it was known already.
+    bool unlocked(const QString &id, const QString &from, Item &item);
     // Everything that was earned in a span of time, and the games whose last one was in it
     struct Earned { QString id; Item item; };
     QList<Earned> earned(qint64 from, qint64 to) const;

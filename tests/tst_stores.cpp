@@ -34,6 +34,25 @@ public slots:
     QByteArray Info(const QString &number) { return number == u"Plm_1"_s ? folder.toUtf8() + '\0' : QByteArray(); }
 };
 
+// Answers like the desktop's notifications
+class Notices : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Notifications")
+public:
+    QStringList said;
+    QVariantMap hints;
+    int stays = 0;
+public slots:
+    uint Notify(const QString &, uint, const QString &, const QString &title, const QString &text, const QStringList &, const QVariantMap &more, int time)
+    {
+        said << title + u'|' + text;
+        hints = more;
+        stays = time;
+        return 1;
+    }
+};
+
 class TestStores : public QObject
 {
     Q_OBJECT
@@ -98,6 +117,12 @@ private slots:
         qputenv("XDG_CONFIG_HOME", home("/.config").toUtf8());
         qputenv("XDG_STATE_HOME", home("/.local/state").toUtf8());
         QSettings().setValue(u"online"_s, false); // pictures have a test of their own
+        QSettings().setValue(u"gogAchievements"_s, false); // so do these
+        {
+            QTcpServer free;
+            QVERIFY(free.listen(QHostAddress::LocalHost));
+            qputenv("PELIHALLI_GALAXY_PORT", QByteArray::number(free.serverPort()));
+        }
         qputenv("PELIHALLI_TOOLS", STAND_INS);
         write(home("/bin/umu-run"), "#!/bin/sh\nprintf '%s\\n' \"$GAMEID|$STORE|$WINEPREFIX|$PWD|$*\" >> \"$HOME/umu.log\"\ncase \"$*\" in *lantern.exe*|*Fern.exe*) sleep 8;; esac\n");
         QFile::setPermissions(home("/bin/umu-run"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
@@ -1269,6 +1294,7 @@ sleep 60
         QCOMPARE(Launchers::localPath(p, u"C:\\Nowhere\\"_s), p + "/drive_c/Nowhere"_L1);
     }
 
+    void galaxy();
     void directParts();
     void itch();
     void humble();
@@ -1623,6 +1649,94 @@ void TestStores::humble()
     QVERIFY(text(failed).contains(u"Sign in again"_s));
     s->signOut(u"humble"_s);
     QVERIFY(!QFile::exists(home("/.config/pelihalli/humble/session.json")) && !QFile::exists(home("/.local/share/pelihalli/humble.json")));
+}
+
+void TestStores::galaxy()
+{
+    QSettings().setValue(u"gogAchievements"_s, true);
+    const auto off = qScopeGuard([] { QSettings().setValue(u"gogAchievements"_s, false); });
+    Notices notices;
+    QVERIFY(QDBusConnection::sessionBus().registerObject(u"/org/freedesktop/Notifications"_s, &notices, QDBusConnection::ExportAllSlots));
+    QVERIFY(QDBusConnection::sessionBus().registerService(u"org.freedesktop.Notifications"_s));
+    const QString config = home("/.config/pelihalli/gog/comet"), folder = home("/Games/Lantern Bay"), prefix = home("/.local/share/pelihalli/prefixes/gog-1001");
+    QDir(prefix).removeRecursively();
+    write(home("/bin/umu-run"), "#!/bin/sh\nmkdir -p \"$WINEPREFIX/drive_c\"\nprintf '%s\\n' \"$PELIHALLI_SESSION|$*\" >> \"$HOME/umu.log\"\ncase \"$*\" in *lantern.exe*) sleep 3;; esac\n");
+    QFile::setPermissions(home("/bin/umu-run"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    m_pages["/icons/lamp.png"] = "png";
+    Library lib;
+    QTRY_VERIFY(lib.ready());
+    Stores *s = lib.stores();
+    QSignalSpy failed(&lib, &Library::failed);
+    if (s->accounts()[u"gog"_s].toMap()[u"state"_s] != u"in"_s)
+        QVERIFY(s->signIn(u"gog"_s, u"https://embed.gog.com/on_login_success?origin=client&code=abcdefgh12345678"_s));
+    QTRY_VERIFY(game(lib, "gog:1001") && !s->accounts()[u"gog"_s].toMap()[u"listing"_s].toBool());
+    if (game(lib, "gog:1001")->installed) {
+        s->uninstall(u"gog:1001"_s);
+        QTRY_VERIFY(s->jobs().isEmpty());
+    }
+    s->ask(u"gog:1001"_s, u"windows"_s);
+    QTRY_COMPARE(s->offer()[u"state"_s].toString(), u"ready"_s);
+    s->install(u"gog:1001"_s, home("/Games"), u"windows"_s, u"en-US"_s, false);
+    QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+    failed.clear();
+    QFile::remove(home("/umu.log"));
+
+    lib.saves()->setOn(u"gog:1001"_s, false);
+    const QString comet = QString::fromUtf8(STAND_INS) + "/comet"_L1;
+    QCOMPARE(Galaxy::runningAs(comet), 0);
+    lib.play(u"gog:1001"_s);
+    QByteArray ran;
+    QTRY_VERIFY_WITH_TIMEOUT((ran = read(home("/umu.log"))).contains("lantern.exe"), 15000);
+    QVERIFY2(failed.isEmpty(), qPrintable(text(failed)));
+    // Its own set-up, then what makes the game look for Galaxy, then the game
+    const qsizetype own = ran.indexOf("VC_redist"), path = ran.indexOf("GalaxyClient\\paths"), wake = ran.indexOf("sc create GalaxyCommunication binpath=C:\\ProgramData\\GOG.com\\Galaxy\\redists\\GalaxyCommunication.exe");
+    QVERIFY2(own > 0 && own < path && path < wake && wake < ran.indexOf("lantern.exe"), ran);
+    QCOMPARE(read(prefix + "/drive_c/ProgramData/GOG.com/Galaxy/redists/GalaxyCommunication.exe"_L1), "MZ");
+    const QJsonObject log = QJsonDocument::fromJson(read(config + "/comet.log"_L1).split('\n').first()).object();
+    QCOMPARE(log[u"args"_s].toArray().toVariantList(), QVariantList({ u"--from-heroic"_s, u"--username"_s, s->accounts()[u"gog"_s].toMap()[u"name"_s], u"--quit"_s }));
+    QVERIFY(!log[u"session"_s].toBool() && log[u"account"_s].toObject().contains(u"46899977096215655"_s));
+    QVERIFY(!(QFile::permissions(config + "/comet/config.toml"_L1) & (QFile::ReadGroup | QFile::ReadOther)));
+    QVERIFY(Galaxy::runningAs(comet) > 0);
+
+    const QByteArray news = R"({"name":"achievement_unlocked","client_id":"4711","data":{"achievement_id":"9","achievement_key":"LAMP","name":"First Light","description":"Light <one> lamp","image_url_unlocked":")"
+        + qgetenv("PELIHALLI_STORES_API") + R"(/icons/lamp.png","image_url_locked":"","visible":true,"rarity":4.26,"date_unlocked":null}})";
+    write(config + "/unlock.json"_L1, news);
+    QTRY_COMPARE(notices.said.size(), 1);
+    QCOMPARE(notices.said.first(), u"First Light|Light &lt;one&gt; lamp\n4.3% of players have it\nLantern Bay"_s);
+    QCOMPARE(notices.hints[u"urgency"_s].toInt(), 2);
+    QVERIFY(notices.stays > 0);
+    QCOMPARE(read(notices.hints[u"image-path"_s].toString()), "png");
+    QCOMPARE(lib.achievements()->of(u"gog:1001"_s)[u"done"_s].toInt(), 1);
+    // The same again isn't news, and neither is what another program sends
+    write(config + "/unlock.json"_L1, news);
+    QTRY_VERIFY(!QFile::exists(config + "/unlock.json"_L1));
+    QTest::qWait(300);
+    QCOMPARE(notices.said.size(), 1);
+
+    // It goes when no game needs it, and next time only the game itself starts
+    QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"gog:1001"_s), QString(), 15000);
+    QTRY_COMPARE_WITH_TIMEOUT(Galaxy::runningAs(comet), 0, 10000);
+    QFile::remove(home("/umu.log"));
+    lib.play(u"gog:1001"_s);
+    QTRY_VERIFY_WITH_TIMEOUT(read(home("/umu.log")).contains("lantern.exe"), 15000);
+    QCOMPARE(read(home("/umu.log")).count('\n'), 1);
+    QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"gog:1001"_s), QString(), 15000);
+    QTRY_COMPARE_WITH_TIMEOUT(Galaxy::runningAs(comet), 0, 10000);
+
+    // Somebody else has the port: the game starts all the same
+    QTcpServer other;
+    QVERIFY(other.listen(QHostAddress::LocalHost, qEnvironmentVariableIntValue("PELIHALLI_GALAXY_PORT")));
+    failed.clear();
+    QFile::remove(home("/umu.log"));
+    lib.play(u"gog:1001"_s);
+    QTRY_VERIFY_WITH_TIMEOUT(read(home("/umu.log")).contains("lantern.exe"), 15000);
+    QVERIFY(text(failed).contains(u"Heroic"_s));
+    QCOMPARE(Galaxy::runningAs(comet), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"gog:1001"_s), QString(), 15000);
+    QDBusConnection::sessionBus().unregisterService(u"org.freedesktop.Notifications"_s);
+    s->uninstall(u"gog:1001"_s);
+    QTRY_VERIFY(s->jobs().isEmpty());
+    QVERIFY(!QFile::exists(folder));
 }
 #endif
 

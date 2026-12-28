@@ -259,6 +259,31 @@ void Achievements::afterPlay(const QString &id)
     QTimer::singleShot(settleDelay, this, [this, id] { fetch(id, true); });
 }
 
+bool Achievements::unlocked(const QString &id, const QString &from, Item &item)
+{
+    if (!m_lists.contains(id))
+        m_lists.insert(id, load(id));
+    List list = m_lists.value(id);
+    item.done = true;
+    item.when = nowSecs();
+    const auto it = std::find_if(list.items.begin(), list.items.end(), [&](const Item &i) { return i.key == item.key; });
+    if (it != list.items.end()) {
+        if (it->done)
+            return false;
+        if (item.rarity < 0)
+            item.rarity = it->rarity;
+        *it = item;
+    } else {
+        list.items << item;
+        list.fetched = 0; // the others aren't known yet
+    }
+    list.state = u"ready"_s;
+    list.from = from;
+    save(id, list);
+    show(id, list);
+    return true;
+}
+
 void Achievements::show(const QString &id, const List &list)
 {
     m_lists.insert(id, list);
@@ -306,6 +331,14 @@ void Achievements::finish(const QString &id, List list, bool played)
         return;
     }
     list.fetched = list.state == "failed"_L1 ? 0 : nowSecs();
+    // Seen here a moment ago, but it isn't at the store yet
+    for (Item &i : list.items)
+        if (!i.done)
+            for (const Item &b : before.items)
+                if (b.key == i.key && b.done && b.when > nowSecs() - 1800) {
+                    i.done = true;
+                    i.when = b.when;
+                }
     // Rarities may only be missing because the internet is
     for (Item &i : list.items)
         if (i.rarity < 0)

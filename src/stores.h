@@ -107,7 +107,13 @@ public:
     Q_INVOKABLE static QString defaultFolder();
 
     // Everything needed to start an installed game.
-    struct Step { QStringList command; QString workdir; };
+    struct Step
+    {
+        QStringList command;
+        QString workdir;
+        QString once;     // a name of its own for it, when it doesn't belong to a version of the game
+        QString file, to; // copied to a place on the Windows drive first
+    };
     struct Launch
     {
         QStringList command; // the program first; Windows programs still need Proton in front
@@ -152,6 +158,7 @@ signals:
 private:
     friend class Saves; // which talk to the same programs
     friend class Achievements;
+    friend class Galaxy;
     struct Result { int code = -1; QByteArray out; QString err; };
     struct Account { QString name; bool working = false, listing = false; };
     struct Job

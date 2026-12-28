@@ -176,7 +176,7 @@ QString Stores::address(const QString &service, const QString &path)
         { u"content"_s, u"https://content-system.gog.com"_s }, { u"api"_s, u"https://api.gog.com"_s },
         { u"remote"_s, u"https://remote-config.gog.com"_s }, { u"gameplay"_s, u"https://gameplay.gog.com"_s },
         { u"users"_s, u"https://users.gog.com"_s }, { u"umu"_s, u"https://umu.openwinecomponents.org"_s },
-        { u"github"_s, u"https://api.github.com"_s },
+        { u"github"_s, u"https://api.github.com"_s }, { u"releases"_s, u"https://github.com"_s },
     };
     const QString test = qEnvironmentVariable("PELIHALLI_STORES_API");
     return (test.isEmpty() ? hosts.value(service) : test + u'/' + service) + path;
