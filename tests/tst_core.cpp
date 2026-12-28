@@ -4,6 +4,8 @@
 #include "../src/windowwatch.h"
 #include "../src/hotkey.h"
 #include "../src/media.h"
+#include "../src/notes.h"
+#include "../src/recorder.h"
 #include "../src/processes.h"
 #include "../src/volume.h"
 #include "../src/library.h"
@@ -1171,6 +1173,7 @@ last: 'wrapped
 
             QCOMPARE(lib.play(id), QString());
             QTRY_VERIFY(QFileInfo::exists(told));
+            QTest::qWait(500); // it writes that before it has started anything
             lib.stop(id); // the emulator, and not the shell around it
             QTRY_VERIFY(QFile(told).size() && [&] { QFile t(told); return t.open(QIODevice::ReadOnly) && t.readAll().contains("ended"); }());
             QTRY_COMPARE_WITH_TIMEOUT(lib.get(id)[u"state"_s].toString(), QString(), 10000);
@@ -3137,6 +3140,8 @@ last: 'wrapped
     void overlayVolume();
     void overlayKey();
     void processTree();
+    void gameNotes();
+    void recorder();
 
     void captures()
     {
@@ -3823,6 +3828,130 @@ void TestCore::processTree()
     QCOMPARE(Processes::ancestors(30, dir.path()), (QList<qint64>{ 20, 10 }));
     QCOMPARE(Processes::descendants({ 10 }, dir.path()), (QList<qint64>{ 20, 30 }));
     QVERIFY(Processes::descendants({ 1 }, dir.path()).isEmpty());
+}
+
+void TestCore::gameNotes()
+{
+    QTemporaryDir dir;
+    const QByteArray was = qgetenv("XDG_DATA_HOME");
+    qputenv("XDG_DATA_HOME", dir.path().toUtf8());
+    GameModel games;
+    const auto put = [&](const QString &name) {
+        Game a, b, c;
+        a.id = u"gog:1"_s;
+        a.name = name;
+        b.id = u"epic:1"_s;
+        b.name = u"Tide: Deluxe"_s;
+        c.id = u"own:2"_s;
+        c.name = u"Other"_s;
+        for (const Game &g : { a, b, c })
+            games.put(g);
+    };
+    put(u"Tide: Lantern/Deep"_s);
+    const auto read = [&](const QString &name) {
+        QFile f(Notes::folder() + u'/' + name);
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : u"-"_s;
+    };
+    {
+        Notes n(&games);
+        n.copies = [](const QString &id) { return id == "own:2"_L1 ? QStringList{ id } : QStringList{ u"gog:1"_s, u"epic:1"_s }; };
+        QCOMPARE(n.of(u"gog:1"_s), QString());
+        n.set(u"gog:1"_s, u"code 451 ä"_s);
+        QCOMPARE(n.of(u"gog:1"_s), u"code 451 ä"_s); // before it's written
+        QCOMPARE(n.of(u"epic:1"_s), u"code 451 ä"_s); // the same game from elsewhere
+        QCOMPARE(n.of(u"own:2"_s), QString());
+        QCOMPARE(read(u"Tide Lantern Deep.md"_s), u"-"_s);
+        QTRY_COMPARE(read(u"Tide Lantern Deep.md"_s), u"code 451 ä"_s);
+        n.set(u"own:2"_s, u"x"_s);
+    } // the end writes the rest
+    QCOMPARE(read(u"Other.md"_s), u"x"_s);
+    put(u"New Name"_s);
+    Notes n(&games);
+    QCOMPARE(n.of(u"gog:1"_s), u"code 451 ä"_s);
+    n.set(u"gog:1"_s, u" \n"_s);
+    n.flush();
+    QCOMPARE(read(u"Tide Lantern Deep.md"_s), u"-"_s);
+    n.set(u"nothing:9"_s, u"x"_s); // a game that isn't there
+    was.isNull() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", was);
+}
+
+void TestCore::recorder()
+{
+    Recorder::Options o;
+    o.monitor = u"DP-1"_s;
+    const auto sound = [&](const QString &how, bool mic, const QStringList &games, const QStringList &music) {
+        o.sound = how;
+        o.microphone = mic;
+        const QStringList a = Recorder::arguments(o, games, music, u"/x.mp4"_s);
+        const qsizetype at = a.indexOf(u"-a"_s);
+        return at < 0 ? QString() : a.at(at + 1);
+    };
+    QCOMPARE(sound(u"all"_s, false, {}, {}), u"default_output"_s);
+    QCOMPARE(sound(u"all"_s, true, {}, {}), u"default_output|default_input"_s);
+    QCOMPARE(sound(u"game"_s, true, { u"Tide"_s, u"Tide"_s, u"a|b"_s }, {}), u"app:Tide|default_input"_s);
+    QCOMPARE(sound(u"game"_s, false, {}, {}), u"default_output"_s);
+    QCOMPARE(sound(u"others"_s, false, { u"Tide"_s }, { u"Kaiku"_s, u"Zen"_s }), u"app-inverse:Kaiku"_s);
+    QCOMPARE(sound(u"none"_s, false, {}, {}), QString());
+    QCOMPARE(sound(u"none"_s, true, {}, {}), u"default_input"_s);
+    const QStringList a = Recorder::arguments(o, {}, {}, u"/x.mp4"_s);
+    QCOMPARE(a.mid(0, 6), (QStringList{ u"-w"_s, u"DP-1"_s, u"-f"_s, u"60"_s, u"-q"_s, u"very_high"_s }));
+    QCOMPARE(a.last(), u"/x.mp4"_s);
+    QCOMPARE(Recorder::reason("gsr info: hello\ngsr error: no: such monitor\nError: later\nbye\n"), u"no: such monitor"_s);
+    QCOMPARE(Recorder::reason("one\ntwo\n\n"), u"two"_s);
+
+    // A stand-in, once by itself and once the way Flatpak has it: inside another process
+    QTemporaryDir dir;
+    const QByteArray path = qgetenv("PATH"), home = qgetenv("HOME"), config = qgetenv("XDG_CONFIG_HOME"), flatpaks = qgetenv("FLATPAK_USER_DIR");
+    const auto script = [&](const QString &name, const QByteArray &text) {
+        QDir().mkpath(QFileInfo(dir.filePath(name)).path());
+        QFile f(dir.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("#!/bin/sh\n" + text);
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    };
+    const QByteArray record = "for f; do :; done\ntrap 'echo end >> \"$f\"; exit 0' INT\necho start > \"$f\"\nwhile :; do sleep 0.1; done\n";
+    qputenv("HOME", dir.path().toUtf8());
+    qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
+    qputenv("FLATPAK_USER_DIR", dir.filePath(u"fp"_s).toUtf8());
+    qputenv("PATH", dir.filePath(u"bin"_s).toUtf8() + ":" + path);
+    for (const bool boxed : { false, true }) {
+        script(boxed ? u"in/gpu-screen-recorder"_s : u"bin/gpu-screen-recorder"_s, record);
+        if (boxed) {
+            QVERIFY(QFile::remove(dir.filePath(u"bin/gpu-screen-recorder"_s)));
+            if (!QStandardPaths::findExecutable(u"gpu-screen-recorder"_s).isEmpty())
+                break; // there's a real one on this computer
+            QDir().mkpath(dir.filePath(u"fp/app/com.dec05eba.gpu_screen_recorder"_s));
+            script(u"bin/flatpak"_s, "shift 3\n\"" + dir.filePath(u"in/gpu-screen-recorder"_s).toUtf8() + "\" \"$@\"\nexit 0\n");
+        }
+        Recorder r;
+        r.game = [] { return u"A: Game"_s; };
+        QSignalSpy saved(&r, &Recorder::saved), failed(&r, &Recorder::failed);
+        r.start();
+        QVERIFY(r.recording());
+        const QString file = r.file();
+        QVERIFY(file.contains("/Pelihalli/A Game 20"_L1));
+        QTRY_VERIFY(QFileInfo(file).size() > 0);
+        QTest::qWait(1300);
+        QTRY_VERIFY(r.seconds() >= 1);
+        r.stop();
+        QVERIFY(r.saving());
+        QTRY_COMPARE(saved.count(), 1);
+        QVERIFY(failed.isEmpty() && !r.recording() && r.file().isEmpty());
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), QByteArray("start\nend\n"));
+    }
+    // One that gives up
+    script(u"bin/gpu-screen-recorder"_s, "echo 'gsr error: no monitor'\nexit 1\n");
+    Recorder r;
+    QSignalSpy failed(&r, &Recorder::failed);
+    r.start();
+    QTRY_COMPARE(failed.count(), 1);
+    QVERIFY(failed.first().first().toString().endsWith("no monitor"_L1));
+    qputenv("PATH", path);
+    home.isNull() ? qunsetenv("HOME") : qputenv("HOME", home);
+    config.isNull() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", config);
+    flatpaks.isNull() ? qunsetenv("FLATPAK_USER_DIR") : qputenv("FLATPAK_USER_DIR", flatpaks);
 }
 #endif
 

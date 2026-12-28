@@ -61,7 +61,12 @@ controller, a keyboard or a mouse.
 - The time and date, how long you've been playing, and the controller's battery
 - What's playing in your music player or browser, with its progress, and its buttons
 - The volume of everything, the game and the music, each by itself
-- The game's achievements, a screenshot, and closing the game
+- The game's achievements and your notes about it
+- A screenshot, a recording, and closing the game
+
+**Notes and recordings**
+- Notes for each game, on its page and in the overlay, kept as Markdown files
+- Recordings with GPU Screen Recorder, with all sound, only the game's or all but the music, and a microphone
 
 **Achievements**
 - Steam, Epic Games, GOG and RPCS3's trophies, and RetroAchievements for other consoles
@@ -175,6 +180,7 @@ Optional, at run time:
 | `qt6-imageformats` | WebP covers |
 | `grim`, or `spectacle` on KDE | Taking screenshots |
 | `ffmpeg` | Pictures of recordings |
+| [GPU Screen Recorder](https://git.dec05eba.com/gpu-screen-recorder/about/), installed or as the Flatpak `com.dec05eba.gpu_screen_recorder` | Recording |
 | `pactl` (from `libpulse` on Arch Linux) | The volumes in the overlay |
 | `pw-play` (from `pipewire-audio` on Arch Linux) or `paplay` | The sound for achievements |
 
@@ -277,6 +283,30 @@ picture is saved. In Steam's games that's left to Steam. For a key, have your de
 ```lua
 hl.bind("SUPER + F12", hl.dsp.exec_cmd("pelihalli --screenshot"))
 ```
+
+### Recording
+
+*Record* in the overlay closes it, says so in the corner for a moment and then begins, so neither is in the recording. The button
+shows the time meanwhile, and stops it. It also stops when the game ends. `pelihalli --record` does both without the overlay, for a key:
+
+```lua
+hl.bind("SUPER + F11", hl.dsp.exec_cmd("pelihalli --record"))
+```
+
+Recordings go to `Videos/Pelihalli` and show up on the *Screenshots* page. Settings has the frame rate, the quality, which sound
+to record and the microphone, under *Recording*.
+
+- The whole screen that the game is on is recorded, with anything that's on top of the game, such as notifications.
+- *Only the game* and *All but the music* go by the programs that make a sound when the recording begins, so start the game's
+  sound or the music first. They need PipeWire and `pactl`.
+- The Flatpak of GPU Screen Recorder has to be installed for the whole system on AMD and Intel, and asks for your password
+  when it begins to record.
+
+### Notes
+
+Each game's page has a box for notes, and so has the overlay. They save themselves as Markdown files with the game's name in
+`~/.local/share/pelihalli/notes/`, so other programs can open them too. Copies of a game from different stores share one. With
+a controller, the confirm button opens the on-screen keyboard. A note that you empty is removed.
 
 ### Overlay
 
@@ -719,6 +749,7 @@ All of them are free and are added in Settings.
 | `~/.local/share/pelihalli/library.db` | Library and playtime |
 | `~/.local/share/pelihalli/achievements/` | Achievements of each game |
 | `~/.local/share/pelihalli/retroachievements/` | RetroAchievements' lists of games |
+| `~/.local/share/pelihalli/notes/` | Your notes |
 | `~/.local/share/pelihalli/art/` | Downloaded and chosen artwork |
 | `~/.local/share/pelihalli/prefixes/` | Proton prefixes of Windows games, except those added from another launcher |
 | `~/.local/share/pelihalli/saves/` | Copies of saves, made before syncing |
@@ -835,6 +866,8 @@ src/          C++
   layer       windows on top of a game in full screen
   hotkey      the overlay's key, set in Hyprland while a game has the focus
   media       what's playing, through MPRIS
+  notes       notes for each game, as files
+  recorder    recording with GPU Screen Recorder
   volume      how loud the game and the music are, through pactl
   chime       the sounds for achievements, made by data/sounds/make.py
   gamedisplay resolution, refresh rate and HDR while a game runs

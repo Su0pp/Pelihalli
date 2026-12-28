@@ -84,6 +84,8 @@ QList<Volume::Stream> Volume::parse(const QByteArray &json, const QByteArray &cl
             for (const char *key : { "application.process.id", "pipewire.sec.pid" })
                 if (const qint64 pid = p.value(QLatin1String(key)).toVariant().toLongLong(); pid > 0 && !s.pids.contains(pid))
                     s.pids << pid;
+            if (s.app.isEmpty())
+                s.app = p.value("application.name"_L1).toString();
             if (s.binary.isEmpty())
                 s.binary = p.value("application.process.binary"_L1).toString();
             for (const char *key : { "application.name", "application.process.binary", "pipewire.access.portal.app_id", "node.name" })
@@ -124,27 +126,53 @@ void Volume::look()
         if (!m_setting && !m_settle.isActive() && std::exchange(m_levels[0], percentIn(text)) != m_levels[0])
             emit changed();
     });
-    run(this, { u"--format=json"_s, u"list"_s, u"sink-inputs"_s }, [this](const QByteArray &streams) {
-        run(this, { u"--format=json"_s, u"list"_s, u"clients"_s }, [this, streams](const QByteArray &clients) {
-            if (!m_setting && !m_settle.isActive())
-                sort(parse(streams, clients));
-        });
+    ask([this](const QList<Stream> &streams) {
+        if (!m_setting && !m_settle.isActive())
+            sort(streams);
+    });
+}
+
+void Volume::ask(const std::function<void(const QList<Stream> &)> &done)
+{
+    run(this, { u"--format=json"_s, u"list"_s, u"sink-inputs"_s }, [this, done](const QByteArray &streams) {
+        run(this, { u"--format=json"_s, u"list"_s, u"clients"_s }, [streams, done](const QByteArray &clients) { done(parse(streams, clients)); });
+    });
+}
+
+int Volume::which(const Stream &s, const QList<qint64> &mine, const QPair<qint64, QString> &music) const
+{
+    return ofGame(s, mine) ? 1 : belongs(s, music.first, music.second) ? 2 : 0;
+}
+
+void Volume::names(const std::function<void(const QStringList &, const QStringList &)> &done)
+{
+    if (!works()) {
+        done({}, {});
+        return;
+    }
+    ask([this, done](const QList<Stream> &streams) {
+        const auto music = player ? player() : QPair<qint64, QString>();
+        const QList<qint64> mine = processes ? processes() : QList<qint64>();
+        QStringList found[3];
+        for (const Stream &s : streams)
+            found[which(s, mine, music)] << s.app;
+        done(found[1], found[2]);
     });
 }
 
 void Volume::sort(const QList<Stream> &streams)
 {
-    const auto [pid, name] = player ? player() : QPair<qint64, QString>();
+    const auto music = player ? player() : QPair<qint64, QString>();
     const QList<qint64> mine = processes ? processes() : QList<qint64>();
     int levels[3] = { m_levels[0], -1, -1 };
     m_streams[1].clear();
     m_streams[2].clear();
     for (const Stream &s : streams) {
-        const int which = ofGame(s, mine) ? 1 : belongs(s, pid, name) ? 2 : 0;
-        if (!which)
+        const int whose = which(s, mine, music);
+        if (!whose)
             continue;
-        m_streams[which] << s.index;
-        levels[which] = std::max(levels[which], s.level);
+        m_streams[whose] << s.index;
+        levels[whose] = std::max(levels[whose], s.level);
     }
     if (levels[1] != m_levels[1] || levels[2] != m_levels[2]) {
         m_levels[1] = levels[1];

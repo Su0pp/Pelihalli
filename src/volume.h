@@ -24,6 +24,8 @@ public:
     static bool works();
     bool watching() const { return m_timer.isActive(); }
     void setWatching(bool on);
+    // The names of what the game and the music player make sounds with, asked anew
+    void names(const std::function<void(const QStringList &game, const QStringList &music)> &done);
     int all() const { return m_levels[0]; }
     int game() const { return m_levels[1]; }
     int music() const { return m_levels[2]; }
@@ -38,7 +40,7 @@ public:
     {
         int index = -1, level = 0;
         QList<qint64> pids; // the stream's or its client's; one in a box tells the number it has in there
-        QString binary;
+        QString app, binary;
         QStringList names;
     };
     // Programs that speak PipeWire themselves, as many Linux games do, only say who they are in the clients
@@ -53,6 +55,8 @@ signals:
 private:
     void look();
     void sort(const QList<Stream> &streams);
+    void ask(const std::function<void(const QList<Stream> &)> &done);
+    int which(const Stream &s, const QList<qint64> &mine, const QPair<qint64, QString> &music) const; // as m_levels
     void apply();
     static void run(QObject *owner, const QStringList &arguments, const std::function<void(const QByteArray &)> &done);
     QTimer m_timer, m_settle;

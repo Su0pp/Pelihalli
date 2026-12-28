@@ -261,6 +261,17 @@ Rectangle {
             Text { width: Math.min(page.width - 140, 860); text: page.needs; color: Theme.textDim; wrapMode: Text.Wrap; textFormat: Text.PlainText; font { family: Theme.font; pixelSize: Theme.textSmall } }
         }
         AchievementsCard { visible: page.awards.total > 0; width: Math.min(parent.width, 900); awards: page.awards; onOpened: page.achievements(page.gameId) }
+        Column {
+            width: Math.min(parent.width, 900)
+            spacing: 10
+            Item {
+                width: parent.width
+                height: 32
+                Text { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Notes"); color: Theme.textDim; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
+                IconButton { anchors { right: parent.right; verticalCenter: parent.verticalCenter } visible: noteBox.text.trim() !== ""; size: 32; iconSize: 18; icon: Icons.open; tip: qsTr("Open the file"); onClicked: Library.notes.openFile(page.gameId) }
+            }
+            GameNote { id: noteBox; width: parent.width; gameId: page.gameId; height: Math.min(340, Math.max(text === "" && !editing ? 56 : 96, wanted)) }
+        }
         Text {
             width: Math.min(parent.width, 900)
             visible: page.awards.total === 0 && (page.awards.note ?? "") !== ""

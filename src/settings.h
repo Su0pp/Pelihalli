@@ -43,6 +43,11 @@ class Settings : public QObject
     Q_PROPERTY(bool overlay READ overlay WRITE setOverlay NOTIFY changed)
     Q_PROPERTY(QString overlayKeys READ overlayKeys WRITE setOverlayKeys NOTIFY changed)
     Q_PROPERTY(QString overlayPad READ overlayPad WRITE setOverlayPad NOTIFY changed)
+    // Recordings, see Recorder::Options
+    Q_PROPERTY(int recordFps READ recordFps WRITE setRecordFps NOTIFY changed)
+    Q_PROPERTY(QString recordQuality READ recordQuality WRITE setRecordQuality NOTIFY changed)
+    Q_PROPERTY(QString recordSound READ recordSound WRITE setRecordSound NOTIFY changed)
+    Q_PROPERTY(bool recordMicrophone READ recordMicrophone WRITE setRecordMicrophone NOTIFY changed)
     Q_PROPERTY(bool padCapture READ padCapture WRITE setPadCapture NOTIFY changed)
     Q_PROPERTY(bool couchPictures READ couchPictures WRITE setCouchPictures NOTIFY changed)
     Q_PROPERTY(int couchSaver READ couchSaver WRITE setCouchSaver NOTIFY changed) // minutes, 0 for never
@@ -105,6 +110,14 @@ public:
     void setOverlayKeys(const QString &v) { set("overlayKeys", v); }
     QString overlayPad() const { return get("overlayPad", QStringLiteral("hold")).toString(); }
     void setOverlayPad(const QString &v) { set("overlayPad", v); }
+    int recordFps() const { return get("recordFps", 60).toInt(); }
+    void setRecordFps(int v) { set("recordFps", v); }
+    QString recordQuality() const { return get("recordQuality", QStringLiteral("very_high")).toString(); }
+    void setRecordQuality(const QString &v) { set("recordQuality", v); }
+    QString recordSound() const { return get("recordSound", QStringLiteral("all")).toString(); }
+    void setRecordSound(const QString &v) { set("recordSound", v); }
+    bool recordMicrophone() const { return get("recordMicrophone", false).toBool(); }
+    void setRecordMicrophone(bool v) { set("recordMicrophone", v); }
     bool padCapture() const { return get("padCapture", true).toBool(); }
     void setPadCapture(bool v) { set("padCapture", v); }
     bool couchPictures() const { return get("couchPictures", true).toBool(); }

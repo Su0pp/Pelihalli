@@ -17,7 +17,9 @@
 #include "gamemode.h"
 #include "hotkey.h"
 #include "media.h"
+#include "notes.h"
 #include "online.h"
+#include "recorder.h"
 #include "processes.h"
 #include "importer.h"
 #include "launchers.h"
@@ -173,6 +175,8 @@ class Library : public QObject
     Q_PROPERTY(Media *media READ media CONSTANT)
     Q_PROPERTY(Volume *volume READ volume CONSTANT)
     Q_PROPERTY(Hotkey *hotkey READ hotkey CONSTANT)
+    Q_PROPERTY(Notes *notes READ notes CONSTANT)
+    Q_PROPERTY(Recorder *recorder READ recorder CONSTANT)
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
@@ -220,6 +224,8 @@ public:
     Media *media() { return &m_media; }
     Volume *volume() { return &m_volume; }
     Hotkey *hotkey() { return &m_hotkey; }
+    Notes *notes() { return &m_notes; }
+    Recorder *recorder() { return &m_recorder; }
     // How long a game has been on this time, in seconds
     Q_INVOKABLE int sessionSeconds(const QString &id) const;
     bool isGameProcess(qint64 pid) const;
@@ -399,6 +405,8 @@ private:
     Media m_media;
     Volume m_volume;
     Hotkey m_hotkey;
+    Notes m_notes{ &m_model };
+    Recorder m_recorder;
     QSet<qint64> m_gamePids; // of the games that are on, as of the last look
     void beginDisplay(const Game &game);
     void followDisplay();

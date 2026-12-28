@@ -490,6 +490,42 @@ Flickable {
 
         Card {
             Layout.fillWidth: true
+            title: qsTr("Recording")
+            subtitle: Library.recorder.works ? qsTr("With GPU Screen Recorder, from the overlay or with the command pelihalli --record") : qsTr("Needs GPU Screen Recorder, which isn't installed. The one from Flathub works too.")
+            icon: Icons.record
+            accent: Theme.red
+            lobes: 6; hoverLobes: 8
+
+            SettingRow {
+                id: fpsRow
+                visible: Library.recorder.works
+                title: qsTr("Frames a second")
+                Picker { row: fpsRow; options: [30, 60, 120, 144, 165].map(n => ({ label: String(n), value: n })); current: Settings.recordFps; onPicked: v => Settings.recordFps = v }
+            }
+            SettingRow {
+                id: qualityRow
+                visible: Library.recorder.works
+                title: qsTr("Quality")
+                description: qsTr("Better ones make larger files")
+                Picker { row: qualityRow; options: [{ label: qsTr("Medium"), value: "medium" }, { label: qsTr("High"), value: "high" }, { label: qsTr("Very high"), value: "very_high" }, { label: qsTr("Ultra"), value: "ultra" }]; current: Settings.recordQuality; onPicked: v => Settings.recordQuality = v }
+            }
+            SettingRow {
+                id: soundRow
+                visible: Library.recorder.works
+                title: qsTr("Sound")
+                description: Settings.recordSound === "game" ? qsTr("Everything instead, if the game hasn't made a sound yet when the recording begins") : Settings.recordSound === "others" ? qsTr("Leaves out the player that the overlay shows. Browsers count as players too.") : ""
+                Picker { row: soundRow; options: [{ label: qsTr("Everything"), value: "all" }, { label: qsTr("Only the game"), value: "game" }, { label: qsTr("All but the music"), value: "others" }, { label: qsTr("None"), value: "none" }]; current: Settings.recordSound; onPicked: v => Settings.recordSound = v }
+            }
+            SettingRow {
+                visible: Library.recorder.works
+                title: qsTr("Microphone")
+                description: qsTr("Records your voice along with the rest")
+                Switch { checked: Settings.recordMicrophone; onToggled: Settings.recordMicrophone = !Settings.recordMicrophone }
+            }
+        }
+
+        Card {
+            Layout.fillWidth: true
             title: qsTr("Overlay")
             subtitle: Layer.works ? qsTr("The time, music, volume, achievements and more, on top of the game that's on") : qsTr("Needs a Wayland desktop such as Hyprland, niri, Sway or KDE, and layer-shell-qt when Pelihalli is built")
             icon: Icons.overlay

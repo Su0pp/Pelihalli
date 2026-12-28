@@ -209,8 +209,9 @@ void Captures::look()
         if (!watched.contains(f) && QFileInfo(f).isDir())
             m_watcher.addPath(f);
     QPointer<Captures> me(this);
-    QThreadPool::globalInstance()->start([me, steam = m_steam, account = m_account, where = folders(), played = sessions ? sessions() : QList<Database::Played>()] {
+    QThreadPool::globalInstance()->start([me, steam = m_steam, account = m_account, where = folders(), played = sessions ? sessions() : QList<Database::Played>(), skip = unfinished ? unfinished() : QString()] {
         QList<Item> items = find(steam, account, where);
+        items.removeIf([&](const Item &i) { return i.path == skip; });
         sort(items, played);
         const auto tell = [me](const QList<Item> &list, bool done) {
             QMetaObject::invokeMethod(qApp, [me, list, done] {
@@ -341,7 +342,7 @@ QString Captures::fileName(const QString &game)
 }
 
 // Which monitor has the focus, from the compositor
-static QString focusedMonitor()
+QString Captures::focusedMonitor()
 {
     const auto ask = [](const QString &program, const QStringList &arguments) {
         QProcess p;

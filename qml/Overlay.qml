@@ -2,12 +2,14 @@ import QtQuick
 import QtQuick.Window
 
 // What opens over a game: the time, how long it has been on, the controller's battery, what's playing,
-// how loud it is, its achievements, a screenshot, and closing it.
+// how loud it is, its achievements, notes about it, a screenshot, a recording, and closing it.
 Window {
     id: win
     property string gameId: ""
     property bool open: false     // also while it steps aside for a screenshot
-    property string panel: ""     // "", "achievements" or "close"
+    property string panel: ""     // "", "achievements", "notes" or "close"
+    property alias keyboard: osk  // used by NotePad
+    readonly property var recorder: Library.recorder
     property string note: ""
     readonly property var game: Library.get(gameId, Library.revision)
     readonly property var media: Library.media.now
@@ -19,6 +21,7 @@ Window {
     // Made for a screen of 1080 lines, and then a bit smaller
     readonly property real unit: 0.87 * Math.max(0.8, Math.min(2.4, height / 1080))
     signal closeGame(string id)
+    signal record()
 
     function toggle(id) { if (open) leave(); else enter(id) }
     function enter(id) {
@@ -40,6 +43,8 @@ Window {
         if (atOnce) visible = false // it isn't over the game any more
         Library.media.watching = false
         Library.volume.watching = false
+        Library.notes.flush()
+        osk.close()
         going.start()
     }
     function refresh() { now = new Date(); seconds = Library.sessionSeconds(gameId); Input.lookBattery() }
@@ -49,8 +54,9 @@ Window {
     function show(p) {
         panel = panel === p ? "" : p
         if (panel === "achievements") { list.currentIndex = 0; list.positionViewAtBeginning(); list.forceActiveFocus() }
+        else if (panel === "notes") pad.forceActiveFocus(Qt.TabFocusReason)
         else if (panel === "close") stay.forceActiveFocus(Qt.TabFocusReason)
-        else (p === "close" ? quit : trophies).forceActiveFocus(Qt.TabFocusReason)
+        else (p === "close" ? quit : p === "notes" ? scribble : trophies).forceActiveFocus(Qt.TabFocusReason)
     }
     function clock(s) { const m = Math.floor(s / 60), r = String(Math.floor(s % 60)).padStart(2, "0"); return m < 60 ? m + ":" + r : Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0") + ":" + r }
     function hours(s) { return s < 3600 ? qsTr("%1 min").arg(Math.floor(s / 60)) : qsTr("%1 h %2 min").arg(Math.floor(s / 3600)).arg(Math.floor(s % 3600 / 60)) }
@@ -167,6 +173,17 @@ Window {
             }
         }
 
+        Rectangle {
+            anchors.fill: sheet
+            radius: Theme.radiusXL
+            color: Theme.surface
+            border { width: 1; color: Theme.outline }
+            visible: win.panel === "notes"
+            MouseArea { anchors.fill: parent }
+            Text { id: about; anchors { left: parent.left; top: parent.top; margins: 24 } text: qsTr("Notes"); color: Theme.text; font { family: Theme.font; pixelSize: Theme.textTitle; weight: Font.Medium } }
+            GameNote { id: pad; textSize: 17; gameId: win.gameId; navigable: visible; anchors { left: parent.left; right: parent.right; top: about.bottom; bottom: parent.bottom; margins: 24; topMargin: 16 } }
+        }
+
         Row {
             id: cards
             anchors { horizontalCenter: parent.horizontalCenter; bottom: buttons.top; bottomMargin: 24 }
@@ -189,7 +206,8 @@ Window {
                         scale: 1 / win.unit
                         transformOrigin: Item.TopLeft
                         radius: 18 * win.unit
-                        sourceWidth: width * Screen.devicePixelRatio
+                        sourceWidth: Math.ceil(width * Screen.devicePixelRatio)
+                        sourceHeight: sourceWidth // covers from videos are wide
                         source: win.media.art ?? ""
                     }
                 }
@@ -247,7 +265,7 @@ Window {
                             Text { id: what; anchors.verticalCenter: parent.verticalCenter; width: 92; text: level.modelData.name; color: Theme.textDim; elide: Text.ElideRight; font { family: Theme.font; pixelSize: 15 } }
                             Slider {
                                 anchors { left: what.right; right: much.left; rightMargin: 14; verticalCenter: parent.verticalCenter }
-                                from: 0; to: 100; stepSize: 5
+                                from: 0; to: 100; stepSize: 2
                                 value: Math.min(100, level.value)
                                 accent: level.modelData.color
                                 onMoved: v => win.volume.set(level.modelData.key, v)
@@ -265,6 +283,14 @@ Window {
             spacing: 12
             Button { id: back; kind: "filled"; large: true; icon: Icons.play; text: qsTr("Back to the game"); onClicked: win.leave() }
             Button { id: camera; visible: Library.captures.canTake; large: true; icon: Icons.camera; text: qsTr("Screenshot"); onClicked: win.shoot() }
+            Button {
+                visible: win.recorder.works
+                large: true
+                icon: win.recorder.recording ? Icons.stop : Icons.record
+                text: win.recorder.saving ? qsTr("Saving…") : win.recorder.recording ? qsTr("Stop  %1").arg(win.clock(win.recorder.seconds)) : qsTr("Record")
+                onClicked: if (!win.recorder.saving) win.record()
+            }
+            Button { id: scribble; large: true; icon: Icons.note; text: qsTr("Notes"); onClicked: win.show("notes") }
             Button { id: trophies; visible: win.hasEarned; large: true; icon: Icons.trophy; text: qsTr("%1 of %2").arg(win.earned.done ?? 0).arg(win.earned.total ?? 0); onClicked: win.show("achievements") }
             Button { id: quit; large: true; icon: Icons.power; text: win.game.state === "stopping" ? qsTr("Force it to close") : qsTr("Close the game"); onClicked: win.show("close") }
         }
@@ -297,4 +323,5 @@ Window {
             }
         }
     }
+    OnScreenKeyboard { id: osk; size: win.unit * 1.15 }
 }

@@ -874,13 +874,38 @@ Window {
     readonly property bool overlaid: Layer.works && Settings.overlay && onNow !== ""
     readonly property bool overlayOpen: overlayLoader.item?.open ?? false
     function toggleOverlay() { if (overlayOpen || (overlaid && Library.hotkey.onGame())) overlayLoader.item.toggle(onNow) }
-    onOnNowChanged: if (overlayOpen) overlayLoader.item.leave() // it's over
+    onOnNowChanged: { // it's over
+        if (overlayOpen) overlayLoader.item.leave()
+        if (onNow === "") { noticeLoader.item?.cancel(); Library.recorder.stop() }
+    }
+    function toggleRecording() {
+        const notice = noticeLoader.item
+        if (Library.recorder.recording) Library.recorder.stop()
+        else if (Library.recorder.saving) return
+        else if (notice?.then) notice.cancel() // changed their mind before it began
+        else if (onNow === "") tell(qsTr("There's no game on to record"), "bad")
+        else if (!Library.recorder.works) tell(qsTr("Recording needs GPU Screen Recorder, which isn't installed."), "bad")
+        else if (notice) notice.show(qsTr("Recording"), "live", () => { if (win.onNow !== "") Library.recorder.start() })
+        else Library.recorder.start()
+    }
+    // Where it's seen: in the overlay, over the game or in the window
+    function tell(text, kind) {
+        if (overlayOpen) overlayLoader.item.say(text)
+        else if (noticeLoader.item && !win.active) noticeLoader.item.show(text, kind)
+        else snackbar.show(text, kind === "bad")
+    }
+    Loader { id: noticeLoader; active: Layer.works; sourceComponent: RecordNotice {} }
+    Connections {
+        target: Library.recorder
+        function onSaved(path, seconds) { win.tell(qsTr("Recording saved, %1:%2").arg(Math.floor(seconds / 60)).arg(String(seconds % 60).padStart(2, "0")), "") }
+        function onFailed(text) { win.tell(text, "bad") }
+    }
     Loader {
         id: overlayLoader
         property bool keep: false // until it has faded out
         active: win.overlaid || keep
         onItemChanged: if (item) keep = Qt.binding(() => overlayLoader.item?.visible ?? false)
-        sourceComponent: Overlay { onCloseGame: id => Library.stop(id) }
+        sourceComponent: Overlay { onCloseGame: id => Library.stop(id); onRecord: { if (!Library.recorder.recording) leave(); win.toggleRecording() } }
     }
     Binding { target: Library.hotkey; property: "keys"; value: Settings.overlayKeys }
     Binding { target: Library.hotkey; property: "active"; value: win.overlaid }

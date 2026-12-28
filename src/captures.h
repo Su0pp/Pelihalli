@@ -63,6 +63,8 @@ public:
     };
     static QList<Item> find(const QString &steam, const QString &account, const QStringList &folders);
     static void sort(QList<Item> &items, const QList<Database::Played> &sessions);
+    static QString focusedMonitor(); // by the compositor, "" when it doesn't tell
+    std::function<QString()> unfinished; // a recording that's still being made
     static QString fileName(const QString &game); // allowed on every drive
 
 signals:

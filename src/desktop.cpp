@@ -119,9 +119,11 @@ static bool askRunning(const QString &method)
 
 bool Instance::screenshot() { return askRunning(u"Screenshot"_s); }
 bool Instance::overlay() { return askRunning(u"Overlay"_s); }
+bool Instance::record() { return askRunning(u"Record"_s); }
 
 void Instance::Screenshot() { emit screenshotAsked(); }
 void Instance::Overlay() { emit overlayAsked(); }
+void Instance::Record() { emit recordAsked(); }
 
 void Instance::Show(const QString &activation)
 {

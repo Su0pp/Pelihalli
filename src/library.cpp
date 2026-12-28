@@ -576,6 +576,35 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
         const QList<qint64> own = m_gamePids.values();
         return own + Processes::descendants(own);
     };
+    m_notes.copies = [this](const QString &id) { return m_model.copies(id); };
+    connect(&m_notes, &Notes::failed, this, &Library::failed);
+    m_captures.unfinished = [this] { return m_recorder.file(); };
+    connect(&m_recorder, &Recorder::saved, this, [this] {
+        const QString movies = QFileInfo(Recorder::folder()).path();
+        if (const QStringList all = m_captures.folders(); !all.contains(movies) && !all.contains(Recorder::folder()))
+            m_captures.addFolder(Recorder::folder()); // looks as well
+        else
+            m_captures.look();
+    });
+    m_recorder.monitor = &Captures::focusedMonitor;
+    m_recorder.game = [this] {
+        const Game *g = m_model.find(playing());
+        return g ? g->name : QString();
+    };
+    m_recorder.programs = [this](const auto &done) {
+        // The player is only known while the overlay is open
+        if (m_media.watching()) {
+            m_volume.names(done);
+            return;
+        }
+        m_media.setWatching(true);
+        QTimer::singleShot(400, this, [this, done] {
+            m_volume.names([this, done](const QStringList &game, const QStringList &music) {
+                m_media.setWatching(false);
+                done(game, music);
+            });
+        });
+    };
     m_volume.player = [this] { return QPair(m_media.pid(), m_media.now().value(u"player"_s).toString()); };
     connect(&m_galaxy, &Galaxy::unlocked, this, &Library::achieved);
     connect(&m_galaxy, &Galaxy::message, this, &Library::message);

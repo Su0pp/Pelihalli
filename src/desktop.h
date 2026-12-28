@@ -61,6 +61,7 @@ public:
     // These ask the running one; false when there is none
     static bool screenshot();
     static bool overlay();
+    static bool record();
     bool begin(const QString &game = {}, bool couch = false);
 
 public slots:
@@ -68,6 +69,7 @@ public slots:
     Q_SCRIPTABLE void Couch(const QString &activation);
     Q_SCRIPTABLE void Screenshot();
     Q_SCRIPTABLE void Overlay();
+    Q_SCRIPTABLE void Record();
     Q_SCRIPTABLE void Play(const QString &game, const QString &activation); // by id or name
 
 signals:
@@ -75,5 +77,6 @@ signals:
     void couchAsked();
     void screenshotAsked();
     void overlayAsked();
+    void recordAsked();
     void playAsked(const QString &game);
 };

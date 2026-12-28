@@ -7,6 +7,7 @@ Item {
     property alias source: image.source
     property alias fillMode: image.fillMode
     property real sourceWidth: 720
+    property real sourceHeight: 0 // as well, for one that has to fill a square however wide it is
     property real radius: Theme.radiusLarge
     readonly property bool ready: image.status === Image.Ready
 
@@ -22,7 +23,7 @@ Item {
         anchors.fill: parent
         asynchronous: true
         fillMode: Image.PreserveAspectCrop
-        sourceSize.width: root.sourceWidth
+        sourceSize: root.sourceHeight > 0 ? Qt.size(root.sourceWidth, root.sourceHeight) : Qt.size(root.sourceWidth, -1)
         visible: false
     }
     Rectangle { id: shape; anchors.fill: parent; radius: root.radius; visible: false; layer.enabled: true }

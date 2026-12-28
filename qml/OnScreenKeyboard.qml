@@ -17,9 +17,10 @@ C.Popup {
     parent: T.Overlay.overlay
     x: (parent.width - width) / 2
     y: parent.height - height - 24
-    scale: Theme.zoom
+    property real size: Theme.zoom
+    scale: size
     transformOrigin: C.Popup.Bottom
-    width: Math.min(parent.width / Theme.zoom - 48, 760)
+    width: Math.min(parent.width / size - 48, 760)
     padding: 18
     modal: true
     focus: true
@@ -76,7 +77,7 @@ C.Popup {
             Text {
                 anchors { fill: parent; leftMargin: 16; rightMargin: 16 }
                 verticalAlignment: Text.AlignVCenter
-                readonly property string value: root.field ? root.field.text : ""
+                readonly property string value: root.field ? root.field.line ?? root.field.text : ""
                 text: value === "" ? (root.field ? root.field.placeholder : "") : value + "▏"
                 color: value === "" ? Theme.textFaint : Theme.text
                 elide: Text.ElideLeft
@@ -111,7 +112,8 @@ C.Popup {
                 spacing: keys.gap
                 Key { units: 1.5; icon: Icons.shift; lit: root.shift; onPressed: root.shift = !root.shift }
                 Key { units: 1.5; label: root.symbols ? "abc" : "#+="; onPressed: { root.symbols = !root.symbols; forceActiveFocus() } }
-                Key { units: 4.5; label: qsTr("Space"); onPressed: root.field.insert(" ") }
+                Key { visible: !!root.field?.several; units: 1.5; icon: Icons.newLine; onPressed: root.field.insert("\n") }
+                Key { units: root.field?.several ? 3 : 4.5; label: qsTr("Space"); onPressed: root.field.insert(" ") }
                 Key { units: 1.5; icon: Icons.paste; onPressed: root.field.paste() }
                 Key { units: 2; label: qsTr("Done"); lit: true; onPressed: { root.close(); root.field.accepted() } }
             }
