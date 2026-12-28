@@ -869,11 +869,19 @@ Window {
         }
     }
     OnScreenKeyboard { id: osk }
+    // Achievements that unlock, on top of the game
+    Loader {
+        id: cardLoader
+        active: Layer.works && Settings.achievementCards
+        sourceComponent: AchievementCard {}
+        onItemChanged: Library.showsCards(!!item)
+    }
 
     Connections {
         target: Library
         // The first start has no games until the first scan is done
         function onScanningChanged() { if (Library.ready && !win.settled) { win.settled = true; if (win.inLibrary && !gamePage.shown && Input.device === "mouse") library.focusGrid() } }
+        function onAchieved(what) { cardLoader.item?.show(what) }
         function onMessage(text) { snackbar.show(text) }
         function onFailed(text) { if (!win.visible && !win.aside) win.present(); snackbar.show(text, true) }
     }

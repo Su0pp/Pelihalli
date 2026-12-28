@@ -1,5 +1,6 @@
 #include "library.h"
 #include "calibration.h"
+#include "chime.h"
 #include "secrets.h"
 
 #include <QClipboard>
@@ -570,6 +571,7 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(&m_deals, &Deals::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_deals, [this] { m_deals.setSteam(m_user.id64); });
     m_deals.load();
+    connect(&m_galaxy, &Galaxy::unlocked, this, &Library::achieved);
     connect(&m_galaxy, &Galaxy::message, this, &Library::message);
     connect(&m_galaxy, &Galaxy::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_achievements, [this] { m_achievements.setSteam(m_steam.root, m_user.accountId, m_user.id64, m_steamKey); });
@@ -1874,6 +1876,9 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         emit revisionChanged();
     }
 }
+
+void Library::chime(bool rare) { Chime::play(rare); }
+bool Library::canChime() { return Chime::canPlay(); }
 
 void Library::beginDisplay(const Game &g)
 {

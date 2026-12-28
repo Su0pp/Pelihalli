@@ -20,6 +20,7 @@ Flickable {
     signal signIn(string store)
 
     function reset() { contentY = 0 }
+    readonly property bool canChime: Library.canChime()
     function toDeals() { Nav.first(dealsCard); contentY = Math.max(0, Math.min(contentHeight - height, dealsCard.mapToItem(contentItem, 0, 0).y - 24)) }
     function toEnd() { contentY = Math.max(0, contentHeight - height) } // to what can't be focused down there
 
@@ -90,12 +91,42 @@ Flickable {
             SettingRow {
                 visible: Library.stores.accounts.gog?.state === "in" && Settings.gogAchievements
                 title: qsTr("Show them as they unlock")
-                description: qsTr("As a notification over the game, also when others are held back.")
+                description: Layer.works && Settings.achievementCards ? qsTr("As a card that comes in from the left, on top of the game") : qsTr("As a notification over the game, also when others are held back.")
                 Row {
                     spacing: 8
-                    Button { kind: "text"; text: qsTr("Try it"); visible: Settings.achievementPopups; onClicked: Library.samplePopup() }
+                    Button { kind: "text"; text: qsTr("Try it"); visible: Settings.achievementPopups; onClicked: Library.sampleAchievement(false) }
+                    Button { kind: "text"; text: qsTr("A rare one"); visible: Settings.achievementPopups; onClicked: Library.sampleAchievement(true) }
                     Switch { anchors.verticalCenter: parent.verticalCenter; checked: Settings.achievementPopups; onToggled: Settings.achievementPopups = !Settings.achievementPopups }
                 }
+            }
+            SettingRow {
+                id: cardRow
+                visible: Layer.works && Library.stores.accounts.gog?.state === "in" && Settings.gogAchievements && Settings.achievementPopups
+                title: qsTr("How they look")
+                Picker {
+                    row: cardRow
+                    options: [{ label: qsTr("Card, top left"), value: "top" }, { label: qsTr("Card, left in the middle"), value: "middle" }, { label: qsTr("Card, bottom left"), value: "bottom" }, { label: qsTr("Notification"), value: "" }]
+                    current: Settings.achievementCards ? Settings.achievementPlace : ""
+                    onPicked: v => { Settings.achievementCards = v !== ""; if (v !== "") Settings.achievementPlace = v }
+                }
+            }
+            SettingRow {
+                visible: Library.stores.accounts.gog?.state === "in" && Settings.gogAchievements && Settings.achievementPopups
+                title: qsTr("Sound")
+                description: !page.canChime ? qsTr("Needs pw-play (PipeWire) or paplay (PulseAudio), which isn't installed.")
+                    : Settings.achievementSoundFile !== "" ? Settings.achievementSoundFile : qsTr("A short chime, and a longer one for rare achievements")
+                Row {
+                    spacing: 8
+                    Button { kind: "text"; text: qsTr("Own file…"); visible: page.canChime && Settings.achievementSound && Settings.achievementSoundFile === ""; onClicked: page.picker.pick(qsTr("A sound for achievements"), ["flac", "wav", "ogg", "oga", "mp3", "opus"], "", p => Settings.achievementSoundFile = p) }
+                    Button { kind: "text"; text: qsTr("Pelihalli's own"); visible: page.canChime && Settings.achievementSound && Settings.achievementSoundFile !== ""; onClicked: Settings.achievementSoundFile = "" }
+                    Switch { anchors.verticalCenter: parent.verticalCenter; enabled: page.canChime; checked: Settings.achievementSound && page.canChime; onToggled: Settings.achievementSound = !Settings.achievementSound }
+                }
+            }
+            SettingRow {
+                visible: page.canChime && Library.stores.accounts.gog?.state === "in" && Settings.gogAchievements && Settings.achievementPopups && Settings.achievementSound
+                title: qsTr("Its volume")
+                description: qsTr("%1 %").arg(Settings.achievementVolume)
+                Slider { from: 0; to: 100; stepSize: 10; value: Settings.achievementVolume; accent: Theme.purple; onMoved: v => Settings.achievementVolume = v }
             }
         }
         StoreCard {

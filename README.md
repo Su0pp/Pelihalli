@@ -58,7 +58,7 @@ controller, a keyboard or a mouse.
 
 **Achievements**
 - Steam, Epic Games, GOG and RPCS3's trophies, and RetroAchievements for other consoles
-- Achievements unlock in the Windows versions of GOG games, and show up over the game as they do
+- Achievements unlock in the Windows versions of GOG games, and slide in over the game as they do, with a golden edge for rare ones
 - What you have and what's left, when you earned it, and how many players have it
 - Hidden ones stay hidden until you choose them
 - The newest over all games under *Stats*
@@ -152,6 +152,7 @@ controller, a keyboard or a mouse.
 - SDL 3
 - `tar` with xz support, for unpacking Proton
 - `bsdtar` (from libarchive), for unpacking mods and games from itch.io and Humble Bundle. Arch Linux always has it; elsewhere `unzip` does for zip files
+- `layer-shell-qt` 6 (optional), for showing achievements on top of games on Wayland
 - CMake 3.21 or newer and a C++20 compiler
 
 Optional, at run time:
@@ -167,13 +168,14 @@ Optional, at run time:
 | `qt6-imageformats` | WebP covers |
 | `grim`, or `spectacle` on KDE | Taking screenshots |
 | `ffmpeg` | Pictures of recordings |
+| `pw-play` (from `pipewire-audio` on Arch Linux) or `paplay` | The sound for achievements |
 
 ## Building
 
 ### Arch Linux, CachyOS
 
 ```sh
-sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative qt6-svg qt6-imageformats sdl3
+sudo pacman -S --needed base-devel cmake ninja qt6-base qt6-declarative qt6-svg qt6-imageformats layer-shell-qt sdl3
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ./build/pelihalli
@@ -348,8 +350,7 @@ A game's page shows them, refreshed when you open it and after playing.
 
 GOG's games hand their achievements to GOG Galaxy, which there isn't for Linux.
 [Comet](https://github.com/imLinguin/comet) (GPL-3.0) takes its place: Pelihalli starts it beside the Windows
-version of a GOG game and stops it afterwards. What you earn goes to your GOG account, and shows up as a notification over
-the game. It's marked as important, because desktops tend to hold others back during games.
+version of a GOG game and stops it afterwards. What you earn goes to your GOG account, and shows up over the game.
 
 - The first time, Comet is downloaded from its releases and checked against a checksum, and Comet gets GOG's library for
   the games from GOG. Until that's there, the game waits for up to a minute.
@@ -359,7 +360,18 @@ the game. It's marked as important, because desktops tend to hold others back du
 - Not every game with achievements on GOG works. `galaxy.log`, next to the games' logs, says what happened.
 - Only one program can take Galaxy's place at a time. If Heroic is running a GOG game, that's the one.
 
-Both the unlocking and the notification can be switched off in Settings, under *GOG*.
+#### How they show up
+
+A card comes in from the left with the achievement's picture, opens to show its name and description, and goes by itself. One
+that fewer than 10 % of players have gets a golden edge and another sound. Several take turns. The mouse and the
+keyboard stay with the game. Settings has the place, the sound with its volume, and a sound file of your own, under *GOG*.
+
+- The card needs `layer-shell-qt` when Pelihalli is built, and a Wayland desktop that has the layer-shell protocol, such as Hyprland,
+  niri, Sway or KDE. Elsewhere, as on GNOME, it's a notification. That one is marked as important, because desktops tend to
+  hold others back during games. You can also choose it in Settings.
+- Steam, RPCS3 and emulators with RetroAchievements show theirs by themselves, in their own way.
+
+Both the unlocking and what shows up can be switched off in Settings, under *GOG*.
 
 ### Starting games from outside
 
@@ -681,6 +693,7 @@ All of them are free and are added in Settings.
 | `~/.local/share/pelihalli/deals.json` | Your wishlist, and the last free games, prices and bundles |
 | `~/.local/share/pelihalli/humble.json` | Which games are in which of your purchases at Humble Bundle |
 | `.pelihalli-files.json` in a game's folder | What was put there, for games from itch.io and Humble Bundle |
+| `~/.cache/pelihalli/sounds/` | The sounds for achievements |
 | `~/.cache/pelihalli/clips/` | Pictures of recordings |
 | `~/.cache/pelihalli/covers/` | Names of the covers RetroArch has for each console |
 | `~/.cache/pelihalli/save-places.tsv` | Where games keep their saves |
@@ -775,6 +788,8 @@ src/          C++
   proton      Proton versions: finding, downloading, removing
   online      info and artwork: Steam's store, SteamGridDB, IGDB
   stores      Epic Games and GOG, through Legendary and gogdl
+  layer       windows on top of a game in full screen
+  chime       the sounds for achievements, made by data/sounds/make.py
   gamedisplay resolution, refresh rate and HDR while a game runs
   galaxy      achievements in GOG games, through Comet
   direct      itch.io and Humble Bundle: files, unpacking, what to start

@@ -201,7 +201,11 @@ public:
     Shortcuts *shortcuts() { return &m_shortcuts; }
     Stats *stats() { return &m_stats; }
     Achievements *achievements() { return &m_achievements; }
-    Q_INVOKABLE void samplePopup() { m_galaxy.sample(); }
+    // Achievements that unlock are handed to the interface as achieved(), or else they're notifications
+    Q_INVOKABLE void showsCards(bool on) { m_galaxy.setCards(on); }
+    Q_INVOKABLE void sampleAchievement(bool rare) { m_galaxy.sample(rare); }
+    Q_INVOKABLE static void chime(bool rare);
+    Q_INVOKABLE static bool canChime();
     Mods *mods() { return &m_mods; }
     Storage *storage() { return &m_storage; }
     Captures *captures() { return &m_captures; }
@@ -330,6 +334,7 @@ signals:
     void revisionChanged();
     void tellShellChanged();
     void extrasChanged();
+    void achieved(const QVariantMap &what); // see Galaxy::unlocked
     void message(const QString &text);
     void failed(const QString &text);
 

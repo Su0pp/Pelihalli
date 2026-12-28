@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.23.0 LANGUAGES CXX)
+project(pelihalli VERSION 0.24.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +23,7 @@ set(core_sources
     src/extras.h src/extras.cpp
     src/compat.h src/compat.cpp
     src/galaxy.h src/galaxy.cpp
+    src/chime.h src/chime.cpp
     src/captures.h src/captures.cpp
     src/deals.h src/deals.cpp
     src/gamedisplay.h src/gamedisplay.cpp
@@ -52,6 +53,7 @@ qt_add_executable(pelihalli
     src/main.cpp
     ${core_sources}
     src/input.h src/input.cpp
+    src/layer.h src/layer.cpp
     src/filebrowser.h src/filebrowser.cpp
     src/settings.h
     src/artprovider.h
@@ -69,10 +71,25 @@ qt_add_qml_module(pelihalli URI Pelihalli VERSION 1.0 RESOURCE_PREFIX / QML_FILE
 
 # The app icon, built in for the window icon (installed to the icon theme below)
 qt_add_resources(pelihalli "pelihalli_icon" PREFIX "/" FILES data/pelihalli.svg)
+qt_add_resources(pelihalli "pelihalli_sounds" PREFIX "/" FILES data/sounds/unlocked.flac data/sounds/rare.flac)
 
 target_compile_definitions(pelihalli PRIVATE PROJECT_VERSION_STRING="${PROJECT_VERSION}")
 target_link_libraries(pelihalli PRIVATE
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Sql Qt6::Network Qt6::DBus SDL3::SDL3)
+
+# Windows on top of a game in full screen. Without it achievements are notifications.
+find_package(LayerShellQt QUIET)
+find_library(WAYLAND_CLIENT wayland-client)
+if(TARGET LayerShellQt::Interface AND WAYLAND_CLIENT)
+    target_link_libraries(pelihalli PRIVATE LayerShellQt::Interface ${WAYLAND_CLIENT})
+    target_compile_definitions(pelihalli PRIVATE HAVE_LAYER_SHELL)
+    if(LayerShellQt_VERSION VERSION_GREATER_EQUAL 6.6)
+        target_compile_definitions(pelihalli PRIVATE LAYER_SHELL_ACTIVE_SCREEN)
+    endif()
+    message(STATUS "layer-shell-qt ${LayerShellQt_VERSION}: achievements are shown as cards")
+else()
+    message(STATUS "layer-shell-qt not found: achievements are shown as notifications only")
+endif()
 
 include(GNUInstallDirs)
 install(TARGETS pelihalli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

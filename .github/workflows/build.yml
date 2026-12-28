@@ -16,7 +16,7 @@ jobs:
       - name: Install dependencies
         run: |
           pacman -Syu --noconfirm --needed base-devel cmake ninja git dbus \
-            qt6-base qt6-declarative qt6-svg sdl3 python ttf-dejavu
+            qt6-base qt6-declarative qt6-svg layer-shell-qt wayland sdl3 python ttf-dejavu
       # Plain git instead of actions/checkout, which can't fetch from SHA-256 repositories.
       - name: Check out
         shell: bash

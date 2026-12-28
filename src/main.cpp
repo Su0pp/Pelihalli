@@ -85,14 +85,14 @@ int main(int argc, char *argv[])
     });
 
     // For testing: PELIHALLI_KEYS="Down Return wheel:-2 wait:500 shot:/tmp/a.png" presses keys
-    // as a controller would, turns the wheel, saves pictures of the window, and quits at the end.
+    // as a controller would, turns the wheel, has an achievement unlock, saves pictures of the window, and quits at the end.
     const QStringList script = qEnvironmentVariable("PELIHALLI_KEYS").split(u' ', Qt::SkipEmptyParts);
     if (!script.isEmpty()) {
         auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QObject *input = engine.singletonInstance<QObject *>(u"Pelihalli"_s, u"Input"_s);
         win->requestActivate();
         auto *timer = new QTimer(&app);
-        QObject::connect(timer, &QTimer::timeout, &app, [=, i = 0]() mutable {
+        QObject::connect(timer, &QTimer::timeout, &app, [=, from = &engine, i = 0]() mutable {
             if (i >= script.size()) {
                 QCoreApplication::exit();
                 return;
@@ -108,6 +108,8 @@ int main(int argc, char *argv[])
                 QCoreApplication::sendEvent(win, &e);
             } else if (step.startsWith("size:"_L1))
                 win->resize(step.section(u':', 1, 1).toInt(), step.section(u':', 2, 2).toInt());
+            else if (step.startsWith("achieve"_L1)) // or "achieve:rare"
+                from->singletonInstance<Library *>(u"Pelihalli"_s, u"Library"_s)->sampleAchievement(step.endsWith("rare"_L1));
             else if (step.startsWith("shot:"_L1))
                 win->grabWindow().save(step.mid(5));
             else

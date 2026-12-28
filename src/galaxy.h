@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QTcpServer>
 #include <QTimer>
+#include <QVariantMap>
 
 #include <functional>
 
@@ -31,7 +32,10 @@ public:
     void begin(const QString &id, const std::function<void(bool works)> &done);
     // What has to be in a game's Windows folder once, so its library looks for Galaxy at all
     QList<Stores::Step> steps() const;
-    void sample(); // what one looks like
+    void sample(bool rare); // what one looks like
+    // Whether unlocked() is listened to. Otherwise they're notifications.
+    void setCards(bool on) { m_cards = on; }
+    static constexpr double rareBelow = 10; // percent of players
 
     // Public for the tests
     static qint64 runningAs(const QString &program); // its process, 0 when there's none
@@ -41,6 +45,8 @@ public:
 signals:
     void message(const QString &text);
     void failed(const QString &text);
+    // { name, text, game, players, picture, rare }; the picture is a file, or ""
+    void unlocked(const QVariantMap &what);
 
 private:
     using Ready = std::function<void(bool)>;
@@ -51,7 +57,7 @@ private:
     void await(const Ready &done, int left);
     void heard(const QByteArray &body);
     void show(const Game &game, const Achievements::Item &item);
-    void notify(const QString &title, const QString &text, const QString &picture);
+    void tell(const QVariantMap &what);
     void look(); // whether it's still needed
     QString gameOf(const QString &client) const;
     static QString program();
@@ -65,4 +71,5 @@ private:
     QTimer m_watch;
     qint64 m_pid = 0;
     int m_idle = 0;
+    bool m_cards = false;
 };

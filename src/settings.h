@@ -34,6 +34,11 @@ class Settings : public QObject
     Q_PROPERTY(bool closeToTray READ closeToTray WRITE setCloseToTray NOTIFY changed)
     Q_PROPERTY(bool gogAchievements READ gogAchievements WRITE setGogAchievements NOTIFY changed)
     Q_PROPERTY(bool achievementPopups READ achievementPopups WRITE setAchievementPopups NOTIFY changed)
+    Q_PROPERTY(bool achievementCards READ achievementCards WRITE setAchievementCards NOTIFY changed) // else notifications
+    Q_PROPERTY(QString achievementPlace READ achievementPlace WRITE setAchievementPlace NOTIFY changed) // "top", "middle", "bottom"
+    Q_PROPERTY(bool achievementSound READ achievementSound WRITE setAchievementSound NOTIFY changed)
+    Q_PROPERTY(int achievementVolume READ achievementVolume WRITE setAchievementVolume NOTIFY changed) // percent
+    Q_PROPERTY(QString achievementSoundFile READ achievementSoundFile WRITE setAchievementSoundFile NOTIFY changed) // "": Pelihalli's own
     Q_PROPERTY(bool padCapture READ padCapture WRITE setPadCapture NOTIFY changed)
     Q_PROPERTY(bool couchPictures READ couchPictures WRITE setCouchPictures NOTIFY changed)
     Q_PROPERTY(int couchSaver READ couchSaver WRITE setCouchSaver NOTIFY changed) // minutes, 0 for never
@@ -80,6 +85,16 @@ public:
     void setGogAchievements(bool v) { set("gogAchievements", v); }
     bool achievementPopups() const { return get("achievementPopups", true).toBool(); }
     void setAchievementPopups(bool v) { set("achievementPopups", v); }
+    bool achievementCards() const { return get("achievementCards", true).toBool(); }
+    void setAchievementCards(bool v) { set("achievementCards", v); }
+    QString achievementPlace() const { return get("achievementPlace", QStringLiteral("middle")).toString(); }
+    void setAchievementPlace(const QString &v) { set("achievementPlace", v); }
+    bool achievementSound() const { return get("achievementSound", true).toBool(); }
+    void setAchievementSound(bool v) { set("achievementSound", v); }
+    int achievementVolume() const { return qBound(0, get("achievementVolume", 60).toInt(), 100); }
+    void setAchievementVolume(int v) { set("achievementVolume", v); }
+    QString achievementSoundFile() const { return get("achievementSoundFile", QString()).toString(); }
+    void setAchievementSoundFile(const QString &v) { set("achievementSoundFile", v); }
     bool padCapture() const { return get("padCapture", true).toBool(); }
     void setPadCapture(bool v) { set("padCapture", v); }
     bool couchPictures() const { return get("couchPictures", true).toBool(); }

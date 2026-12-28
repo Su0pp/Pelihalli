@@ -1715,6 +1715,38 @@ void TestStores::galaxy()
     QTest::qWait(300);
     QCOMPARE(notices.said.size(), 1);
 
+    // Handed to the interface for a card, once that says it shows them. The user's own sound goes with either.
+    write(home("/bin/pw-play"), "#!/bin/sh\nprintf '%s ' \"$@\" > \"$HOME/played\"\n");
+    QFile::setPermissions(home("/bin/pw-play"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    write(home("/ding.wav"), "x");
+    QSettings().setValue(u"achievementSoundFile"_s, home("/ding.wav"));
+    QSettings().setValue(u"achievementVolume"_s, 40);
+    QSignalSpy cards(&lib, &Library::achieved);
+    lib.showsCards(true);
+    write(config + "/unlock.json"_L1, QByteArray(news).replace("LAMP", "MOON").replace("First Light", "Moonrise").replace("4.26", "34.6"));
+    QTRY_COMPARE(cards.count(), 1);
+    QVariantMap card = cards[0][0].toMap();
+    QCOMPARE(card[u"name"_s].toString(), u"Moonrise"_s);
+    QCOMPARE(card[u"text"_s].toString(), u"Light <one> lamp"_s);
+    QCOMPARE(card[u"players"_s].toString(), u"35% of players have it"_s);
+    QCOMPARE(card[u"game"_s].toString(), u"Lantern Bay"_s);
+    QVERIFY(!card[u"rare"_s].toBool() && QFile::exists(card[u"picture"_s].toString()));
+    lib.sampleAchievement(true);
+    QVERIFY(cards.count() == 2 && cards[1][0].toMap()[u"rare"_s].toBool());
+    QCOMPARE(notices.said.size(), 1);
+    QVERIFY(!QFile::exists(home("/played"))); // the card plays it when it's in view
+    lib.showsCards(false);
+    lib.sampleAchievement(false);
+    QTRY_COMPARE(notices.said.size(), 2);
+    QTRY_COMPARE(read(home("/played")), "--volume=0.40 " + home("/ding.wav").toUtf8() + ' ');
+    QFile::remove(home("/played"));
+    QSettings().setValue(u"achievementSound"_s, false);
+    Library::chime(true);
+    QTest::qWait(300);
+    QVERIFY(!QFile::exists(home("/played")));
+    for (const char *key : { "achievementSoundFile", "achievementVolume", "achievementSound" })
+        QSettings().remove(QLatin1String(key));
+
     // It goes when no game needs it, and next time only the game itself starts
     QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(u"gog:1001"_s), QString(), 15000);
     QTRY_COMPARE_WITH_TIMEOUT(Galaxy::runningAs(comet), 0, 10000);

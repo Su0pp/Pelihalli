@@ -1,4 +1,5 @@
 #include "galaxy.h"
+#include "chime.h"
 #include "library.h"
 
 #include <QCryptographicHash>
@@ -372,30 +373,45 @@ void Galaxy::heard(const QByteArray &body)
 
 void Galaxy::show(const Game &game, const Achievements::Item &item)
 {
-    QString text = item.text;
+    QVariantMap what{ { u"name"_s, item.name }, { u"text"_s, item.text }, { u"game"_s, game.name }, { u"rare"_s, item.rarity > 0 && item.rarity < rareBelow } };
     if (item.rarity > 0 && item.rarity < 100)
-        text += (text.isEmpty() ? QString() : u"\n"_s) + tr("%1% of players have it").arg(QLocale().toString(item.rarity, 'f', item.rarity < 10 ? 1 : 0));
-    const QString title = item.name, body = text.isEmpty() ? game.name : text + u'\n' + game.name;
+        what.insert(u"players"_s, tr("%1% of players have it").arg(QLocale().toString(item.rarity, 'f', item.rarity < 10 ? 1 : 0)));
     if (!item.icon.startsWith("https://"_L1) && qEnvironmentVariableIsEmpty("PELIHALLI_TOOLS")) {
-        notify(title, body, {});
+        tell(what);
         return;
     }
     const QString picture = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/pelihalli/achievements/"_L1
                             + QString::fromLatin1(QCryptographicHash::hash(item.icon.toUtf8(), QCryptographicHash::Sha1).toHex());
     if (QFile::exists(picture)) {
-        notify(title, body, picture);
+        what.insert(u"picture"_s, picture);
+        tell(what);
         return;
     }
-    m_stores->web(QUrl(item.icon), [this, title, body, picture](int status, const QByteArray &data) {
-        notify(title, body, status == 200 && data.size() < 5000000 && store(picture, data, QFile::ReadOwner | QFile::WriteOwner) ? picture : QString());
+    m_stores->web(QUrl(item.icon), [this, what, picture](int status, const QByteArray &data) mutable {
+        if (status == 200 && data.size() < 5000000 && store(picture, data, QFile::ReadOwner | QFile::WriteOwner))
+            what.insert(u"picture"_s, picture);
+        tell(what);
     });
 }
 
-void Galaxy::sample() { notify(tr("First light"), tr("This is how an achievement shows up.") + u'\n' + u"Pelihalli"_s, {}); }
-
-// Marked as important, as many hold everything else back while a game is on. It goes by itself.
-void Galaxy::notify(const QString &title, const QString &text, const QString &picture)
+void Galaxy::sample(bool rare)
 {
+    tell({ { u"name"_s, rare ? tr("Night owl") : tr("First light") }, { u"text"_s, rare ? tr("This is how one shows up that few players have.") : tr("This is how an achievement shows up.") },
+           { u"game"_s, u"Pelihalli"_s }, { u"rare"_s, rare }, { u"players"_s, rare ? tr("%1% of players have it").arg(QLocale().toString(2.4, 'f', 1)) : QString() } });
+}
+
+// As a notification it's marked as important, as many desktops hold everything else back while a
+// game is on. It goes by itself.
+void Galaxy::tell(const QVariantMap &what)
+{
+    if (m_cards) {
+        emit unlocked(what);
+        return;
+    }
+    QStringList lines{ what.value(u"text"_s).toString(), what.value(u"players"_s).toString(), what.value(u"game"_s).toString() };
+    lines.removeAll(QString());
+    const QString title = what.value(u"name"_s).toString(), text = lines.join(u'\n'), picture = what.value(u"picture"_s).toString();
+    Chime::play(what.value(u"rare"_s).toBool());
     QDBusMessage m = QDBusMessage::createMethodCall(u"org.freedesktop.Notifications"_s, u"/org/freedesktop/Notifications"_s, u"org.freedesktop.Notifications"_s, u"Notify"_s);
     QVariantMap hints{ { u"urgency"_s, QVariant::fromValue(uchar(2)) }, { u"transient"_s, true }, { u"desktop-entry"_s, u"pelihalli"_s }, { u"category"_s, u"game.achievement"_s } };
     if (!picture.isEmpty())
