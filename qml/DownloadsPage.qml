@@ -127,18 +127,18 @@ Flickable {
             readonly property color accent: Theme.nameColor(page.game.name ?? "")
             color: Qt.tint(Theme.surface, Theme.tint(accent, 0.10))
 
-            Image {
+            Picture {
                 id: hero
                 anchors.fill: parent
-                source: page.game.hero ? Theme.art(page.game.hero, Theme.radiusXL * Screen.devicePixelRatio * Theme.zoom) : ""
-                sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio * Theme.zoom), Math.round(height * Screen.devicePixelRatio * Theme.zoom))
+                path: page.game.hero ?? ""
+                corner: Theme.radiusXL
+                dots: Screen.devicePixelRatio * Theme.zoom
                 fillMode: Image.PreserveAspectCrop
-                asynchronous: true
             }
             Rectangle { // the numbers are on the right, the picture shows on the left
                 anchors.fill: parent
                 radius: parent.radius
-                visible: hero.status === Image.Ready
+                visible: hero.ready
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
                     GradientStop { position: 0; color: Theme.tint(Theme.surface, 0.25) }
@@ -150,7 +150,7 @@ Flickable {
             Rectangle { // and the bar at the bottom
                 anchors.fill: parent
                 radius: parent.radius
-                visible: hero.status === Image.Ready
+                visible: hero.ready
                 gradient: Gradient {
                     GradientStop { position: 0.35; color: Theme.tint(Theme.surface, 0) }
                     GradientStop { position: 0.72; color: Theme.tint(Theme.surface, 0.92) }

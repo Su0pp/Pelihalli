@@ -1,5 +1,7 @@
 #pragma once
 
+#include "recorder.h"
+
 #include <QObject>
 #include <QQmlEngine>
 #include <QSettings>
@@ -46,8 +48,10 @@ class Settings : public QObject
     // Recordings, see Recorder::Options
     Q_PROPERTY(int recordFps READ recordFps WRITE setRecordFps NOTIFY changed)
     Q_PROPERTY(QString recordQuality READ recordQuality WRITE setRecordQuality NOTIFY changed)
-    Q_PROPERTY(QString recordSound READ recordSound WRITE setRecordSound NOTIFY changed)
-    Q_PROPERTY(bool recordMicrophone READ recordMicrophone WRITE setRecordMicrophone NOTIFY changed)
+    Q_PROPERTY(QStringList recordSounds READ recordSounds WRITE setRecordSounds NOTIFY changed)
+    Q_PROPERTY(bool recordTracks READ recordTracks WRITE setRecordTracks NOTIFY changed)
+    Q_PROPERTY(bool replay READ replay WRITE setReplay NOTIFY changed)
+    Q_PROPERTY(int replayLength READ replayLength WRITE setReplayLength NOTIFY changed) // seconds
     Q_PROPERTY(bool padCapture READ padCapture WRITE setPadCapture NOTIFY changed)
     Q_PROPERTY(bool couchPictures READ couchPictures WRITE setCouchPictures NOTIFY changed)
     Q_PROPERTY(int couchSaver READ couchSaver WRITE setCouchSaver NOTIFY changed) // minutes, 0 for never
@@ -114,10 +118,14 @@ public:
     void setRecordFps(int v) { set("recordFps", v); }
     QString recordQuality() const { return get("recordQuality", QStringLiteral("very_high")).toString(); }
     void setRecordQuality(const QString &v) { set("recordQuality", v); }
-    QString recordSound() const { return get("recordSound", QStringLiteral("all")).toString(); }
-    void setRecordSound(const QString &v) { set("recordSound", v); }
-    bool recordMicrophone() const { return get("recordMicrophone", false).toBool(); }
-    void setRecordMicrophone(bool v) { set("recordMicrophone", v); }
+    QStringList recordSounds() const { return Recorder::sounds(); }
+    void setRecordSounds(const QStringList &v) { set("recordSounds", v); }
+    bool recordTracks() const { return get("recordTracks", false).toBool(); }
+    void setRecordTracks(bool v) { set("recordTracks", v); }
+    bool replay() const { return get("replay", false).toBool(); }
+    void setReplay(bool v) { set("replay", v); }
+    int replayLength() const { return get("replayLength", 30).toInt(); }
+    void setReplayLength(int v) { set("replayLength", v); }
     bool padCapture() const { return get("padCapture", true).toBool(); }
     void setPadCapture(bool v) { set("padCapture", v); }
     bool couchPictures() const { return get("couchPictures", true).toBool(); }

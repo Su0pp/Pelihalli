@@ -26,6 +26,7 @@ public:
     static bool works();
     bool active() const { return m_active; }
     void setActive(bool on);
+    bool held() const { return m_held; }
     void setHeld(bool on);
     QString keys() const { return m_keys; }
     void setKeys(const QString &keys);

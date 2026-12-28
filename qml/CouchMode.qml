@@ -112,7 +112,7 @@ FocusScope {
         // After staying on a game for a while, its screenshots take turns: the user's own, then the store's
         property var turns: []
         property int turn: 0
-        function put(source) { const next = second ? one : two; next.source = source; second = !second }
+        function put(source) { const next = second ? one : two; next.address = source; second = !second }
         onWantedChanged: { turns = []; change.restart(); linger.restart() }
         Timer {
             id: linger
@@ -138,17 +138,15 @@ FocusScope {
             interval: 220
             onTriggered: backdrop.put(Theme.art(backdrop.wanted, 0))
         }
-        component Art: Image {
-            property bool shown
+        component Art: Picture {
+            property bool front
             anchors.fill: parent
-            asynchronous: true
             fillMode: Image.PreserveAspectCrop
-            sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio))
-            opacity: shown && status === Image.Ready ? 1 : 0
+            opacity: front && ready ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.slow } }
         }
-        Art { id: one; shown: !backdrop.second }
-        Art { id: two; shown: backdrop.second }
+        Art { id: one; front: !backdrop.second }
+        Art { id: two; front: backdrop.second }
         // Clear on a game's own page, quieter behind the shelves
         Rectangle { anchors.fill: parent; color: Theme.bg; opacity: details.shown ? 0 : 0.35; Behavior on opacity { NumberAnimation { duration: Theme.medium } } }
         Rectangle {
@@ -466,7 +464,8 @@ FocusScope {
                     horizontalAlignment: Image.AlignLeft
                     verticalAlignment: Image.AlignBottom
                     source: details.shown ? Theme.file(details.game.logo) : ""
-                    sourceSize.width: 380 * Theme.zoom * Screen.devicePixelRatio
+                    sourceSize.width: 760 * Screen.devicePixelRatio // the same at every size, so it isn't loaded again
+                    mipmap: true
                     asynchronous: true
                 }
                 Text {
@@ -655,12 +654,11 @@ FocusScope {
         MouseArea { anchors.fill: parent; hoverEnabled: true; onClicked: curtain.lift(); onWheel: {} }
 
         Rectangle { anchors.fill: parent; color: Theme.bg }
-        Image {
+        Picture {
             id: art
             anchors.fill: parent
-            source: curtain.visible ? Theme.art(curtain.game.hero, 0) : ""
-            sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio))
-            opacity: status === Image.Ready ? 0.45 : 0
+            path: curtain.visible ? curtain.game.hero ?? "" : ""
+            opacity: ready ? 0.45 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.slow } }
         }
         Rectangle {
@@ -682,7 +680,8 @@ FocusScope {
                 visible: status === Image.Ready
                 fillMode: Image.PreserveAspectFit
                 source: curtain.visible ? Theme.file(curtain.game.logo) : ""
-                sourceSize.width: 460 * Theme.zoom * Screen.devicePixelRatio
+                sourceSize.width: 920 * Screen.devicePixelRatio
+                mipmap: true
                 asynchronous: true
             }
             Text {

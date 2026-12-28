@@ -579,13 +579,20 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     m_notes.copies = [this](const QString &id) { return m_model.copies(id); };
     connect(&m_notes, &Notes::failed, this, &Library::failed);
     m_captures.unfinished = [this] { return m_recorder.file(); };
-    connect(&m_recorder, &Recorder::saved, this, [this] {
+    const auto show = [this] {
         const QString movies = QFileInfo(Recorder::folder()).path();
         if (const QStringList all = m_captures.folders(); !all.contains(movies) && !all.contains(Recorder::folder()))
             m_captures.addFolder(Recorder::folder()); // looks as well
         else
             m_captures.look();
-    });
+    };
+    connect(&m_recorder, &Recorder::saved, this, show);
+    connect(&m_recorder, &Recorder::replaySaved, this, show);
+    m_recorder.onGame = [this] { return m_hotkey.onGame(); };
+    if (const QString was = QDir::homePath() + "/Pelihalli"_L1; Recorder::bringHome(was, Recorder::folder()) && m_captures.folders().contains(was)) {
+        m_captures.removeFolder(was);
+        show();
+    }
     m_recorder.monitor = &Captures::focusedMonitor;
     m_recorder.game = [this] {
         const Game *g = m_model.find(playing());
@@ -593,15 +600,21 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     };
     m_recorder.programs = [this](const auto &done) {
         // The player is only known while the overlay is open
+        const auto known = [this, done](const QStringList &game, const QStringList &music) {
+            // A player that's silent now may play later
+            const QString player = m_media.now().value(u"player"_s).toString();
+            done(game, music.isEmpty() && !player.isEmpty() ? QStringList{ player } : music);
+        };
         if (m_media.watching()) {
-            m_volume.names(done);
+            m_volume.names(known);
             return;
         }
         m_media.setWatching(true);
-        QTimer::singleShot(400, this, [this, done] {
-            m_volume.names([this, done](const QStringList &game, const QStringList &music) {
-                m_media.setWatching(false);
-                done(game, music);
+        QTimer::singleShot(400, this, [this, known] {
+            m_volume.names([this, known](const QStringList &game, const QStringList &music) {
+                known(game, music);
+                if (!m_hotkey.held()) // the overlay may have opened meanwhile, and needs it
+                    m_media.setWatching(false);
             });
         });
     };

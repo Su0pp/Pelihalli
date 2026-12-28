@@ -45,6 +45,8 @@ class Input : public QObject
     Q_PROPERTY(QString overlayButton MEMBER m_overlayButton NOTIFY alertChanged)
     // Gets the keys whatever has the focus: a window over a game only has it when there's a keyboard
     Q_PROPERTY(QWindow *window READ window WRITE setWindow NOTIFY alertChanged)
+    // Holding the capture button is something else than pressing it, which then counts once it's let go
+    Q_PROPERTY(bool holdCapture MEMBER m_holdCapture NOTIFY alertChanged)
     // Keeps the controllers from everybody else, such as the game behind the overlay
     Q_PROPERTY(bool alone MEMBER m_alone WRITE setAlone NOTIFY alertChanged)
     // Percent, -1 when it isn't known or there's no controller; see lookBattery()
@@ -119,6 +121,7 @@ signals:
     void alertChanged();
     void overlayAsked();
     void batteryChanged();
+    void replayAsked();  // the capture button was held
     void captureAsked(); // the capture or share button
     void used();         // anything was pressed or moved
     void padChanged();
@@ -136,7 +139,8 @@ private:
     bool resting() const; // nothing is pressed
     QString m_overlayButton;
     bool m_alone = false, m_grabbed = false, m_backAsked = false, m_startDown = false, m_charging = false;
-    qint64 m_backDown = 0, m_aloneSince = 0;
+    bool m_holdCapture = false;
+    qint64 m_captureDown = 0, m_backDown = 0, m_aloneSince = 0;
     int m_battery = -1;
     QList<std::pair<int, bool>> m_devices; // the devices that are kept → whether they're our own to close
     void poll();

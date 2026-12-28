@@ -70,7 +70,7 @@ Rectangle {
         // Without a hero picture: the game's colour and a big shape
         Rectangle {
             anchors.fill: parent
-            visible: hero.status !== Image.Ready
+            visible: !hero.ready
             readonly property color accent: Theme.nameColor(page.game.name ?? "")
             color: Qt.tint(Theme.bg, Theme.tint(accent, 0.14))
             clip: true
@@ -81,12 +81,11 @@ Rectangle {
                 lobesA: 9; depthA: 0.08
             }
         }
-        Image {
+        Picture {
             id: hero
             anchors.fill: parent
-            source: page.shown ? Theme.art(page.game.hero, 0) : ""
-            sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio))
-            opacity: status === Image.Ready ? 1 : 0
+            path: page.shown ? page.game.hero ?? "" : ""
+            opacity: ready ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.medium } }
         }
         Rectangle {

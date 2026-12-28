@@ -51,9 +51,10 @@ Window {
     // The capture button, for games Steam doesn't do it for
     function takeScreenshot() { Library.captures.take() }
     readonly property string onNow: Library.playing(Library.revision)
-    Binding { target: Input; property: "alert"; value: win.onNow !== "" && (Settings.padCapture || win.overlaid) }
+    Binding { target: Input; property: "alert"; value: win.onNow !== "" && (Settings.padCapture || win.overlaid || Settings.replay) }
     Connections {
         target: Input
+        function onReplayAsked() { win.saveReplay() }
         function onCaptureAsked() { if (win.onNow !== "" && Settings.padCapture && Library.get(win.onNow).source !== "steam") win.takeScreenshot() }
     }
     Connections { target: Library.captures; function onTaken() { Input.rumble() } }
@@ -878,6 +879,14 @@ Window {
         if (overlayOpen) overlayLoader.item.leave()
         if (onNow === "") { noticeLoader.item?.cancel(); Library.recorder.stop() }
     }
+    function lasting(s) { return s < 60 ? qsTr("%1 seconds").arg(s) : s === 60 ? qsTr("minute") : qsTr("%1 minutes").arg(s / 60) }
+    function saveReplay() {
+        if (Library.recorder.replaying) Library.recorder.saveReplay()
+        else tell(!Settings.replay ? qsTr("Instant replay is off. Settings has it, under Overlay and recording.") : onNow === "" ? qsTr("There's no game on") : qsTr("The instant replay hasn't begun yet"), "bad")
+    }
+    Binding { target: Library.recorder; property: "replayWanted"; value: Settings.replay && win.onNow !== "" }
+    Binding { target: Input; property: "holdCapture"; value: Library.recorder.replaying }
+    Connections { target: Settings; function onChanged() { Library.recorder.follow() } }
     function toggleRecording() {
         const notice = noticeLoader.item
         if (Library.recorder.recording) Library.recorder.stop()
@@ -898,6 +907,7 @@ Window {
     Connections {
         target: Library.recorder
         function onSaved(path, seconds) { win.tell(qsTr("Recording saved, %1:%2").arg(Math.floor(seconds / 60)).arg(String(seconds % 60).padStart(2, "0")), "") }
+        function onReplaySaved(path, seconds) { Input.rumble(); win.tell(qsTr("Saved the last %1").arg(win.lasting(seconds)), "") }
         function onFailed(text) { win.tell(text, "bad") }
     }
     Loader {
@@ -905,7 +915,7 @@ Window {
         property bool keep: false // until it has faded out
         active: win.overlaid || keep
         onItemChanged: if (item) keep = Qt.binding(() => overlayLoader.item?.visible ?? false)
-        sourceComponent: Overlay { onCloseGame: id => Library.stop(id); onRecord: { if (!Library.recorder.recording) leave(); win.toggleRecording() } }
+        sourceComponent: Overlay { onCloseGame: id => Library.stop(id); onRecord: { if (!Library.recorder.recording) leave(); win.toggleRecording() } onReplay: win.saveReplay() }
     }
     Binding { target: Library.hotkey; property: "keys"; value: Settings.overlayKeys }
     Binding { target: Library.hotkey; property: "active"; value: win.overlaid }

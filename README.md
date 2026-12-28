@@ -66,7 +66,8 @@ controller, a keyboard or a mouse.
 
 **Notes and recordings**
 - Notes for each game, on its page and in the overlay, kept as Markdown files
-- Recordings with GPU Screen Recorder, with all sound, only the game's or all but the music, and a microphone
+- Recordings with GPU Screen Recorder, and an instant replay that saves the last 15 seconds to 10 minutes
+- A choice of what's heard in them: the game, music, other programs and the microphone, also as separate tracks
 
 **Achievements**
 - Steam, Epic Games, GOG and RPCS3's trophies, and RetroAchievements for other consoles
@@ -293,12 +294,24 @@ shows the time meanwhile, and stops it. It also stops when the game ends. `pelih
 hl.bind("SUPER + F11", hl.dsp.exec_cmd("pelihalli --record"))
 ```
 
-Recordings go to `Videos/Pelihalli` and show up on the *Screenshots* page. Settings has the frame rate, the quality, which sound
-to record and the microphone, under *Recording*.
+Recordings go to `Videos/Pelihalli` and show up on the *Screenshots* page. Settings has the frame rate and the quality, under
+*Overlay and recording*. The button with sliders next to *Record* has what's heard in them: the game, music, everything else and
+the microphone. With separate tracks on, the first one still has all of it together, since many players only play that one.
+
+**Instant replay** is off until you switch it on in Settings. It then keeps the last while of every game in memory, 30 seconds unless
+you choose another length. Save it with the button in the overlay, by holding the controller's capture button, or with a key:
+
+```lua
+hl.bind("SUPER + F10", hl.dsp.exec_cmd("pelihalli --replay"))
+```
+
+It records all the time while a game is on, and uses some of the graphics card's video encoder and memory for that. It begins a few
+seconds after the game's window has the focus. A recording can be made at the same time. With the button, the overlay itself is
+at the end of the replay; the others leave it out.
 
 - The whole screen that the game is on is recorded, with anything that's on top of the game, such as notifications.
-- *Only the game* and *All but the music* go by the programs that make a sound when the recording begins, so start the game's
-  sound or the music first. They need PipeWire and `pactl`.
+- Telling the game, the music and other programs apart needs PipeWire and `pactl`. For a recording, it goes by what makes a sound when it
+  begins. A replay waits up to a minute for the game's first sound. If neither is known, everything is heard.
 - The Flatpak of GPU Screen Recorder has to be installed for the whole system on AMD and Intel, and asks for your password
   when it begins to record.
 
@@ -867,7 +880,7 @@ src/          C++
   hotkey      the overlay's key, set in Hyprland while a game has the focus
   media       what's playing, through MPRIS
   notes       notes for each game, as files
-  recorder    recording with GPU Screen Recorder
+  recorder    recording and instant replay with GPU Screen Recorder
   volume      how loud the game and the music are, through pactl
   chime       the sounds for achievements, made by data/sounds/make.py
   gamedisplay resolution, refresh rate and HDR while a game runs

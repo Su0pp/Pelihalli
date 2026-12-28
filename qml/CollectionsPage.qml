@@ -37,11 +37,11 @@ Flickable {
         width: 92; height: 138
         radius: Theme.radiusMedium
         color: Theme.surfaceHighest
-        border { width: picture.status === Image.Ready ? 0 : 1; color: Theme.outline }
+        border { width: picture.ready ? 0 : 1; color: Theme.outline }
         antialiasing: true
         Text {
             anchors { fill: parent; margins: 8 }
-            visible: picture.status !== Image.Ready && !!cover.entry
+            visible: !picture.ready && !!cover.entry
             text: cover.entry ? cover.entry.name : ""
             color: Theme.nameColor(text)
             horizontalAlignment: Text.AlignHCenter
@@ -50,12 +50,12 @@ Flickable {
             elide: Text.ElideRight
             font { family: Theme.font; pixelSize: Theme.textSmall; weight: Font.Medium }
         }
-        Image {
+        Picture {
             id: picture
             anchors.fill: parent
-            source: cover.entry && cover.entry.cover ? Theme.art(cover.entry.cover, Theme.radiusMedium * Screen.devicePixelRatio * Theme.zoom) : ""
-            sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio * Theme.zoom), Math.round(height * Screen.devicePixelRatio * Theme.zoom))
-            asynchronous: true
+            path: cover.entry?.cover ?? ""
+            corner: Theme.radiusMedium
+            dots: Screen.devicePixelRatio * Theme.zoom
             smooth: true
             antialiasing: true
         }

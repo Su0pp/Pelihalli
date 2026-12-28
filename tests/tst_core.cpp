@@ -3879,23 +3879,33 @@ void TestCore::recorder()
 {
     Recorder::Options o;
     o.monitor = u"DP-1"_s;
-    const auto sound = [&](const QString &how, bool mic, const QStringList &games, const QStringList &music) {
-        o.sound = how;
-        o.microphone = mic;
-        const QStringList a = Recorder::arguments(o, games, music, u"/x.mp4"_s);
-        const qsizetype at = a.indexOf(u"-a"_s);
-        return at < 0 ? QString() : a.at(at + 1);
+    const QString game = u"game"_s, music = u"music"_s, others = u"others"_s, mic = u"microphone"_s;
+    const QStringList tide{ u"Tide"_s, u"Tide"_s, u"a|b"_s }, kaiku{ u"Kaiku"_s };
+    const auto sound = [&](const QStringList &which, const QStringList &games, const QStringList &tunes) {
+        o.sounds = which;
+        return Recorder::audio(o, games, tunes).join(u" + "_s);
     };
-    QCOMPARE(sound(u"all"_s, false, {}, {}), u"default_output"_s);
-    QCOMPARE(sound(u"all"_s, true, {}, {}), u"default_output|default_input"_s);
-    QCOMPARE(sound(u"game"_s, true, { u"Tide"_s, u"Tide"_s, u"a|b"_s }, {}), u"app:Tide|default_input"_s);
-    QCOMPARE(sound(u"game"_s, false, {}, {}), u"default_output"_s);
-    QCOMPARE(sound(u"others"_s, false, { u"Tide"_s }, { u"Kaiku"_s, u"Zen"_s }), u"app-inverse:Kaiku"_s);
-    QCOMPARE(sound(u"none"_s, false, {}, {}), QString());
-    QCOMPARE(sound(u"none"_s, true, {}, {}), u"default_input"_s);
+    QCOMPARE(sound({ game, music, others }, tide, kaiku), u"default_output"_s);
+    QCOMPARE(sound({ game, music, others, mic }, {}, {}), u"default_output|default_input"_s);
+    QCOMPARE(sound({ game, mic }, tide, kaiku), u"app:Tide|default_input"_s);
+    QCOMPARE(sound({ game }, {}, kaiku), u"default_output"_s);
+    QCOMPARE(sound({ game, music }, tide, kaiku), u"app:Tide|app:Kaiku"_s);
+    QCOMPARE(sound({ game, others }, tide, kaiku), u"app-inverse:Kaiku"_s);
+    QCOMPARE(sound({ others }, tide, kaiku), u"app-inverse:Tide|app-inverse:Kaiku"_s);
+    QCOMPARE(sound({}, tide, kaiku), QString());
+    QCOMPARE(sound({ mic }, tide, kaiku), u"default_input"_s);
+    o.tracks = true;
+    QCOMPARE(sound({ mic }, tide, kaiku), u"default_input"_s);
+    QCOMPARE(sound({ game, music, others, mic }, tide, kaiku), u"default_output|default_input + app:Tide + app:Kaiku + app-inverse:Tide|app-inverse:Kaiku + default_input"_s);
+    QCOMPARE(sound({ game, mic }, {}, {}), u"default_output|default_input + default_input"_s);
+    o.tracks = false;
     const QStringList a = Recorder::arguments(o, {}, {}, u"/x.mp4"_s);
     QCOMPARE(a.mid(0, 6), (QStringList{ u"-w"_s, u"DP-1"_s, u"-f"_s, u"60"_s, u"-q"_s, u"very_high"_s }));
     QCOMPARE(a.last(), u"/x.mp4"_s);
+    QVERIFY(!a.contains(u"-r"_s));
+    o.replay = 45;
+    const QStringList kept = Recorder::arguments(o, {}, {}, u"/dir"_s);
+    QCOMPARE(kept.mid(kept.indexOf(u"-c"_s)), (QStringList{ u"-c"_s, u"mp4"_s, u"-r"_s, u"45"_s, u"-o"_s, u"/dir"_s }));
     QCOMPARE(Recorder::reason("gsr info: hello\ngsr error: no: such monitor\nError: later\nbye\n"), u"no: such monitor"_s);
     QCOMPARE(Recorder::reason("one\ntwo\n\n"), u"two"_s);
 
@@ -3941,6 +3951,42 @@ void TestCore::recorder()
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(f.readAll(), QByteArray("start\nend\n"));
     }
+    // The last while: saved twice, then with another length, then over
+    script(u"bin/gpu-screen-recorder"_s, "echo \"$@\" >> \"$HOME/said\"\nfor f; do :; done\nn=0\ntrap 'n=$((n+1)); echo clip$n > \"$f/Replay_$n.mp4\"' USR1\ntrap 'exit 0' INT\nwhile :; do sleep 0.1; done\n");
+    {
+        Recorder r;
+        bool focused = false;
+        r.game = [] { return u"Tide"_s; };
+        r.onGame = [&] { return focused; };
+        QSignalSpy saved(&r, &Recorder::replaySaved), failed(&r, &Recorder::failed);
+        r.setReplayWanted(true);
+        QTest::qWait(3300);
+        QVERIFY(!r.replaying()); // the game doesn't have the focus
+        focused = true;
+        QTRY_VERIFY(r.replaying());
+        QCOMPARE(r.replayLength(), 30);
+        QTest::qWait(500);
+        for (int i = 1; i <= 2; ++i) {
+            r.saveReplay();
+            QVERIFY(r.savingReplay());
+            QTRY_COMPARE(saved.count(), i);
+            QFile f(saved.last().first().toString());
+            QVERIFY(f.open(QIODevice::ReadOnly) && f.fileName().contains("/Pelihalli/Tide 20"_L1));
+            QCOMPARE(f.readAll(), "clip" + QByteArray::number(i) + "\n");
+            QTest::qWait(1100); // the names go by the second
+        }
+        QSettings().setValue(u"replayLength"_s, 60);
+        r.follow();
+        QTRY_VERIFY(!r.replaying());
+        QTRY_VERIFY(r.replaying() && r.replayLength() == 60);
+        r.follow();
+        QVERIFY(r.replaying()); // nothing changed
+        r.setReplayWanted(false);
+        QTRY_VERIFY(!r.replaying());
+        QTest::qWait(300);
+        QVERIFY(failed.isEmpty());
+        QSettings().remove(u"replayLength"_s);
+    }
     // One that gives up
     script(u"bin/gpu-screen-recorder"_s, "echo 'gsr error: no monitor'\nexit 1\n");
     Recorder r;
@@ -3948,6 +3994,31 @@ void TestCore::recorder()
     r.start();
     QTRY_COMPARE(failed.count(), 1);
     QVERIFY(failed.first().first().toString().endsWith("no monitor"_L1));
+    {
+        Recorder w;
+        QSignalSpy gone(&w, &Recorder::failed);
+        w.setReplayWanted(true);
+        QTRY_COMPARE(gone.count(), 1);
+        QTest::qWait(3300);
+        QCOMPARE(gone.count(), 1); // said once, and not tried again
+    }
+
+    // What went to the home folder before
+    QDir().mkpath(dir.filePath(u"old"_s));
+    for (const char *n : { "Tide 2026-12-28 20-45-07.mp4", "holiday.mp4" }) {
+        QFile f(dir.filePath(u"old/"_s + QLatin1String(n)));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+    }
+    QCOMPARE(Recorder::bringHome(dir.filePath(u"old"_s), dir.filePath(u"new"_s)), 1);
+    QVERIFY(QFile::exists(dir.filePath(u"new/Tide 2026-12-28 20-45-07.mp4"_s)) && QFile::exists(dir.filePath(u"old/holiday.mp4"_s)));
+    QCOMPARE(Recorder::bringHome(dir.filePath(u"old"_s), dir.filePath(u"new"_s)), 0);
+    {
+        QFile f(dir.filePath(u"user-dirs.dirs"_s));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("XDG_VIDEOS_DIR=\"$HOME/\"\nXDG_PICTURES_DIR=\"$HOME/Kuvat\"\n");
+    }
+    QCOMPARE(Captures::userFolder(QStandardPaths::MoviesLocation), dir.filePath(u"Videos"_s));
+    QCOMPARE(Captures::userFolder(QStandardPaths::PicturesLocation), dir.filePath(u"Kuvat"_s));
     qputenv("PATH", path);
     home.isNull() ? qunsetenv("HOME") : qputenv("HOME", home);
     config.isNull() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", config);

@@ -2,12 +2,8 @@ import QtQuick
 import QtQuick.Layouts
 
 // Preferences: Steam and the other stores, colours, the library, and controllers.
-Flickable {
+Item {
     id: page
-    contentHeight: col.implicitHeight + Theme.edge + 72
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
-    WheelScroll { flickable: page }
 
     signal setUpPad()
     signal findInstalled()
@@ -19,27 +15,82 @@ Flickable {
     signal listGames(string source)
     signal signIn(string store)
 
-    function reset() { contentY = 0 }
+    property string tab: "steam"
+    readonly property bool wide: width >= 860
+    readonly property var tabs: [{ key: "steam", name: qsTr("Steam"), icon: Icons.steam }, { key: "stores", name: qsTr("Other stores"), icon: Icons.deals }, { key: "emulators", name: qsTr("Emulators"), icon: Icons.controller },
+        { key: "info", name: qsTr("Info and artwork"), icon: Icons.image }, { key: "deals", name: qsTr("Deals"), icon: Icons.gift }, { key: "look", name: qsTr("Look and library"), icon: Icons.palette },
+        { key: "playing", name: qsTr("Playing and saves"), icon: Icons.play }, { key: "overlay", name: qsTr("Overlay and recording"), icon: Icons.overlay }, { key: "controller", name: qsTr("Controller"), icon: Icons.tune }]
+    onTabChanged: body.contentY = 0
+    function reset() { body.contentY = 0 }
     readonly property bool canChime: Library.canChime()
-    function toDeals() { Nav.first(dealsCard); contentY = Math.max(0, Math.min(contentHeight - height, dealsCard.mapToItem(contentItem, 0, 0).y - 24)) }
-    function toEnd() { contentY = Math.max(0, contentHeight - height) } // to what can't be focused down there
+    function toDeals() { tab = "deals"; Qt.callLater(() => Nav.first(dealsCard)) }
+    function toEnd() { body.contentY = Math.max(0, body.contentHeight - body.height) } // to what can't be focused down there
+
+    Text {
+        id: heading
+        x: 6
+        y: Theme.edge + 6
+        text: qsTr("Settings")
+        color: Theme.text
+        font { family: Theme.font; pixelSize: Theme.textHeadline; weight: Font.Medium }
+    }
+    // Beside the page, or above it when there isn't room
+    Flow {
+        id: list
+        x: 6
+        anchors { top: heading.bottom; topMargin: 16 }
+        width: page.wide ? 224 : page.width - Theme.edge - 6
+        spacing: page.wide ? 4 : 8
+        Repeater {
+            model: page.tabs
+            Rectangle {
+                id: choice
+                required property var modelData
+                readonly property bool current: page.tab === modelData.key
+                property bool navigable: true
+                activeFocusOnTab: true
+                function choose() { page.tab = modelData.key }
+                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) choose() }
+                Keys.onEnterPressed: choose()
+                Keys.onSpacePressed: choose()
+                width: page.wide ? list.width : line.width + 28
+                height: page.wide ? 44 : 38
+                radius: current ? Theme.radiusMedium : height / 2
+                color: current ? Theme.primaryContainer : page.wide ? "transparent" : Theme.surfaceHigh
+                Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.springFast } }
+                Behavior on color { ColorAnimation { duration: Theme.fast } }
+                FocusRing { target: choice }
+                Rectangle { anchors.fill: parent; radius: parent.radius; color: Theme.text; opacity: over.pressed ? 0.12 : over.containsMouse && !choice.current ? 0.06 : 0 }
+                Row {
+                    id: line
+                    x: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 10
+                    Icon { anchors.verticalCenter: parent.verticalCenter; path: choice.modelData.icon; size: 20; color: choice.current ? Theme.primaryContainerText : Theme.textMuted }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: choice.modelData.name; color: choice.current ? Theme.primaryContainerText : Theme.textDim; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
+                }
+                MouseArea { id: over; anchors.fill: parent; hoverEnabled: Input.device === "mouse"; cursorShape: Qt.PointingHandCursor; onClicked: choice.choose() }
+            }
+        }
+    }
+
+    Flickable {
+        id: body
+        anchors { left: page.wide ? list.right : parent.left; leftMargin: page.wide ? 24 : 0; right: parent.right; bottom: parent.bottom; top: page.wide ? parent.top : list.bottom; topMargin: page.wide ? 0 : 12 }
+        contentHeight: col.implicitHeight + Theme.edge + 72
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        WheelScroll { flickable: body }
 
     ColumnLayout {
         id: col
         x: 6
-        y: 6
-        width: Math.min(page.width - Theme.edge - 6, 980)
+        y: page.wide ? Theme.edge + 6 : 6
+        width: Math.min(body.width - Theme.edge - 6, 980)
         spacing: Theme.pad
 
-        Text {
-            Layout.topMargin: Theme.edge
-            Layout.bottomMargin: 4
-            text: qsTr("Settings")
-            color: Theme.text
-            font { family: Theme.font; pixelSize: Theme.textHeadline; weight: Font.Medium }
-        }
-
         Card {
+            visible: page.tab === "steam"
             Layout.fillWidth: true
             title: qsTr("Steam")
             subtitle: Library.steamFolder === "" ? qsTr("Not found on this computer")
@@ -79,8 +130,11 @@ Flickable {
             }
         }
 
-        StoreCard { store: "epic"; accent: Theme.blue; lobes: 9; hoverLobes: 7; onSignIn: page.signIn(store) }
         StoreCard {
+            visible: page.tab === "stores"
+            store: "epic"; accent: Theme.blue; lobes: 9; hoverLobes: 7; onSignIn: page.signIn(store) }
+        StoreCard {
+            visible: page.tab === "stores"
             store: "gog"; accent: Theme.purple; lobes: 6; hoverLobes: 9; onSignIn: page.signIn(store)
             SettingRow {
                 visible: Library.stores.accounts.gog?.state === "in"
@@ -130,17 +184,20 @@ Flickable {
             }
         }
         StoreCard {
+            visible: page.tab === "stores"
             store: "itch"; accent: Theme.red; lobes: 7; hoverLobes: 9; onSignIn: page.signIn(store)
             about: qsTr("Install, update and play them here. A free game you didn't buy shows up once it's in one of your collections on itch.io.")
             before: qsTr("You make a key for Pelihalli on itch.io and paste it here. Pelihalli never sees your password.")
         }
         StoreCard {
+            visible: page.tab === "stores"
             store: "humble"; accent: Theme.orange; lobes: 8; hoverLobes: 6; onSignIn: page.signIn(store)
             about: qsTr("The DRM-free ones for Linux and Windows. Keys for Steam and other stores are redeemed there, so they aren't listed.")
             before: qsTr("Humble Bundle has no sign-in for other programs, so this uses the one in your browser. It takes a few more steps than the others.")
         }
 
         Card {
+            visible: page.tab === "stores"
             Layout.fillWidth: true
             title: qsTr("Other launchers")
             subtitle: Library.umuFound ? qsTr("Their games run through them, with Proton") : qsTr("They need umu-launcher, which isn't installed")
@@ -160,8 +217,9 @@ Flickable {
             }
         }
 
-        EmulatorsCard { Layout.fillWidth: true; picker: page.picker; onAddFolders: page.addFolders(); onFailed: m => page.failed(m) }
+        EmulatorsCard { visible: page.tab === "emulators"; Layout.fillWidth: true; picker: page.picker; onAddFolders: page.addFolders(); onFailed: m => page.failed(m) }
         Card {
+            visible: page.tab === "info"
             Layout.fillWidth: true
             title: qsTr("Info and artwork")
             subtitle: !Settings.online ? qsTr("Off") : [qsTr("Steam's store"), Library.online.hasGridKey ? "SteamGridDB" : "", Library.online.hasIgdbKeys ? "IGDB" : ""].filter(t => t).join(", ")
@@ -267,6 +325,7 @@ Flickable {
 
         Card {
             id: dealsCard
+            visible: page.tab === "deals"
             Layout.fillWidth: true
             title: qsTr("Deals")
             subtitle: Library.deals.hasKey ? qsTr("Free games, and prices and bundles from GG.deals") : qsTr("Free games. Prices and bundles need a key.")
@@ -318,6 +377,7 @@ Flickable {
         }
 
         Card {
+            visible: page.tab === "look"
             Layout.fillWidth: true
             title: qsTr("Appearance")
             subtitle: ColorScheme.fromWallpaper ? qsTr("Following your wallpaper") : qsTr("Tokyo Night")
@@ -383,6 +443,7 @@ Flickable {
         }
 
         Card {
+            visible: page.tab === "look"
             Layout.fillWidth: true
             title: qsTr("Library")
             subtitle: qsTr("%1 entries, with soundtracks and tools").arg(Library.revision >= 0 ? Library.games.rowCount() : 0)
@@ -413,6 +474,7 @@ Flickable {
         }
 
         Card {
+            visible: page.tab === "playing"
             Layout.fillWidth: true
             title: qsTr("Save backups")
             subtitle: qsTr("For games whose saves aren't kept by Epic's or GOG's cloud")
@@ -443,6 +505,7 @@ Flickable {
         }
 
         Card {
+            visible: page.tab === "overlay"
             Layout.fillWidth: true
             title: qsTr("Screenshots")
             subtitle: qsTr("Pictures and recordings made while a game was on")
@@ -472,6 +535,7 @@ Flickable {
         }
 
         Card {
+            visible: page.tab === "playing"
             Layout.fillWidth: true
             title: qsTr("Playing")
             subtitle: qsTr("For all games but Steam's and the launchers'. A game's launch options can differ.")
@@ -489,6 +553,7 @@ Flickable {
         }
 
         Card {
+            visible: page.tab === "overlay"
             Layout.fillWidth: true
             title: qsTr("Recording")
             subtitle: Library.recorder.works ? qsTr("With GPU Screen Recorder, from the overlay or with the command pelihalli --record") : qsTr("Needs GPU Screen Recorder, which isn't installed. The one from Flathub works too.")
@@ -510,21 +575,25 @@ Flickable {
                 Picker { row: qualityRow; options: [{ label: qsTr("Medium"), value: "medium" }, { label: qsTr("High"), value: "high" }, { label: qsTr("Very high"), value: "very_high" }, { label: qsTr("Ultra"), value: "ultra" }]; current: Settings.recordQuality; onPicked: v => Settings.recordQuality = v }
             }
             SettingRow {
-                id: soundRow
+                id: replayRow
                 visible: Library.recorder.works
-                title: qsTr("Sound")
-                description: Settings.recordSound === "game" ? qsTr("Everything instead, if the game hasn't made a sound yet when the recording begins") : Settings.recordSound === "others" ? qsTr("Leaves out the player that the overlay shows. Browsers count as players too.") : ""
-                Picker { row: soundRow; options: [{ label: qsTr("Everything"), value: "all" }, { label: qsTr("Only the game"), value: "game" }, { label: qsTr("All but the music"), value: "others" }, { label: qsTr("None"), value: "none" }]; current: Settings.recordSound; onPicked: v => Settings.recordSound = v }
+                title: qsTr("Instant replay")
+                description: qsTr("Keeps the last while of a game in memory, for saving it after something happened: from the overlay, with pelihalli --replay, or by holding the controller's capture button. It records all the time for that, which costs some of the graphics card's power.")
+                Switch { checked: Settings.replay; onToggled: Settings.replay = !Settings.replay }
             }
             SettingRow {
-                visible: Library.recorder.works
-                title: qsTr("Microphone")
-                description: qsTr("Records your voice along with the rest")
-                Switch { checked: Settings.recordMicrophone; onToggled: Settings.recordMicrophone = !Settings.recordMicrophone }
+                id: lengthRow
+                visible: Library.recorder.works && Settings.replay
+                title: qsTr("Its length")
+                description: Settings.replayLength > 120 ? qsTr("Long ones take a lot of memory, and more at a better quality") : ""
+                Picker { row: lengthRow; options: [15, 30, 60, 120, 300, 600].map(n => ({ label: n < 60 ? qsTr("%1 seconds").arg(n) : n === 60 ? qsTr("1 minute") : qsTr("%1 minutes").arg(n / 60), value: n })); current: Settings.replayLength; onPicked: v => Settings.replayLength = v }
             }
+            Text { visible: Library.recorder.works; Layout.topMargin: 6; text: qsTr("What's heard in both"); color: Theme.textDim; font { family: Theme.font; pixelSize: Theme.textSmall; weight: Font.Medium } }
+            SoundRows { visible: Library.recorder.works; Layout.fillWidth: true }
         }
 
         Card {
+            visible: page.tab === "overlay"
             Layout.fillWidth: true
             title: qsTr("Overlay")
             subtitle: Layer.works ? qsTr("The time, music, volume, achievements and more, on top of the game that's on") : qsTr("Needs a Wayland desktop such as Hyprland, niri, Sway or KDE, and layer-shell-qt when Pelihalli is built")
@@ -571,6 +640,7 @@ Flickable {
         }
 
         Card {
+            visible: page.tab === "controller"
             Layout.fillWidth: true
             title: qsTr("Controller")
             subtitle: Input.padName !== "" ? Input.padName : Input.unknownPads.length ? qsTr("%1 needs setting up").arg(Input.unknownPads[0]) : qsTr("None connected")
@@ -611,5 +681,6 @@ Flickable {
             color: Theme.textFaint
             font { family: Theme.font; pixelSize: Theme.textSmall }
         }
+    }
     }
 }

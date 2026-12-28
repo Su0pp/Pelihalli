@@ -41,7 +41,7 @@ Item {
         Rectangle {
             id: plain
             anchors.fill: parent
-            visible: picture.status !== Image.Ready
+            visible: !picture.ready
             radius: Theme.radiusLarge
             color: Theme.surfaceHigh
             readonly property color accent: Theme.nameColor(root.gameName)
@@ -65,12 +65,12 @@ Item {
                 font { family: Theme.font; pixelSize: Math.max(14, root.coverWidth / 10); weight: Font.Medium }
             }
         }
-        Image {
+        Picture {
             id: picture
             anchors.fill: parent
-            source: Theme.art(root.cover, Theme.radiusLarge * Screen.devicePixelRatio)
-            sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio), Math.round(height * Screen.devicePixelRatio))
-            opacity: status === Image.Ready ? (root.installed || root.lifted ? 1 : 0.55) : 0
+            path: root.cover
+            corner: Theme.radiusLarge
+            opacity: ready ? (root.installed || root.lifted ? 1 : 0.55) : 0
             Behavior on opacity { NumberAnimation { duration: Theme.medium } }
         }
 

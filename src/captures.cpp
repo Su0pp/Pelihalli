@@ -41,7 +41,7 @@ const QStringList &videos()
     return list;
 }
 
-QString picturesFolder() { return QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + "/Screenshots"_L1; }
+QString picturesFolder() { return Captures::userFolder(QStandardPaths::PicturesLocation) + "/Screenshots"_L1; }
 
 QString asAddress(const QString &path) { return u"image://art/0/"_s + QString::fromLatin1(QUrl::toPercentEncoding(path)); }
 
@@ -68,13 +68,21 @@ Captures::Captures(const GameModel *games, QObject *parent) : QObject(parent), m
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_soon, qOverload<>(&QTimer::start));
 }
 
+QString Captures::userFolder(QStandardPaths::StandardLocation which)
+{
+    const QString said = QDir::cleanPath(QStandardPaths::writableLocation(which));
+    if (!said.isEmpty() && said != QDir::cleanPath(QDir::homePath()))
+        return said;
+    return QDir::homePath() + (which == QStandardPaths::MoviesLocation ? "/Videos"_L1 : "/Pictures"_L1);
+}
+
 QStringList Captures::folders() const
 {
     const QVariant saved = QSettings().value(u"captureFolders"_s);
     if (saved.isValid())
         return saved.toStringList();
     // The usual ones, NewShell's and those of most recorders among them
-    const QString movies = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+    const QString movies = userFolder(QStandardPaths::MoviesLocation);
     return { picturesFolder(), movies + "/Recordings"_L1, movies };
 }
 

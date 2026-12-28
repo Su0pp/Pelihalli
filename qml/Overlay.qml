@@ -7,7 +7,7 @@ Window {
     id: win
     property string gameId: ""
     property bool open: false     // also while it steps aside for a screenshot
-    property string panel: ""     // "", "achievements", "notes" or "close"
+    property string panel: ""     // "", "achievements", "notes", "sound" or "close"
     property alias keyboard: osk  // used by NotePad
     readonly property var recorder: Library.recorder
     property string note: ""
@@ -22,6 +22,7 @@ Window {
     readonly property real unit: 0.87 * Math.max(0.8, Math.min(2.4, height / 1080))
     signal closeGame(string id)
     signal record()
+    signal replay()
 
     function toggle(id) { if (open) leave(); else enter(id) }
     function enter(id) {
@@ -55,8 +56,9 @@ Window {
         panel = panel === p ? "" : p
         if (panel === "achievements") { list.currentIndex = 0; list.positionViewAtBeginning(); list.forceActiveFocus() }
         else if (panel === "notes") pad.forceActiveFocus(Qt.TabFocusReason)
+        else if (panel === "sound") Nav.first(sounds)
         else if (panel === "close") stay.forceActiveFocus(Qt.TabFocusReason)
-        else (p === "close" ? quit : p === "notes" ? scribble : trophies).forceActiveFocus(Qt.TabFocusReason)
+        else (p === "close" ? quit : p === "notes" ? scribble : p === "sound" ? tuner : trophies).forceActiveFocus(Qt.TabFocusReason)
     }
     function clock(s) { const m = Math.floor(s / 60), r = String(Math.floor(s % 60)).padStart(2, "0"); return m < 60 ? m + ":" + r : Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0") + ":" + r }
     function hours(s) { return s < 3600 ? qsTr("%1 min").arg(Math.floor(s / 60)) : qsTr("%1 h %2 min").arg(Math.floor(s / 3600)).arg(Math.floor(s % 3600 / 60)) }
@@ -184,6 +186,19 @@ Window {
             GameNote { id: pad; textSize: 17; gameId: win.gameId; navigable: visible; anchors { left: parent.left; right: parent.right; top: about.bottom; bottom: parent.bottom; margins: 24; topMargin: 16 } }
         }
 
+        Rectangle {
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: cards.top; bottomMargin: 24 }
+            width: 560
+            height: sounds.implicitHeight + 110
+            radius: Theme.radiusXL
+            color: Theme.surface
+            border { width: 1; color: Theme.outline }
+            visible: win.panel === "sound"
+            MouseArea { anchors.fill: parent }
+            Text { id: heard; anchors { left: parent.left; top: parent.top; margins: 24 } text: qsTr("What's heard in recordings"); color: Theme.text; font { family: Theme.font; pixelSize: Theme.textTitle; weight: Font.Medium } }
+            SoundRows { id: sounds; anchors { left: parent.left; right: parent.right; top: heard.bottom; margins: 24; topMargin: 20 } }
+        }
+
         Row {
             id: cards
             anchors { horizontalCenter: parent.horizontalCenter; bottom: buttons.top; bottomMargin: 24 }
@@ -290,6 +305,14 @@ Window {
                 text: win.recorder.saving ? qsTr("Saving…") : win.recorder.recording ? qsTr("Stop  %1").arg(win.clock(win.recorder.seconds)) : qsTr("Record")
                 onClicked: if (!win.recorder.saving) win.record()
             }
+            Button {
+                visible: win.recorder.replaying
+                large: true
+                icon: Icons.replay
+                text: win.recorder.savingReplay ? qsTr("Saving…") : win.recorder.replayLength < 60 ? qsTr("Save last %1 s").arg(win.recorder.replayLength) : qsTr("Save last %1 min").arg(win.recorder.replayLength / 60)
+                onClicked: win.replay()
+            }
+            IconButton { id: tuner; anchors.verticalCenter: parent.verticalCenter; visible: win.recorder.works; size: 48; iconSize: 22; checked: win.panel === "sound"; icon: Icons.tune; tip: qsTr("What's heard in recordings"); onClicked: win.show("sound") }
             Button { id: scribble; large: true; icon: Icons.note; text: qsTr("Notes"); onClicked: win.show("notes") }
             Button { id: trophies; visible: win.hasEarned; large: true; icon: Icons.trophy; text: qsTr("%1 of %2").arg(win.earned.done ?? 0).arg(win.earned.total ?? 0); onClicked: win.show("achievements") }
             Button { id: quit; large: true; icon: Icons.power; text: win.game.state === "stopping" ? qsTr("Force it to close") : qsTr("Close the game"); onClicked: win.show("close") }

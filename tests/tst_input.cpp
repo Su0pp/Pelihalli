@@ -139,6 +139,37 @@ private slots:
         SDL_DetachVirtualJoystick(id);
     }
 
+    // The capture button: pressed, and held when that's something else
+    void holdsCapture()
+    {
+        Input input;
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.name = "Test Pad";
+        const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+        m_stick = SDL_OpenJoystick(id);
+        QTRY_COMPARE(input.padName(), QStringLiteral("Test Pad"));
+        input.setAlert(true);
+        int taken = 0, kept = 0;
+        connect(&input, &Input::captureAsked, this, [&] { ++taken; });
+        connect(&input, &Input::replayAsked, this, [&] { ++kept; });
+        const auto hold = [&](int ms) { button(SDL_GAMEPAD_BUTTON_MISC1, true); QTest::qWait(ms); button(SDL_GAMEPAD_BUTTON_MISC1, false); QTest::qWait(200); };
+        hold(1200);
+        QCOMPARE(taken, 1);
+        QCOMPARE(kept, 0);
+        input.setProperty("holdCapture", true);
+        hold(200);
+        QCOMPARE(taken, 2);
+        hold(1200);
+        QCOMPARE(taken, 2);
+        QCOMPARE(kept, 1);
+        SDL_CloseJoystick(m_stick);
+        SDL_DetachVirtualJoystick(id);
+    }
+
     void readsBattery()
     {
         QTemporaryDir dir;

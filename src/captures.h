@@ -5,6 +5,7 @@
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QObject>
+#include <QStandardPaths>
 #include <QQmlEngine>
 #include <QStringList>
 #include <QTimer>
@@ -63,6 +64,8 @@ public:
     };
     static QList<Item> find(const QString &steam, const QString &account, const QStringList &folders);
     static void sort(QList<Item> &items, const QList<Database::Played> &sessions);
+    // A folder of the user's, such as Videos. The system says it's the home folder when it isn't set up.
+    static QString userFolder(QStandardPaths::StandardLocation which);
     static QString focusedMonitor(); // by the compositor, "" when it doesn't tell
     std::function<QString()> unfinished; // a recording that's still being made
     static QString fileName(const QString &game); // allowed on every drive

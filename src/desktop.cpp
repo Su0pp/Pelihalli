@@ -120,10 +120,12 @@ static bool askRunning(const QString &method)
 bool Instance::screenshot() { return askRunning(u"Screenshot"_s); }
 bool Instance::overlay() { return askRunning(u"Overlay"_s); }
 bool Instance::record() { return askRunning(u"Record"_s); }
+bool Instance::replay() { return askRunning(u"Replay"_s); }
 
 void Instance::Screenshot() { emit screenshotAsked(); }
 void Instance::Overlay() { emit overlayAsked(); }
 void Instance::Record() { emit recordAsked(); }
+void Instance::Replay() { emit replayAsked(); }
 
 void Instance::Show(const QString &activation)
 {

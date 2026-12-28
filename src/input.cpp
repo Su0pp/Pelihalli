@@ -462,8 +462,12 @@ void Input::poll()
                 m_backDown = e.gbutton.down ? now : 0;
                 m_backAsked = target(); // held on after closing the overlay with it
             }
-            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_MISC1 && e.gbutton.down)
-                emit captureAsked();
+            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_MISC1) {
+                if (e.gbutton.down && m_holdCapture)
+                    m_captureDown = now;
+                else if (e.gbutton.down || std::exchange(m_captureDown, 0))
+                    emit captureAsked();
+            }
             if (const int key = keyFor(e.gbutton.button)) {
                 if (!e.gbutton.down)
                     release(key);
@@ -484,6 +488,10 @@ void Input::poll()
         default:
             break;
         }
+    }
+    if (m_captureDown && now - m_captureDown >= holdFor) {
+        m_captureDown = 0;
+        emit replayAsked();
     }
     // Only over a game: Pelihalli's own window has other uses for the button
     if (m_alert && m_backDown && !m_backAsked && !m_overlayButton.isEmpty() && !target()
