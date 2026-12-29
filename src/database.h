@@ -28,6 +28,8 @@ public:
     ~Database();
     // Opens or creates the file; ":memory:" for tests. False with error() set when it can't.
     bool open(const QString &path);
+    static constexpr int newest = 8; // the version of the file
+    bool copyTo(const QString &path); // as it is now, while it stays open
     QString error() const { return m_error; }
 
     QList<Game> games() const;

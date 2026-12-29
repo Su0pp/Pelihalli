@@ -230,6 +230,7 @@ Window {
     Binding { target: ColorScheme; property: "screenName"; value: win.screen ? win.screen.name : "" }
     Component.onCompleted: {
         ColorScheme.refresh()
+        if (Library.archive.restored) snackbar.show(qsTr("Pelihalli is back to how it was %1").arg(Theme.moment(Library.archive.restored)))
         if (firstGame !== "") {
             wasFullscreen = Settings.startFullscreen
             onlyGame = true
@@ -834,6 +835,16 @@ Window {
     BackupsDialog { id: backupsDialog; picker: files }
     YearPicture { id: yearPicture; onSaved: path => snackbar.show(qsTr("Saved as %1").arg(path)); onFailed: snackbar.show(qsTr("The picture couldn't be saved.")) }
     ModsDialog { id: modsDialog; picker: files; onSettings: if (win.couch) couchLoader.item.openPage("settings"); else win.go(8) }
+    Connections {
+        target: Library.archive
+        function onChecked(a) {
+            confirm.icon = Icons.archive
+            confirm.accent = Theme.orange
+            confirm.ask(qsTr("Put this backup back?"), qsTr("It's from %1, made on %2 with Pelihalli %3, and has %4 games and %5 notes. %6 What's here now is replaced, and kept in Pelihalli's folder until the next time.")
+                .arg(Theme.moment(a.made)).arg(a.computer).arg(a.version).arg(a.games).arg(a.notes).arg(a.keys ? qsTr("Sign-ins and keys are in it.") : qsTr("Sign-ins and keys stay as they are.")),
+                qsTr("Put it back"), () => { if (Library.idle()) Library.archive.restore(); else snackbar.show(qsTr("Wait until no game is running and nothing is being downloaded."), true) })
+        }
+    }
     Connections {
         target: Library.saves
         function onQuestionChanged() { if (Library.saves.question.id && !win.visible) win.present() }

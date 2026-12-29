@@ -3147,6 +3147,9 @@ last: 'wrapped
     void recorder();
     void performance();
     void batteries();
+    void specs();
+    void places();
+    void archive();
     void keepsVolume();
 
     void captures()
@@ -4117,6 +4120,275 @@ void TestCore::performance()
     QVERIFY(config({ { u"measure"_s, true }, { u"number"_s, true } }, true).startsWith("read_cfg,no_display=0,gpu_stats=0,cpu_stats=0,frametime=0,frame_timing=0,background_alpha=0,width=8000,table_columns=64,autostart_log=1,"_L1));
     QCOMPARE(config({ { u"fps"_s, 60 } }, true), u"read_cfg,no_display,fps_limit=60"_s);
     QVERIFY(Extras::wrap({ { u"measure"_s, true } }, {}, {}, true).env.isEmpty());
+}
+
+void TestCore::specs()
+{
+    const auto of = [](const QByteArray &json) { return Specs::parse(QJsonDocument::fromJson(json).object()); };
+    const QJsonObject now = of(R"({"pc_requirements":{"minimum":"<strong>Minimum:</strong><br><ul class=\"bb_ul\"><li>Requires a 64-bit processor and operating system<br></li><li><strong>OS *:</strong> Windows 10<br></li><li><strong>Processor:</strong> Intel i5 &amp; up<br>AMD FX<br></li><li><strong>Memory:</strong> 8 GB RAM<br></li><li><strong>Storage:</strong> 50 GB available space<br></li><li><strong>Additional Notes:</strong> SSD</li></ul>",
+        "recommended":"<strong>Recommended:</strong><br><ul class=\"bb_ul\"><li><strong>Memory:</strong> 32 GB RAM<br></li><li><strong>Graphics:</strong> RTX 3080<br></li></ul>"},"linux_requirements":[]})");
+    QCOMPARE(now.keys(), QStringList{ u"windows"_s });
+    const QVariantMap needs = now.value("windows"_L1).toObject().toVariantMap();
+    const QVariantMap pc{ { u"os"_s, u"CachyOS"_s }, { u"memory"_s, 16.0 }, { u"graphics"_s, u"NVIDIA Quadro M1200"_s }, { u"vram"_s, 4.0 }, { u"free"_s, 40e9 } };
+    QHash<QString, QVariantMap> rows;
+    QStringList order;
+    for (const QVariant &v : Specs::table(needs, pc, false)) {
+        rows.insert(v.toMap()[u"label"_s].toString(), v.toMap());
+        order << v.toMap()[u"label"_s].toString();
+    }
+    QCOMPARE(order, (QStringList{ u"System"_s, u"Processor"_s, u"Memory"_s, u"Storage"_s, u"Graphics"_s, u"Notes"_s }));
+    QCOMPARE(rows[u"System"_s][u"minimum"_s].toString(), u"Windows 10"_s);
+    QCOMPARE(rows[u"System"_s][u"own"_s].toString(), u"CachyOS"_s);
+    QCOMPARE(rows[u"Processor"_s][u"minimum"_s].toString(), u"Intel i5 & up\nAMD FX"_s);
+    QCOMPARE(rows[u"Memory"_s][u"state"_s].toString(), u"minimum"_s);
+    QCOMPARE(rows[u"Storage"_s][u"state"_s].toString(), u"short"_s);
+    QCOMPARE(rows[u"Graphics"_s][u"recommended"_s].toString(), u"RTX 3080"_s);
+    QCOMPARE(rows[u"Graphics"_s][u"state"_s].toString(), QString());
+    for (const QVariant &v : Specs::table(needs, pc, true))
+        if (v.toMap()[u"label"_s] == u"Storage"_s)
+            QCOMPARE(v.toMap()[u"state"_s].toString(), u"enough"_s);
+
+    // How they were written in 1998
+    const QJsonObject old = of(R"({"pc_requirements":{"minimum":"\r\n\t\t\t<p><strong>Minimum:</strong> 500 mhz processor, 96mb ram<br /></p>\r\n\t\t\t<p><strong>Recommended:</strong> 800 mhz processor<br /></p>\r\n\t\t\t"},"linux_requirements":{"minimum":"Minimum: OS X"}})").value("windows"_L1).toObject();
+    QCOMPARE(old.value("minimum"_L1).toArray(), (QJsonArray{ QJsonArray{ QString(), u"500 mhz processor, 96mb ram"_s } }));
+    QCOMPARE(old.value("recommended"_L1).toArray(), (QJsonArray{ QJsonArray{ QString(), u"800 mhz processor"_s } }));
+    QVERIFY(of(R"({"pc_requirements":[]})").isEmpty() && of("{}").isEmpty());
+
+    // A laptop with two graphics chips
+    QTemporaryDir dir;
+    const auto put = [&](const QString &name, const QByteArray &data) { write(dir.filePath(name), data); };
+    put(u"etc/os-release"_s, "NAME=x\nPRETTY_NAME=\"CachyOS\"\n");
+    put(u"proc/cpuinfo"_s, "processor\t: 0\nmodel name\t: Intel(R) Core(TM) i7-7820HQ CPU @ 2.90GHz\n");
+    put(u"proc/meminfo"_s, "MemTotal:       49101616 kB\n");
+    put(u"usr/share/hwdata/pci.ids"_s, "# list\n1002  AMD\n\t13b6  Wrong\n10de  NVIDIA Corporation\n\t13b6  GM107GLM [Quadro M1200 Mobile]\n\t\t1028 07b0  Precision\n8086  Intel Corporation\n\t591b  HD Graphics 630\n");
+    put(u"sys/class/drm/card0/device/vendor"_s, "0x8086\n");
+    put(u"sys/class/drm/card0/device/device"_s, "0x591b\n");
+    QCOMPARE(Specs::hardware(dir.path())[u"graphics"_s].toString(), u"Intel HD Graphics 630"_s);
+    put(u"sys/class/drm/card1/device/vendor"_s, "0x10de\n");
+    put(u"sys/class/drm/card1/device/device"_s, "0x13b6\n");
+    const QVariantMap h = Specs::hardware(dir.path());
+    QCOMPARE(h[u"graphics"_s].toString(), u"NVIDIA Quadro M1200 Mobile"_s);
+    QCOMPARE(h[u"processor"_s].toString(), u"Intel Core i7-7820HQ @ 2.90GHz"_s);
+    QCOMPARE(h[u"memory"_s].toDouble(), 47.0);
+    QCOMPARE(h[u"os"_s].toString(), u"CachyOS"_s);
+}
+
+// Which launchers the games on the wishlist are for, and what games in the library need
+void TestCore::places()
+{
+    const auto parsed = Online::parsePlaces(R"([{"id":1,"name":"Starfall","slug":"starfall","external_games":[{"id":3,"uid":"55","external_game_source":1},{"id":4,"uid":"x","external_game_source":26},{"id":5,"uid":"9","external_game_source":11}],
+        "websites":[{"id":1,"url":"https://www.ea.com/games/starfall"},{"id":2,"url":"https://notgog.com/x"},{"id":3,"url":"https://www.gog.com/game/starfall"}]}])");
+    QCOMPARE(parsed.size(), 1);
+    QCOMPARE(parsed[0].steam, QStringList{ u"55"_s });
+    QCOMPARE(parsed[0].stores, (QStringList{ u"steam"_s, u"epic"_s, u"gog"_s, u"ea"_s }));
+
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QByteArrayList asked;
+    connect(&server, &QTcpServer::newConnection, &server, [&] {
+        QTcpSocket *s = server.nextPendingConnection();
+        auto got = std::make_shared<QByteArray>();
+        connect(s, &QTcpSocket::readyRead, s, [&, s, got] {
+            *got += s->readAll();
+            const qsizetype head = got->indexOf("\r\n\r\n");
+            static const QRegularExpression length(u"content-length: (\\d+)"_s, QRegularExpression::CaseInsensitiveOption);
+            if (head < 0 || got->size() - head - 4 < length.match(QString::fromLatin1(got->left(head))).captured(1).toLongLong())
+                return;
+            const QByteArray path = got->split(' ').value(1), body = got->mid(head + 4);
+            asked << path + " | " + body;
+            QByteArray out = "{}";
+            if (path.startsWith("/store/api/storesearch"))
+                out = path.contains("Tide") ? R"({"items":[{"type":"app","name":"Tide Letters 2","id":7},{"type":"app","name":"Tide Letters","id":8}]})" : R"({"items":[]})";
+            else if (path.startsWith("/store/api/appdetails"))
+                out = R"({"620":{"success":true,"data":{"name":"Portal 2","pc_requirements":{"minimum":"<li><strong>Memory:</strong> 2 GB RAM</li>"}}}})";
+            else if (path.startsWith("/twitch"))
+                out = R"({"access_token":"tok","expires_in":5000})";
+            else if (path == "/igdb/games")
+                out = R"([{"id":1,"name":"Tide Letters","slug":"tide-letters-x","external_games":[{"uid":"z","external_game_source":26}]},{"id":2,"name":"Portal 2","external_games":[{"uid":"620","external_game_source":1}],"websites":[{"url":"https://www.gog.com/x"}]}])";
+            s->write("HTTP/1.1 200 X\r\nConnection: close\r\nContent-Length: " + QByteArray::number(out.size()) + "\r\n\r\n" + out);
+            s->disconnectFromHost();
+        });
+    });
+    const auto times = [&](const char *what) { return std::count_if(asked.begin(), asked.end(), [&](const QByteArray &a) { return a.contains(what); }); };
+    const QString file = m_home.path() + "/.local/share/pelihalli/deals.json"_L1;
+    QFile::remove(file);
+    const auto back = qScopeGuard([&] { qputenv("PELIHALLI_ONLINE_API", "http://127.0.0.1:1"); Secrets::write(u"igdb-keys"_s, {}); QFile::remove(file); });
+    qputenv("PELIHALLI_ONLINE_API", "http://127.0.0.1:" + QByteArray::number(server.serverPort()));
+    Secrets::write(u"igdb-keys"_s, {});
+    Database db;
+    QVERIFY(db.open(u":memory:"_s));
+    GameModel games;
+    Game portal;
+    portal.id = u"steam:620"_s; portal.source = u"steam"_s; portal.sourceId = u"620"_s; portal.name = u"Portal 2"_s;
+    games.put(portal);
+    // Info from before there were any requirements in it
+    QVERIFY(db.saveInfo({ portal.id, {}, R"({"name":"Portal 2","description":"Cake.","compared":true})", QDateTime::currentSecsSinceEpoch(), false }));
+    Online online(&db, &games);
+    online.load();
+    online.open(portal.id);
+    const auto memory = [&] { return online.info(portal.id)[u"needs"_s].toMap()[u"windows"_s].toMap()[u"minimum"_s].toList().value(0).toList().value(1).toString(); };
+    QTRY_COMPARE_WITH_TIMEOUT(memory(), u"2 GB RAM"_s, 10000);
+    QCOMPARE(online.info(portal.id)[u"description"_s].toString(), u"Cake."_s);
+    QVERIFY(db.infos()[0].json.contains("2 GB RAM"));
+    online.open(portal.id);
+    QTest::qWait(100);
+    QCOMPARE(times("appdetails"), 1);
+
+    Deals d(&games, &online);
+    d.load();
+    const auto on = [&](const QString &key) {
+        for (const QVariant &v : d.wishes(u"name"_s))
+            if (v.toMap()[u"key"_s] == key)
+                return v.toMap()[u"on"_s].toStringList();
+        return QStringList{ u"gone"_s };
+    };
+    // Without IGDB's keys Steam's store is all there is to ask
+    QVERIFY(d.add(u"steam:620"_s, u"Portal 2"_s) && d.add(u"gg:tide-letters"_s, u"Tide Letters"_s) && d.add(u"gg:elsewhere"_s, u"Elsewhere"_s));
+    QCOMPARE(on(u"steam:620"_s), QStringList{ u"steam"_s });
+    QTRY_COMPARE_WITH_TIMEOUT(on(u"gg:tide-letters"_s), QStringList{ u"steam"_s }, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(times("storesearch"), 2, 10000);
+    QCOMPARE(on(u"gg:elsewhere"_s), QStringList());
+    online.setIgdbKeys(u"id"_s, u"good"_s);
+    QTRY_COMPARE_WITH_TIMEOUT(on(u"steam:620"_s), (QStringList{ u"steam"_s, u"gog"_s }), 10000);
+    QCOMPARE(on(u"gg:tide-letters"_s), QStringList{ u"epic"_s });
+    QVERIFY(asked.last().contains("external_games.uid = (\"620\")") && asked.last().contains("name = ("));
+    QTest::qWait(300);
+    QCOMPARE(times("external_game_source,"), 1);
+    QCOMPARE(times("storesearch"), 2);
+}
+
+void TestCore::archive()
+{
+    const QString home = m_home.path(), config = home + "/.config/pelihalli/"_L1, data = home + "/.local/share/pelihalli/"_L1, out = home + "/kept"_L1;
+    QDir().mkpath(out);
+    const auto contents = [](const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+    QDir(data + "art/x"_L1).removeRecursively();
+    write(data + "art/x/cover-chosen-1.png"_L1, "mine");
+    write(data + "art/x/cover-found-1.png"_L1, "theirs");
+    write(data + "notes/Tide.md"_L1, "a note");
+    write(config + "steam-api-key"_L1, "secret");
+    write(config + "pelihalli.conf"_L1, "[General]\narchiveTest=before\n");
+
+    const QString lib = data + "library.db"_L1;
+    for (const char *end : { "", "-wal", "-shm" })
+        QFile::remove(lib + QLatin1String(end));
+    Archive a;
+    QSignalSpy failed(&a, &Archive::failed), message(&a, &Archive::message), checked(&a, &Archive::checked);
+    {
+        Database db;
+        QVERIFY(db.open(lib));
+        Game g;
+        g.id = u"own:x"_s; g.source = u"own"_s; g.name = u"Tide"_s; g.kind = u"game"_s; g.playtime = 77; g.path = home + "/tide.sh"_L1;
+        g.chosenCover = data + "art/x/cover-chosen-1.png"_L1;
+        g.foundCover = data + "art/x/cover-found-1.png"_L1;
+        QVERIFY(db.save(g));
+        a.collect = [&](const QString &to) { return db.copyTo(to); };
+        a.make(out, false);
+        QTRY_COMPARE(message.count(), 1);
+        a.make(out, true); // the same day
+        QTRY_COMPARE(message.count(), 2);
+    }
+    const QStringList files = QDir(out).entryList(QDir::Files, QDir::Name);
+    QCOMPARE(files.size(), 2);
+    const QString plain = out + "/pelihalli-"_L1 + QDate::currentDate().toString(Qt::ISODate) + ".tar.gz"_L1, full = QString(plain).replace(".tar"_L1, "-2.tar"_L1);
+    QCOMPARE(QFile::permissions(full) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+    QProcess tar;
+    tar.start(u"tar"_s, { u"-tzf"_s, plain });
+    QVERIFY(tar.waitForFinished());
+    const QByteArray list = tar.readAllStandardOutput();
+    QVERIFY(list.contains("notes/Tide.md") && list.contains("cover-chosen") && !list.contains("cover-found") && !list.contains("steam-api-key"));
+    QVERIFY(QDir(data).entryList({ u"backup-*"_s }, QDir::Dirs).isEmpty());
+
+    // Something else, and one with a link in it, which could lead anywhere
+    write(home + "/bad.tar.gz"_L1, "no");
+    a.check(home + "/bad.tar.gz"_L1);
+    QTRY_COMPARE(failed.count(), 1);
+    QVERIFY(!QFile::exists(data + "restore"_L1));
+    {
+        QTemporaryDir t;
+        QCOMPARE(QProcess::execute(u"tar"_s, { u"-xzf"_s, plain, u"-C"_s, t.path() }), 0);
+        QVERIFY(QFile::link(u"Tide.md"_s, t.path() + "/data/notes/Link.md"_L1));
+        QCOMPARE(QProcess::execute(u"tar"_s, { u"-czf"_s, home + "/link.tar.gz"_L1, u"-C"_s, t.path(), u"."_s }), 0);
+    }
+    a.check(home + "/link.tar.gz"_L1);
+    QTRY_COMPARE(failed.count(), 2);
+
+    // Life goes on, and then it's put back
+    const auto change = [&] {
+        write(config + "pelihalli.conf"_L1, "[General]\narchiveTest=after\n");
+        write(data + "notes/Tide.md"_L1, "changed");
+        write(data + "notes/New.md"_L1, "new");
+        write(config + "steam-api-key"_L1, "newer");
+        QFile::remove(data + "art/x/cover-chosen-1.png"_L1);
+        Database db;
+        QVERIFY(db.open(lib));
+        Game g = db.games().value(0);
+        g.playtime = 99;
+        QVERIFY(db.save(g));
+    };
+    change();
+    a.check(plain);
+    QTRY_COMPARE(checked.count(), 1);
+    QCOMPARE(checked[0][0].toMap()[u"games"_s].toInt(), 1);
+    QCOMPARE(checked[0][0].toMap()[u"notes"_s].toInt(), 1);
+    QVERIFY(!checked[0][0].toMap()[u"keys"_s].toBool());
+    QVERIFY(!Archive::apply()); // not wanted after all
+    QVERIFY(!QFile::exists(data + "restore"_L1));
+    QCOMPARE(contents(data + "notes/Tide.md"_L1), "changed");
+    const auto agree = [&](const QString &file) {
+        const auto before = checked.count();
+        a.check(file);
+        QTRY_COMPARE(checked.count(), before + 1);
+        write(data + "restore/go"_L1, "");
+    };
+    agree(plain);
+    QVERIFY(Archive::apply());
+    QVERIFY(Archive::restored() > 0 && !QFile::exists(data + "restore"_L1));
+    QCOMPARE(contents(data + "notes/Tide.md"_L1), "a note");
+    QVERIFY(!QFile::exists(data + "notes/New.md"_L1) && QFile::exists(data + "before-restore/data/notes/New.md"_L1));
+    QCOMPARE(contents(config + "steam-api-key"_L1), "newer"); // wasn't in it
+    QCOMPARE(contents(data + "art/x/cover-chosen-1.png"_L1), "mine");
+    QVERIFY(contents(config + "pelihalli.conf"_L1).contains("archiveTest=before"));
+    {
+        Database db;
+        QVERIFY(db.open(lib));
+        QCOMPARE(db.games().value(0).playtime, 77);
+    }
+
+    // On a computer with another user name, with the keys
+    change();
+    agree(full);
+    {
+        QFile f(data + "restore/about.json"_L1);
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        const QByteArray text = f.readAll().replace(home.toUtf8(), "/home/else");
+        f.resize(0);
+        f.seek(0);
+        f.write(text);
+        f.close();
+        QSqlDatabase db = QSqlDatabase::addDatabase(u"QSQLITE"_s, u"t"_s);
+        db.setDatabaseName(data + "restore/data/library.db"_L1);
+        QVERIFY(db.open());
+        QSqlQuery q(db);
+        QVERIFY(q.exec(u"UPDATE games SET path='/home/else/tide.sh', found_cover='/home/else/gone.png', chosen_cover=replace(chosen_cover, '%1', '/home/else')"_s.arg(home)));
+    }
+    QSqlDatabase::removeDatabase(u"t"_s);
+    QVERIFY(Archive::apply());
+    QCOMPARE(contents(config + "steam-api-key"_L1), "secret");
+    {
+        Database db;
+        QVERIFY(db.open(lib));
+        const Game g = db.games().value(0);
+        QCOMPARE(g.path, home + "/tide.sh"_L1);
+        QCOMPARE(g.chosenCover, data + "art/x/cover-chosen-1.png"_L1);
+        QVERIFY(g.foundCover.isEmpty());
+    }
+    for (const char *end : { "", "-wal", "-shm" })
+        QFile::remove(lib + QLatin1String(end));
+    Secrets::write(u"steam-api-key"_s, {});
+    QDir(data + "notes"_L1).removeRecursively();
+    QDir(data + "before-restore"_L1).removeRecursively();
+    QFile::remove(config + "pelihalli.conf"_L1);
 }
 
 void TestCore::batteries()

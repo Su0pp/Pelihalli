@@ -92,6 +92,8 @@ void Power::ask(const QString &what)
         QDBusConnection::systemBus().asyncCall(toLogind(what) << false);
 }
 
+void Instance::leave() { QDBusConnection::sessionBus().unregisterService(ownName); }
+
 bool Instance::begin(const QString &game, bool couch)
 {
     QDBusConnection bus = QDBusConnection::sessionBus();

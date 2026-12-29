@@ -571,6 +571,22 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(&m_deals, &Deals::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_deals, [this] { m_deals.setSteam(m_user.id64); });
     m_deals.load();
+    m_specs.folders = [this] {
+        QStringList out{ QSettings().value(u"gamesFolder"_s).toString(), QDir::homePath() };
+        if (!m_steam.root.isEmpty())
+            out += Steam::libraryFolders(m_steam.root);
+        out.removeAll(QString());
+        return out;
+    };
+    connect(&m_archive, &Archive::message, this, &Library::message);
+    connect(&m_archive, &Archive::failed, this, &Library::failed);
+    m_archive.collect = [this](const QString &path) {
+        flush();
+        m_notes.flush();
+        m_deals.flush();
+        QSettings().sync();
+        return m_db.copyTo(path);
+    };
     m_hotkey.isGame = [this](qint64 pid) { return isGameProcess(pid); };
     m_volume.processes = [this] {
         const QList<qint64> own = m_gamePids.values();

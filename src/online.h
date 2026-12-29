@@ -58,7 +58,7 @@ public:
 
     // What's known about a game: { state: "" | "loading" | "ready" | "none" | "failed", match,
     // name, description, developers, publishers, released, genres, score, source, url,
-    // screenshots: [{ thumb, full }] }
+    // screenshots: [{ thumb, full }], needs: see Specs::parse }
     Q_INVOKABLE QVariantMap info(const QString &id, int revision = 0) const;
     // Looks a game up when that hasn't been done (or was long ago), with the pictures it lacks.
     Q_INVOKABLE void open(const QString &id);
@@ -95,6 +95,12 @@ public:
     // What some of Steam's apps are called, and a wide picture of each; for up to 50 at once
     struct App { QString name, header; };
     void apps(const QStringList &appIds, const std::function<void(bool reached, const QHash<QString, App> &)> &done);
+    // Which stores games are on, by IGDB; `where` chooses them
+    struct Place { QString name, slug; QStringList steam, stores; };
+    void places(const QByteArray &where, const std::function<void(bool reached, const QList<Place> &)> &done);
+    static QList<Place> parsePlaces(const QByteArray &json);
+    // The app with that very name in Steam's store, or ""; after everything that's more urgent
+    void findOnSteam(const QString &name, const std::function<void(bool reached, const QString &appId)> &done);
     QString steamIdOf(const QString &id) const; // the app a game is on Steam, or ""
 
     // Public for the tests
@@ -138,6 +144,7 @@ private:
     using Found = std::function<void(bool reached, const QJsonObject &info, const QString &match)>;
     void fetchSteam(const QString &appId, const Found &done);
     void fetchIgdb(const QByteArray &where, const Found &done);
+    void askNeeds(const QString &id); // what the game needs, for info that's from elsewhere or older
     void igdbPictures(const QString &id, const QJsonObject &info);
     void guess(const QString &id, const QString &name);
     void settle(const QString &id, const QString &state, const QJsonObject &json = {}, const QString &match = {});
@@ -170,6 +177,7 @@ private:
     QNetworkAccessManager m_net;
     QHash<QString, Entry> m_info;
     QSet<QString> m_asked;  // Steam apps whose type was asked for
+    QSet<QString> m_needsAsked;
     QSet<QString> m_tried;  // covers asked for since the start
     int m_revision = 0;
     QString m_gridKey, m_igdbId, m_igdbSecret, m_token;

@@ -44,6 +44,7 @@ public:
     Deals(const GameModel *games, Online *online, QObject *parent = nullptr);
 
     void load();
+    void flush() { if (m_loaded) save(); }
     void setSteam(const QString &id64);
     int revision() const { return m_revision; }
     bool looking() const { return m_busy > 0; }
@@ -61,7 +62,7 @@ public:
     // [{ title, url, end, from, games, owned, wished, tiers: [{ price, choose, games: [{ title, url, owned, wished }] }] }]
     Q_INVOKABLE QVariantList bundles(int revision = 0) const;
     // [{ key, name, image, state: "" | "priced" | "unknown", price, low, value, shop, atLow, target,
-    //    hit, owned, url, store }]. `order` is "deal", "name", "price" or "added".
+    //    hit, owned, url, store, on: [the launchers it can be for] }]. `order` is "deal", "name", "price" or "added".
     Q_INVOKABLE QVariantList wishes(const QString &order, int revision = 0) const;
 
     // What's old is asked for again. With `now`, also what's only a little old.
@@ -107,6 +108,8 @@ private:
         bool named = false;       // its name and picture were asked for
         bool told = false;        // that it's cheap was said already, or was so from the start
         qint64 added = 0, asked = 0;
+        QStringList on;           // where it's played, see lookPlaces()
+        qint64 placed = 0, sought = 0; // when IGDB was asked, and Steam's store
         double retail = 0, keyshop = 0, retailLow = 0, keyshopLow = 0, target = 0;
         double before = 0; // what it cost the last time
     };
@@ -116,6 +119,10 @@ private:
     void lookBundles(const QString &cursor, const QString &offset, int page, QJsonArray so_far);
     void lookPrices(bool now);
     void lookNames();
+    // Which launchers games are for. One from Steam's store is for Steam at least; IGDB knows the
+    // others, with the user's keys. GG.deals' prices don't say what they're for.
+    void lookPlaces();
+    void placeRest();
     void lookWishlist(bool loud);
     void take(const QStringList &keys, const QByteArray &body);
     void tellFree();
@@ -161,7 +168,7 @@ private:
     qint64 m_priced = 0, m_wished = 0;
     int m_pricing = 0;
     int m_round = 0; // so answers for another region are dropped
-    bool m_naming = false, m_wishBusy = false, m_ggFailed = true; // the last one: it was said
+    bool m_placing = false, m_naming = false, m_wishBusy = false, m_ggFailed = true; // the last one: it was said
 
     struct Ask { QString path; QList<std::pair<QString, QString>> query; int records; Answer done; int tries = 0; };
     QList<Ask> m_asks;

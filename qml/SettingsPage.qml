@@ -505,6 +505,43 @@ Item {
         }
 
         Card {
+            id: archiveCard
+            property bool keys
+            visible: page.tab === "playing"
+            Layout.fillWidth: true
+            title: qsTr("Backup of Pelihalli")
+            subtitle: qsTr("Settings, playtime, collections, notes, your wishlist and artwork you've chosen, in one file. Not the games or their saves.")
+            icon: Icons.archive
+            accent: Theme.cyan
+            lobes: 7; hoverLobes: 9
+
+            SettingRow {
+                title: qsTr("With sign-ins and keys")
+                description: qsTr("So you don't have to sign in again. Whoever has the file can use them, so keep it to yourself.")
+                Switch { checked: archiveCard.keys; onToggled: archiveCard.keys = !archiveCard.keys }
+            }
+            SettingRow {
+                title: qsTr("Back up")
+                description: Library.archive.last > 0 ? qsTr("Last %1, to %2").arg(Theme.moment(Library.archive.last)).arg(Library.archive.folder) : qsTr("You choose where the file goes")
+                Button {
+                    icon: Icons.saveBackup
+                    text: Library.archive.busy ? qsTr("One moment…") : qsTr("Back up…")
+                    enabled: !Library.archive.busy
+                    onClicked: page.picker.pickFolder(qsTr("Where to put the backup"), Library.archive.folder, p => Library.archive.make(p, archiveCard.keys))
+                }
+            }
+            SettingRow {
+                title: qsTr("Put one back")
+                description: qsTr("Pelihalli starts again with what's in the file, in place of what's here now")
+                Button {
+                    text: qsTr("Choose a file…")
+                    enabled: !Library.archive.busy
+                    onClicked: page.picker.pick(qsTr("A backup of Pelihalli"), ["gz"], Library.archive.folder + "/x", p => Library.archive.check(p), qsTr("Backups"))
+                }
+            }
+        }
+
+        Card {
             visible: page.tab === "overlay"
             Layout.fillWidth: true
             title: qsTr("Screenshots")

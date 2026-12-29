@@ -312,6 +312,12 @@ Rectangle {
                 }
             }
         }
+        SpecsCard {
+            width: Math.min(parent.width, 900)
+            needs: page.info.needs ?? ({})
+            runsNatively: page.game.platform === "linux" || (!page.game.windows && !page.game.proton && needs.linux !== undefined)
+            installed: !!page.game.installed
+        }
         Row {
             spacing: 12
             visible: text.text !== ""

@@ -64,6 +64,7 @@ public:
     static bool record();
     static bool replay();
     bool begin(const QString &game = {}, bool couch = false);
+    static void leave(); // so the next one doesn't take this one for running
 
 public slots:
     Q_SCRIPTABLE void Show(const QString &activation);

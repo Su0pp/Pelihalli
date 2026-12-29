@@ -25,6 +25,7 @@ public:
     void setWatching(bool on);
     QVariantMap now() const { return m_now; }
 
+    static QVariantMap nvidia(); // what its driver tells about the card
     static bool canMeasure();
     static QString folder();         // for MangoHud's logs
     enum Shown { Nothing, Number, Everything }; // of what MangoHud draws over the game

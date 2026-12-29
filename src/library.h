@@ -6,6 +6,7 @@
 #include "database.h"
 #include "deals.h"
 #include "gamedisplay.h"
+#include "archive.h"
 #include "backups.h"
 #include "emulators.h"
 #include "shortcuts.h"
@@ -26,6 +27,7 @@
 #include "importer.h"
 #include "launchers.h"
 #include "mods.h"
+#include "specs.h"
 #include "storage.h"
 #include "saves.h"
 #include "steam.h"
@@ -181,6 +183,8 @@ class Library : public QObject
     Q_PROPERTY(Recorder *recorder READ recorder CONSTANT)
     Q_PROPERTY(Performance *performance READ performance CONSTANT)
     Q_PROPERTY(Batteries *batteries READ batteries CONSTANT)
+    Q_PROPERTY(Specs *specs READ specs CONSTANT)
+    Q_PROPERTY(Archive *archive READ archive CONSTANT)
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
@@ -232,6 +236,8 @@ public:
     Recorder *recorder() { return &m_recorder; }
     Performance *performance() { return &m_performance; }
     Batteries *batteries() { return &m_batteries; }
+    Specs *specs() { return &m_specs; }
+    Archive *archive() { return &m_archive; }
     // How long a game has been on this time, in seconds
     Q_INVOKABLE int sessionSeconds(const QString &id) const;
     bool isGameProcess(qint64 pid) const;
@@ -415,6 +421,8 @@ private:
     Recorder m_recorder;
     Performance m_performance;
     Batteries m_batteries;
+    Specs m_specs;
+    Archive m_archive;
     QString m_loudGame; // the one whose volume is kept
     void followVolume();
     QSet<qint64> m_gamePids; // of the games that are on, as of the last look

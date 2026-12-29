@@ -50,6 +50,7 @@ controller, a keyboard or a mouse.
 **Deals**
 - Games that are free to keep right now, with a notification when there's a new one
 - A wishlist with prices and the lowest ones so far, which can be taken over from Steam
+- Which launcher each game on it activates on
 - Bundles, with the games you have already marked
 
 **Screenshots**
@@ -68,6 +69,7 @@ controller, a keyboard or a mouse.
 
 **Notes and recordings**
 - Notes for each game with checklists, on its page and in the overlay, kept as Markdown files
+- A backup of Pelihalli itself in one file: settings, playtime, collections and notes
 - Recordings with GPU Screen Recorder, and an instant replay that saves the last 15 seconds to 10 minutes
 - A choice of what's heard in them: the game, music, other programs and the microphone, also as separate tracks
 
@@ -127,6 +129,7 @@ controller, a keyboard or a mouse.
   [Are We Anti-Cheat Yet?](https://areweanticheatyet.com)
 - For games that aren't from Steam, the info comes from whichever knows most about the game: Steam's
   store, IGDB, or the store it was bought from
+- Minimum and recommended system requirements, next to what your computer has
 - Each game is looked up once and remembered. All of it can be turned off
 
 **Playing**
@@ -373,6 +376,9 @@ a game has the focus, and switching to another workspace or window closes the ov
 - **Wishlist:** search for games, take over your wishlist from Steam, or copy links to games and choose *Links I've
   copied*. Steam's is followed after that: what you add or remove there changes here too. It's only shown to others,
   and so to Pelihalli, when *Game details* is public in your Steam profile's privacy settings.
+- **Activates on** tells which launcher a key is for. A game in Steam's store is at least for Steam; the others come from IGDB
+  when its [keys](#optional-keys) are there, and without them only Steam is known. With more than one, it depends on the
+  offer: GG.deals doesn't tell programs which launcher its price is for, so check that before buying.
 - **Prices and bundles** come from [GG.deals](https://gg.deals) and need a free key; see [Optional keys](#optional-keys).
   Prices are official shops' unless you count key shops in Settings, where the country is chosen as well. In
   bundles, the games you have and the ones on your wishlist are marked, by their names.
@@ -496,6 +502,24 @@ where its saves are and the backups to go back to; the saves of that moment are 
   xemu's saves are inside its hard disk image.
 - **Epic and GOG games with cloud saves** have copies of their own, under *Cloud saves…*, and aren't backed up
   a second time.
+
+### System requirements
+
+A game's page lists what Steam's store says it needs, also for a copy from another store when Steam has a game with that name.
+Memory and free space are compared: a green tick is enough for the recommended ones, a yellow one for the
+minimum, and orange means there's less than that. Processors and graphics cards are only shown next to each other, as
+their names don't tell which is quicker. The graphics card's name comes from the list that `hwdata` installs.
+
+### Backup of Pelihalli
+
+*Settings → Playing and saves → Backup of Pelihalli* puts settings, controllers you've set up, the library with its
+playtime, collections, notes, achievements, the wishlist and artwork you've chosen into one file,
+`pelihalli-<date>.tar.gz`. Games, their saves, mods and Proton prefixes aren't in it. Your sign-ins and keys only are when you
+switch that on, and then anyone with the file can use them.
+
+*Choose a file…* puts one back. Pelihalli shows what's in it and starts again with it. What was there before is moved to
+`~/.local/share/pelihalli/before-restore/` and stays until the next time. On another computer, paths are
+changed to your home folder there, and other artwork is downloaded again.
 
 ### Stats
 
@@ -771,6 +795,7 @@ All of them are free and are added in Settings.
 | `~/.config/pelihalli/gg-deals-key` | Your key for GG.deals, readable only by you |
 | `~/.config/pelihalli/epic/`, `gog/` | Your sign-in and what's installed, readable only by you |
 | `~/.config/pelihalli/itch/`, `humble/` | Your key for itch.io and your sign-in at Humble Bundle, readable only by you |
+| `~/.local/share/pelihalli/before-restore/` | What a backup of Pelihalli replaced the last time, with sign-ins if they were in it, readable only by you |
 | `~/.config/pelihalli/controllers.txt` | Controllers you've set up, as SDL mappings |
 | `~/.local/share/pelihalli/library.db` | Library and playtime |
 | `~/.local/share/pelihalli/achievements/` | Achievements of each game |
@@ -865,7 +890,7 @@ asked for the names of Workshop items.
 
 GamerPower and freesteamgames.now are asked for their whole lists of free games, which tells them nothing about you; pictures
 in the lists come from where they say. With *Tell me about free games* and *Look games up online* on, that happens without opening the page. With a key,
-GG.deals gets the key, the games on your wishlist and your country. Steam is asked for your wishlist, by your profile's number,
+GG.deals gets the key, the games on your wishlist and your country. IGDB, or Steam's store without its keys, is asked where those games are sold. Steam is asked for your wishlist, by your profile's number,
 once you've taken it over. The games you own aren't sent: they're compared with the lists on this computer.
 
 Signed in to Epic Games or GOG, their servers are asked for your games, updates, downloads and
@@ -894,6 +919,8 @@ src/          C++
   hotkey      the overlay's key, set in Hyprland while a game has the focus
   media       what's playing, through MPRIS
   notes       notes for each game, as files
+  specs       what a game needs, and what the computer has
+  archive     the backup of Pelihalli itself, and putting it back
   performance how busy and warm the computer is, and the game's frame rate
   batteries   of the computer and what's connected to it, through UPower
   recorder    recording and instant replay with GPU Screen Recorder

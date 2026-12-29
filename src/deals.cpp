@@ -31,6 +31,7 @@ int Deals::minute = 60000;
 namespace {
 
 constexpr qint64 hour = 3600;
+constexpr qint64 placeAge = 60 * 24 * hour;
 constexpr qint64 freeAge = 3 * hour, dealsAge = 12 * hour;   // when they're asked for again
 constexpr qint64 freeAgeNow = 60, dealsAgeNow = hour / 2;    // the same for the button
 constexpr int perMinute = 100, perHour = 1000, perRequest = 100;
@@ -74,6 +75,7 @@ Deals::Deals(const GameModel *games, Online *online, QObject *parent) : QObject(
 {
     m_key = Secrets::read(keyName);
     m_clock.start();
+    connect(m_online, &Online::keysChanged, this, [this] { if (m_loaded) lookPlaces(); });
     m_ggTimer.setSingleShot(true);
     connect(&m_ggTimer, &QTimer::timeout, this, &Deals::nextGg);
     m_saveTimer.setSingleShot(true);
@@ -159,6 +161,9 @@ void Deals::load()
             x.told = w.value("told"_L1).toBool();
             x.added = w.value("added"_L1).toInteger();
             x.asked = w.value("asked"_L1).toInteger();
+            x.on = w.value("on"_L1).toVariant().toStringList();
+            x.placed = w.value("placed"_L1).toInteger();
+            x.sought = w.value("sought"_L1).toInteger();
             x.retail = w.value("retail"_L1).toDouble();
             x.keyshop = w.value("keyshop"_L1).toDouble();
             x.retailLow = w.value("retailLow"_L1).toDouble();
@@ -184,7 +189,8 @@ void Deals::save()
     for (const Wish &w : std::as_const(m_wishes))
         wishes << QJsonObject{ { u"key"_s, w.key }, { u"name"_s, w.name }, { u"image"_s, w.image }, { u"url"_s, w.url }, { u"currency"_s, w.currency }, { u"steam"_s, w.steam },
                                { u"named"_s, w.named }, { u"told"_s, w.told }, { u"added"_s, w.added }, { u"asked"_s, w.asked }, { u"retail"_s, w.retail }, { u"keyshop"_s, w.keyshop },
-                               { u"retailLow"_s, w.retailLow }, { u"keyshopLow"_s, w.keyshopLow }, { u"target"_s, w.target }, { u"before"_s, w.before } };
+                               { u"retailLow"_s, w.retailLow }, { u"keyshopLow"_s, w.keyshopLow }, { u"target"_s, w.target }, { u"before"_s, w.before },
+                               { u"on"_s, QJsonArray::fromStringList(w.on) }, { u"placed"_s, w.placed }, { u"sought"_s, w.sought } };
     const auto list = [](const QSet<QString> &s) { return QJsonArray::fromStringList(s.values()); };
     QJsonObject o{ { u"free"_s, offers }, { u"hidden"_s, list(m_hidden) }, { u"unwanted"_s, list(m_unwanted) }, { u"freed"_s, m_freed }, { u"bundles"_s, m_bundles },
                    { u"bundled"_s, m_bundled }, { u"priced"_s, m_priced }, { u"wished"_s, m_wished }, { u"follow"_s, m_follow }, { u"wishes"_s, wishes } };
@@ -565,6 +571,7 @@ void Deals::look(bool now)
         m_freed = 0;
     lookFree();
     lookNames();
+    lookPlaces();
     if (!hasKey()) {
         if (m_follow && nowSecs() - m_wished > (now ? dealsAgeNow : dealsAge))
             lookWishlist(false);
@@ -727,7 +734,7 @@ bool Deals::add(const QString &ref, const QString &name, const QString &image)
     saveSoon();
     touch();
     // Several may come at once
-    QMetaObject::invokeMethod(this, [this] { if (Online::enabled()) { lookNames(); lookPrices(false); } }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this] { if (Online::enabled()) { lookNames(); lookPrices(false); lookPlaces(); } }, Qt::QueuedConnection);
     return true;
 }
 
@@ -838,6 +845,7 @@ void Deals::lookWishlist(bool loud)
         finish();
         lookNames();
         lookPrices(false);
+        lookPlaces();
     });
 }
 
@@ -869,6 +877,91 @@ void Deals::lookNames()
         if (reached)
             lookNames(); // the next ones
     });
+}
+
+void Deals::lookPlaces()
+{
+    if (m_placing || !Online::enabled())
+        return;
+    if (!m_online->hasIgdbKeys()) {
+        placeRest();
+        return;
+    }
+    // A name comes with the price, and without one there's nothing to compare
+    QStringList keys;
+    QByteArrayList apps, slugs, names;
+    for (const Wish &w : std::as_const(m_wishes)) {
+        if (nowSecs() - w.placed < placeAge || keys.size() >= 80)
+            continue;
+        if (w.key.startsWith("steam:"_L1)) {
+            apps << '"' + w.key.mid(6).toUtf8() + '"';
+        } else if (!w.name.isEmpty()) {
+            slugs << '"' + w.key.mid(3).toUtf8() + '"';
+            names << '"' + QString(w.name).remove(u'"').remove(u'\\').toUtf8() + '"';
+        } else {
+            continue;
+        }
+        keys << w.key;
+    }
+    if (keys.isEmpty()) {
+        placeRest();
+        return;
+    }
+    QByteArrayList any;
+    if (!apps.isEmpty())
+        any << "(external_games.external_game_source = 1 & external_games.uid = (" + apps.join(',') + "))";
+    if (!slugs.isEmpty())
+        any << "slug = (" + slugs.join(',') + ")" << "name = (" + names.join(',') + ")";
+    m_placing = true;
+    m_online->places(any.join(" | "), [this, keys](bool reached, const QList<Online::Place> &found) {
+        m_placing = false;
+        if (!reached)
+            return; // the next look tries again
+        for (const QString &key : keys) {
+            Wish *w = wish(key);
+            if (!w)
+                continue;
+            w->placed = nowSecs();
+            QStringList on;
+            const QString app = key.startsWith("steam:"_L1) ? key.mid(6) : QString(), name = Online::plainName(w->name);
+            for (const Online::Place &p : found) // editions can be games of their own there
+                if (app.isEmpty() ? Online::plainName(p.name) == name : p.steam.contains(app))
+                    for (const QString &s : p.stores)
+                        if (!on.contains(s))
+                            on << s;
+            if (!on.isEmpty())
+                w->on = on;
+        }
+        saveSoon();
+        touch();
+        lookPlaces();
+    });
+}
+
+// What nobody has said anything about: whether Steam's store has a game with that name
+void Deals::placeRest()
+{
+    for (const Wish &w : std::as_const(m_wishes)) {
+        if (w.key.startsWith("steam:"_L1) || w.name.isEmpty() || !w.on.isEmpty())
+            continue;
+        if (nowSecs() - w.sought < placeAge)
+            continue;
+        m_placing = true;
+        m_online->findOnSteam(w.name, [this, key = w.key](bool reached, const QString &app) {
+            m_placing = false;
+            if (!reached)
+                return;
+            if (Wish *x = wish(key)) {
+                x->sought = nowSecs();
+                if (!app.isEmpty())
+                    x->on = QStringList{ u"steam"_s };
+            }
+            saveSoon();
+            touch();
+            lookPlaces();
+        });
+        return;
+    }
 }
 
 void Deals::lookPrices(bool now)
@@ -905,6 +998,7 @@ void Deals::lookPrices(bool now)
                     emit failed(status == 401 || status == 403 ? tr("GG.deals doesn't accept the key any more.") : tr("GG.deals couldn't be asked for prices. It's tried again later."));
                 }
                 if (--m_pricing == 0) {
+                    lookPlaces();
                     tellPrices();
                     finish();
                     if (round != m_round)
@@ -993,11 +1087,14 @@ QVariantList Deals::wishes(const QString &order, int) const
     for (const Row &r : std::as_const(rows)) {
         const Wish &w = *r.w;
         const bool steam = w.key.startsWith("steam:"_L1);
+        QStringList on = w.on;
+        if (steam && !on.contains("steam"_L1))
+            on.prepend(u"steam"_s);
         out << QVariantMap{ { u"key"_s, w.key }, { u"name"_s, w.name.isEmpty() ? w.key.mid(w.key.indexOf(u':') + 1) : w.name }, { u"image"_s, w.image },
                             { u"state"_s, r.now > 0 ? u"priced"_s : w.asked ? u"unknown"_s : QString() }, { u"price"_s, r.now > 0 ? money(r.now, w.currency) : QString() },
                             { u"low"_s, r.low > 0 ? money(r.low, w.currency) : QString() }, { u"value"_s, r.now }, { u"shop"_s, r.now > 0 && r.now != w.retail }, { u"atLow"_s, r.now > 0 && r.low > 0 && r.now <= r.low },
                             { u"target"_s, w.target }, { u"wanted"_s, w.target > 0 ? money(w.target, w.currency) : QString() }, { u"hit"_s, cheap(w) }, { u"owned"_s, r.at.value(0) }, { u"url"_s, w.url },
-                            { u"store"_s, steam ? "https://store.steampowered.com/app/"_L1 + w.key.mid(6) : QString() } };
+                            { u"store"_s, steam ? "https://store.steampowered.com/app/"_L1 + w.key.mid(6) : QString() }, { u"on"_s, on } };
     }
     return out;
 }

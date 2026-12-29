@@ -4,6 +4,7 @@
 #include "launchers.h"
 #include "library.h"
 #include "secrets.h"
+#include "specs.h"
 #include "stores.h"
 
 #include <QBuffer>
@@ -227,6 +228,7 @@ QJsonObject Online::parseSteam(const QByteArray &json, const QString &appId)
         { u"screenshots"_s, shots },
         { u"source"_s, u"Steam"_s },
         { u"url"_s, "https://store.steampowered.com/app/"_L1 + appId },
+        { u"needs"_s, Specs::parse(d) },
     };
 }
 
@@ -295,6 +297,7 @@ void Online::open(const QString &id)
     if (known && compared && (e.chosen || nowSecs() - e.fetched < refreshAfter)) {
         if (const QString app = steamIdOf(id); !app.isEmpty() || g->fromStore() || g->fromLauncher() || g->emulated())
             missingPictures(id, app, { u"cover"_s, u"hero"_s, u"logo"_s });
+        askNeeds(id);
         return;
     }
     if (g->source == "steam"_L1 && g->kind == "tool"_L1 && Steam::isTool(g->sourceId, g->name))
@@ -302,6 +305,77 @@ void Online::open(const QString &id)
     if (g->isLauncher())
         return;
     look(id, g->source == "steam"_L1 ? "steam:"_L1 + g->sourceId : e.chosen ? e.match : QString());
+}
+
+void Online::askNeeds(const QString &id)
+{
+    const QString app = steamIdOf(id);
+    if (app.isEmpty() || m_needsAsked.contains(id) || m_info.value(id).json.isEmpty() || m_info.value(id).json.contains("needs"_L1))
+        return;
+    m_needsAsked.insert(id);
+    fetchSteam(app, [this, id](bool reached, const QJsonObject &info, const QString &) {
+        m_needsAsked.remove(id);
+        const auto it = m_info.find(id);
+        if (!reached || it == m_info.end() || it->json.isEmpty())
+            return;
+        it->json.insert(u"needs"_s, info.value("needs"_L1).toObject()); // also when there are none
+        m_db->saveInfo({ id, it->match, QJsonDocument(it->json).toJson(QJsonDocument::Compact), it->fetched, it->chosen });
+        changed();
+    });
+}
+
+void Online::places(const QByteArray &where, const std::function<void(bool, const QList<Place> &)> &done)
+{
+    igdb(u"games"_s, "fields name,slug,external_games.uid,external_games.external_game_source,websites.url; where " + where + "; limit 500;",
+         [done](int status, const QByteArray &body) { done(status == 200, parsePlaces(body)); });
+}
+
+QList<Online::Place> Online::parsePlaces(const QByteArray &json)
+{
+    // The order they're shown in. Games on their maker's own launcher only have its web page there.
+    static const QStringList order{ u"steam"_s, u"epic"_s, u"gog"_s, u"ea"_s, u"ubisoft"_s, u"battlenet"_s, u"itch"_s };
+    QList<Place> out;
+    const QJsonArray games = QJsonDocument::fromJson(json).array();
+    for (const QJsonValue &v : games) {
+        const QJsonObject o = v.toObject();
+        Place p{ o.value("name"_L1).toString(), o.value("slug"_L1).toString(), {}, {} };
+        QSet<QString> found;
+        const QJsonArray ids = o.value("external_games"_L1).toArray(), pages = o.value("websites"_L1).toArray();
+        for (const QJsonValue &e : ids) {
+            const int from = e.toObject().value("external_game_source"_L1).toInt();
+            if (from == 1)
+                p.steam << e.toObject().value("uid"_L1).toString();
+            if (const QString s = from == 1 ? u"steam"_s : from == 5 ? u"gog"_s : from == 26 ? u"epic"_s : from == 30 ? u"itch"_s : QString(); !s.isEmpty())
+                found << s;
+        }
+        for (const QJsonValue &w : pages) {
+            const QString host = u'.' + QUrl(w.toObject().value("url"_L1).toString()).host().toLower();
+            for (const auto &[end, s] : { std::pair(".store.steampowered.com"_L1, "steam"_L1), std::pair(".gog.com"_L1, "gog"_L1), std::pair(".epicgames.com"_L1, "epic"_L1), std::pair(".itch.io"_L1, "itch"_L1),
+                                          std::pair(".ea.com"_L1, "ea"_L1), std::pair(".ubisoft.com"_L1, "ubisoft"_L1), std::pair(".battle.net"_L1, "battlenet"_L1), std::pair(".blizzard.com"_L1, "battlenet"_L1) })
+                if (host.endsWith(end))
+                    found << s;
+        }
+        for (const QString &s : order)
+            if (found.contains(s))
+                p.stores << s;
+        out << p;
+    }
+    return out;
+}
+
+void Online::findOnSteam(const QString &name, const std::function<void(bool, const QString &)> &done)
+{
+    QUrl url(address(u"store"_s, u"/api/storesearch/"_s));
+    url.setQuery(QUrlQuery{ { u"term"_s, QString::fromUtf8(QUrl::toPercentEncoding(name)) }, { u"l"_s, u"english"_s }, { u"cc"_s, u"US"_s } });
+    m_store.append({ url, [name = plainName(name), done](int status, const QByteArray &body) {
+        QString app;
+        const QJsonArray items = QJsonDocument::fromJson(body).object().value("items"_L1).toArray();
+        for (const QJsonValue &v : items)
+            if (const QJsonObject o = v.toObject(); app.isEmpty() && o.value("type"_L1).toString(u"app"_s) == "app"_L1 && plainName(o.value("name"_L1).toString()) == name)
+                app = QString::number(o.value("id"_L1).toInteger());
+        done(status == 200, app);
+    } });
+    nextStore();
 }
 
 void Online::look(const QString &id, const QString &match)
@@ -439,7 +513,7 @@ void Online::igdbPictures(const QString &id, const QJsonObject &info)
 // A game is taken for one with the very same name; anything less sure is left to the user.
 void Online::guess(const QString &id, const QString &name)
 {
-    struct Search { int open = 1; bool failed = false; QJsonObject best, igdb; QString match, app; };
+    struct Search { int open = 1; bool failed = false; QJsonObject best, igdb, needs; QString match, app; };
     auto s = std::make_shared<Search>();
     const Game *about = m_games->find(id);
     const Emulators::Console *console = about && about->emulated() ? Emulators::console(about->platform) : nullptr;
@@ -448,7 +522,7 @@ void Online::guess(const QString &id, const QString &name)
     auto took = [this, id, s](bool reached, const QJsonObject &info, const QString &match) {
         s->failed = s->failed || !reached;
         if (match.startsWith("steam:"_L1))
-            s->app = match.mid(6);
+            s->app = match.mid(6), s->needs = info.value("needs"_L1).toObject();
         else if (!info.isEmpty())
             s->igdb = info;
         // Steam's texts are written for the game's own page, so a draw goes to Steam
@@ -459,8 +533,10 @@ void Online::guess(const QString &id, const QString &name)
         if (--s->open > 0 || !m_games->find(id))
             return;
         QJsonObject best = s->best;
-        if (!best.isEmpty() && !s->app.isEmpty())
+        if (!best.isEmpty() && !s->app.isEmpty()) {
             best.insert(u"steamApp"_s, s->app); // for pictures, whoever the text is from
+            best.insert(u"needs"_s, s->needs);
+        }
         m_info[id].match.clear();
         settle(id, !best.isEmpty() && !(s->failed && s->match.isEmpty()) ? u"ready"_s : s->failed ? u"failed"_s : u"none"_s, best, s->match);
         missingPictures(id, s->app, { u"cover"_s, u"hero"_s, u"logo"_s });

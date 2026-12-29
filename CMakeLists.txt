@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.28.1 LANGUAGES CXX)
+project(pelihalli VERSION 0.29.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,6 +30,8 @@ set(core_sources
     src/notes.h src/notes.cpp
     src/performance.h src/performance.cpp
     src/batteries.h src/batteries.cpp
+    src/specs.h src/specs.cpp
+    src/archive.h src/archive.cpp
     src/recorder.h src/recorder.cpp
     src/captures.h src/captures.cpp
     src/deals.h src/deals.cpp

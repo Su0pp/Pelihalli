@@ -78,6 +78,14 @@ int warmth(const QString &hwmon, const QStringList &names)
 
 } // namespace
 
+QVariantMap Performance::nvidia()
+{
+    static const Nvidia card;
+    QVariantMap out;
+    card.read(&out);
+    return out;
+}
+
 Performance::Performance(QObject *parent) : QObject(parent)
 {
     m_pool.setMaxThreadCount(1);
@@ -107,9 +115,8 @@ void Performance::look()
     if (!m_timer.isActive() || m_pool.activeThreadCount())
         return;
     m_pool.start([this, last = m_last]() mutable {
-        static const Nvidia nvidia;
         QVariantMap found = system(QString(), &last);
-        nvidia.read(&found);
+        found.insert(nvidia());
         found.insert(latest(folder(), 6));
         QMetaObject::invokeMethod(this, [this, found, last] {
             m_last = last;

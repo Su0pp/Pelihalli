@@ -32,6 +32,7 @@ FocusScope {
     // itself. A menu gives the focus back a moment later, so it's looked at then too.
     readonly property int shown: view.count
     onShownChanged: Qt.callLater(settle)
+    function either(names) { return names.length < 2 ? names.join("") : qsTr("%1 or %2").arg(names.slice(0, -1).join(", ")).arg(names[names.length - 1]) }
     function settle() {
         if (visible && (view.count ? first.activeFocus || setUp.activeFocus : view.activeFocus)) refocus()
     }
@@ -257,11 +258,21 @@ FocusScope {
             Column {
                 anchors { left: thumb.right; leftMargin: 16; right: badge.visible ? badge.left : cost.left; rightMargin: 16; verticalCenter: parent.verticalCenter }
                 spacing: 3
-                Text { width: parent.width; text: row.wish.name; textFormat: Text.PlainText; color: Theme.text; elide: Text.ElideRight; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    Text { width: Math.min(implicitWidth, parent.width - marks.width - 8); text: row.wish.name; textFormat: Text.PlainText; color: Theme.text; elide: Text.ElideRight; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
+                    Row {
+                        id: marks
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
+                        Repeater { model: row.wish.on ?? []; Icon { required property string modelData; path: Theme.sourceIcon(modelData); size: 16; color: Theme.textMuted } }
+                    }
+                }
                 Text {
                     width: parent.width
                     elide: Text.ElideRight
-                    text: [row.wish.owned ? qsTr("In your library, from %1").arg(Theme.sourceName(row.wish.owned)) : "",
+                    text: [row.wish.owned ? qsTr("In your library, from %1").arg(Theme.sourceName(row.wish.owned)) : row.wish.on?.length ? qsTr("Activates on %1").arg(page.either(row.wish.on.map(s => Theme.sourceName(s)))) : "",
                            row.wish.low ? qsTr("lowest so far %1").arg(row.wish.low) : "", row.wish.target > 0 ? qsTr("waiting for %1").arg(row.wish.wanted) : ""].filter(t => t).join("  ·  ")
                         || (!page.deals.hasKey ? "" : row.wish.state === "unknown" ? qsTr("No price known") : page.deals.looking ? qsTr("Asking for its price…") : "")
                     color: ground.current ? Theme.textDim : Theme.textMuted

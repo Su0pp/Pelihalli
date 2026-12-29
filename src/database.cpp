@@ -49,6 +49,8 @@ bool Database::open(const QString &path)
         && migrate();
 }
 
+bool Database::copyTo(const QString &path) { return run(u"VACUUM INTO ?"_s, { path }); }
+
 // Version 1 is the first stage's; each step below brings a file one version further.
 bool Database::migrate()
 {

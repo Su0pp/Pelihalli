@@ -1,6 +1,7 @@
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -76,11 +77,14 @@ int main(int argc, char *argv[])
 
     // Closing the window may leave it in the tray; Main.qml decides
     app.setQuitOnLastWindowClosed(false);
+    // After a backup was put back, once everything here is gone
+    struct Again { ~Again() { if (Archive::again) { Instance::leave(); QProcess::startDetached(QCoreApplication::applicationFilePath(), {}); } } } startAgain;
     Instance instance;
     const QString game = args.value(u"play"_s);
     if (!instance.begin(game, args.isSet(u"couch"_s)))
         return 0;
 
+    Archive::apply();
     QQuickStyle::setStyle(u"Basic"_s);
     QQmlApplicationEngine engine;
     engine.addImageProvider(u"art"_s, new ArtProvider);
@@ -129,7 +133,13 @@ int main(int argc, char *argv[])
                 win->resize(step.section(u':', 1, 1).toInt(), step.section(u':', 2, 2).toInt());
             else if (step.startsWith("achieve"_L1)) // or "achieve:rare"
                 from->singletonInstance<Library *>(u"Pelihalli"_s, u"Library"_s)->sampleAchievement(step.endsWith("rare"_L1));
-            else if (step.startsWith("shot:"_L1))
+            else if (step.startsWith("backup:"_L1)) // into a folder
+                from->singletonInstance<Library *>(u"Pelihalli"_s, u"Library"_s)->archive()->make(step.mid(7), true);
+            else if (step.startsWith("restore:"_L1)) { // a file, and then it starts again without these keys
+                Archive *a = from->singletonInstance<Library *>(u"Pelihalli"_s, u"Library"_s)->archive();
+                QObject::connect(a, &Archive::checked, a, [a] { qunsetenv("PELIHALLI_KEYS"); a->restore(); });
+                a->check(step.mid(8));
+            } else if (step.startsWith("shot:"_L1))
                 win->grabWindow().save(step.mid(5));
             else
                 QMetaObject::invokeMethod(input, "press", Q_ARG(int, QKeySequence(step)[0].key()));
