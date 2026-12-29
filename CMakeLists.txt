@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.27.0 LANGUAGES CXX)
+project(pelihalli VERSION 0.28.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,6 +28,8 @@ set(core_sources
     src/volume.h src/volume.cpp
     src/hotkey.h src/hotkey.cpp
     src/notes.h src/notes.cpp
+    src/performance.h src/performance.cpp
+    src/batteries.h src/batteries.cpp
     src/recorder.h src/recorder.cpp
     src/captures.h src/captures.cpp
     src/deals.h src/deals.cpp
@@ -79,7 +81,7 @@ qt_add_resources(pelihalli "pelihalli_icon" PREFIX "/" FILES data/pelihalli.svg)
 qt_add_resources(pelihalli "pelihalli_sounds" PREFIX "/" FILES data/sounds/unlocked.flac data/sounds/rare.flac)
 
 target_compile_definitions(pelihalli PRIVATE PROJECT_VERSION_STRING="${PROJECT_VERSION}")
-target_link_libraries(pelihalli PRIVATE
+target_link_libraries(pelihalli PRIVATE ${CMAKE_DL_LIBS}
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Sql Qt6::Network Qt6::DBus SDL3::SDL3)
 
 # Windows on top of a game in full screen. Without it achievements are notifications.
@@ -106,13 +108,13 @@ if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     enable_testing()
     qt_add_executable(tst_core tests/tst_core.cpp ${core_sources})
-    target_link_libraries(tst_core PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network Qt6::DBus Qt6::Test)
+    target_link_libraries(tst_core PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network Qt6::DBus Qt6::Test ${CMAKE_DL_LIBS})
     add_test(NAME core COMMAND tst_core)
     qt_add_executable(tst_input tests/tst_input.cpp src/input.h src/input.cpp src/calibration.h src/calibration.cpp)
     target_link_libraries(tst_input PRIVATE Qt6::Gui Qt6::Qml Qt6::Test SDL3::SDL3)
     add_test(NAME input COMMAND tst_input)
     qt_add_executable(tst_stores tests/tst_stores.cpp ${core_sources})
-    target_link_libraries(tst_stores PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network Qt6::DBus Qt6::Test)
+    target_link_libraries(tst_stores PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network Qt6::DBus Qt6::Test ${CMAKE_DL_LIBS})
     target_compile_definitions(tst_stores PRIVATE STAND_INS="${CMAKE_CURRENT_SOURCE_DIR}/tests/stand-ins")
     add_test(NAME stores COMMAND tst_stores)
     set_tests_properties(core input stores PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

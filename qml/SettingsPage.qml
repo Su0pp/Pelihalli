@@ -637,6 +637,24 @@ Item {
                     onPicked: v => Settings.overlayPad = v
                 }
             }
+            SettingRow {
+                visible: Layer.works && Settings.overlay
+                title: qsTr("Frame rate")
+                description: Library.performance.canMeasure ? qsTr("Shown in the overlay. Runs MangoHud along with games, as only that knows. For the ones that Pelihalli starts itself, from their next start on. Doesn't work inside Gamescope.") : qsTr("Needs MangoHud, which isn't installed")
+                Switch { enabled: Library.performance.canMeasure; checked: Settings.overlayFps; onToggled: Settings.overlayFps = !Settings.overlayFps }
+            }
+            SettingRow {
+                visible: Layer.works && Settings.overlay && Settings.overlayFps && Library.performance.canMeasure
+                title: qsTr("Frame rate while playing")
+                description: qsTr("Keeps the number in the corner of the game, without opening the overlay. From a game's next start on; Steam's games need the line below copied again.")
+                Switch { checked: Settings.overlayFpsShown; onToggled: Settings.overlayFpsShown = !Settings.overlayFpsShown }
+            }
+            SettingRow {
+                visible: Layer.works && Settings.overlay && Settings.overlayFps && Library.performance.canMeasure
+                title: qsTr("Frame rate in Steam's games")
+                description: qsTr("Steam starts those itself, so this has to go in a game's launch options there")
+                Button { icon: Icons.copy; text: qsTr("Copy"); onClicked: Library.copyText(Library.performance.forSteam) }
+            }
         }
 
         Card {

@@ -58,14 +58,16 @@ controller, a keyboard or a mouse.
 
 **Overlay**
 - Opens on top of the game, Steam's games too, with Ctrl+Shift+Tab or by holding the controller's View button
-- The time and date, how long you've been playing, and the controller's battery
+- The time and date, and how long you've been playing
+- The frame rate, and the load, temperature and memory of the graphics card and processor
+- The batteries of the controller, headset, mouse, keyboard and computer
 - What's playing in your music player or browser, with its progress, and its buttons
-- The volume of everything, the game and the music, each by itself
+- The volume of everything, the game and the music, each by itself; the game's is remembered for each game
 - The game's achievements and your notes about it
 - A screenshot, a recording, and closing the game
 
 **Notes and recordings**
-- Notes for each game, on its page and in the overlay, kept as Markdown files
+- Notes for each game with checklists, on its page and in the overlay, kept as Markdown files
 - Recordings with GPU Screen Recorder, and an instant replay that saves the last 15 seconds to 10 minutes
 - A choice of what's heard in them: the game, music, other programs and the microphone, also as separate tracks
 
@@ -176,7 +178,8 @@ Optional, at run time:
 | `python` 3.10 or newer | Epic Games and GOG |
 | `umu-launcher` | Windows games that aren't from Steam |
 | An emulator | Games for consoles; see [Emulators](#emulators) |
-| `mangohud`, `gamemode`, `gamescope` | Their switches |
+| `mangohud`, `gamemode`, `gamescope` | Their switches; MangoHud also for the frame rate in the overlay |
+| `upower` | Batteries in the overlay |
 | `qt6-svg` | The window icon |
 | `qt6-imageformats` | WebP covers |
 | `grim`, or `spectacle` on KDE | Taking screenshots |
@@ -321,6 +324,9 @@ Each game's page has a box for notes, and so has the overlay. They save themselv
 `~/.local/share/pelihalli/notes/`, so other programs can open them too. Copies of a game from different stores share one. With
 a controller, the confirm button opens the on-screen keyboard. A note that you empty is removed.
 
+The button with the ticked circle adds something to tick off. In the file that's a line like `- [ ] Find the key`, which many
+other programs show as a box too. Return begins the next one, and on an empty one ends the list. The pencil goes back to writing.
+
 ### Overlay
 
 While a game has the focus, Ctrl+Shift+Tab opens the overlay on top of it, and closes it again. On a controller, hold the View
@@ -347,7 +353,14 @@ a game has the focus, and switching to another workspace or window closes the ov
 - **The game isn't paused.** Many do that by themselves when they lose the keyboard.
 - **The music** comes from players that tell the desktop about it (MPRIS), as most players and browsers do. The bar isn't there
   for those that don't say where they are in a song.
-- **The game's volume** is there once the game makes a sound. Emulators from Flathub have it too.
+- **The frame rate** comes from MangoHud, as the game itself doesn't tell. Switch it on in Settings, under *Overlay*, and Pelihalli
+  starts games with a MangoHud that can't be seen. *Frame rate while playing* keeps the number in the corner of the game too. It writes the frame rate to `~/.cache/pelihalli/fps/` once a second, where old
+  files are cleared away. For Steam's games, *Copy* there gives a line for their launch options in Steam. It isn't there for games
+  in Gamescope and emulators from Flathub; the overlay says so when a game gives none. Many games slow down while the overlay has the keyboard; the average shows how it was before.
+- **The graphics card** is read from the drivers of NVIDIA and AMD. Intel's doesn't tell.
+- **Batteries** come from UPower. Some wireless headsets don't tell theirs to Linux.
+- **The game's volume** is there once the game makes a sound. Emulators from Flathub have it too. What you
+  choose in the overlay counts for that game the next time as well.
 - **Closing the game** asks it to quit, the way a desktop does at the end. When it doesn't react, the button is there again and
   ends it at once.
 
@@ -780,6 +793,7 @@ All of them are free and are added in Settings.
 | `~/.cache/pelihalli/covers/` | Names of the covers RetroArch has for each console |
 | `~/.cache/pelihalli/save-places.tsv` | Where games keep their saves |
 | `~/.cache/pelihalli/installers/` | Installers of the EA app, Ubisoft Connect and Battle.net |
+| `~/.cache/pelihalli/fps/` | The frame rates that MangoHud writes down for the overlay |
 | `~/.local/state/pelihalli/hotkey` | The key for the overlay, while it's set in Hyprland |
 | `~/.local/state/pelihalli/display.json` | How the screen was, while a game has changed it |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each game not from Steam, and of its first set-up |
@@ -880,6 +894,8 @@ src/          C++
   hotkey      the overlay's key, set in Hyprland while a game has the focus
   media       what's playing, through MPRIS
   notes       notes for each game, as files
+  performance how busy and warm the computer is, and the game's frame rate
+  batteries   of the computer and what's connected to it, through UPower
   recorder    recording and instant replay with GPU Screen Recorder
   volume      how loud the game and the music are, through pactl
   chime       the sounds for achievements, made by data/sounds/make.py

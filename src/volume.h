@@ -3,7 +3,9 @@
 #include <QHash>
 #include <QList>
 #include <QObject>
+#include <QProcess>
 #include <QQmlEngine>
+#include <QSet>
 #include <QTimer>
 
 #include <functional>
@@ -31,6 +33,9 @@ public:
     int music() const { return m_levels[2]; }
     // "all", "game" or "music"
     Q_INVOKABLE void set(const QString &what, int percent);
+    // Every sound the game begins to make gets this loud, once, so other mixers still work. -1 leaves them.
+    void keep(int percent);
+    void again(); // which processes are the game's changed
 
     std::function<QList<qint64>()> processes; // all of the game's; set by the library
     std::function<QPair<qint64, QString>()> player; // the music player's process and name
@@ -51,6 +56,7 @@ public:
 
 signals:
     void changed();
+    void gameSet(int percent); // by hand
 
 private:
     void look();
@@ -58,6 +64,11 @@ private:
     void ask(const std::function<void(const QList<Stream> &)> &done);
     int which(const Stream &s, const QList<qint64> &mine, const QPair<qint64, QString> &music) const; // as m_levels
     void apply();
+    void hold();
+    QProcess *m_events = nullptr; // tells of new sounds while one is kept
+    QTimer m_soon, m_later;
+    QSet<int> m_held;
+    int m_keep = -1;
     static void run(QObject *owner, const QStringList &arguments, const std::function<void(const QByteArray &)> &done);
     QTimer m_timer, m_settle;
     int m_levels[3] = { -1, -1, -1 };

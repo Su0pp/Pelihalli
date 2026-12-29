@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Window
 
-// What opens over a game: the time, how long it has been on, the controller's battery, what's playing,
+// What opens over a game: the time, how long it has been on, how busy the computer is, batteries, what's playing,
 // how loud it is, its achievements, notes about it, a screenshot, a recording, and closing it.
 Window {
     id: win
@@ -33,6 +33,8 @@ Window {
         Library.achievements.open(id)
         Library.media.watching = true
         Library.volume.watching = true
+        Library.performance.watching = true
+        Library.batteries.watching = true
         Layer.cover(win)
         open = true
         visible = true
@@ -44,6 +46,8 @@ Window {
         if (atOnce) visible = false // it isn't over the game any more
         Library.media.watching = false
         Library.volume.watching = false
+        Library.performance.watching = false
+        Library.batteries.watching = false
         Library.notes.flush()
         osk.close()
         going.start()
@@ -55,10 +59,20 @@ Window {
     function show(p) {
         panel = panel === p ? "" : p
         if (panel === "achievements") { list.currentIndex = 0; list.positionViewAtBeginning(); list.forceActiveFocus() }
-        else if (panel === "notes") pad.forceActiveFocus(Qt.TabFocusReason)
+        else if (panel === "notes") pad.focusNote()
         else if (panel === "sound") Nav.first(sounds)
         else if (panel === "close") stay.forceActiveFocus(Qt.TabFocusReason)
         else (p === "close" ? quit : p === "notes" ? scribble : p === "sound" ? tuner : trophies).forceActiveFocus(Qt.TabFocusReason)
+    }
+    readonly property var busy: Library.performance.now
+    function degrees(t) { return t > 0 ? qsTr("%1 °C").arg(t) : "" }
+    function gigabytes(used, all) { return qsTr("%1 / %2 GB").arg(Number(used ?? 0).toLocaleString(Qt.locale(), "f", 1)).arg(Math.round(all ?? 0)) }
+    // The controller that's in use comes from Input, which knows more kinds of them than the system does
+    readonly property var cells: {
+        const kinds = { laptop: [qsTr("Computer"), Icons.laptop], gamepad: [qsTr("Controller"), Icons.gamepad], headset: [qsTr("Headset"), Icons.headset], mouse: [qsTr("Mouse"), Icons.mouse], keyboard: [qsTr("Keyboard"), Icons.keyboardKeys], phone: [qsTr("Phone"), Icons.phone], other: [qsTr("Device"), Icons.battery] }
+        const own = Input.padBattery >= 0
+        const all = (own ? [{ kind: "gamepad", model: "", percent: Input.padBattery, charging: Input.padCharging }] : []).concat(Library.batteries.all.filter(b => !own || b.kind !== "gamepad"))
+        return all.slice(0, 7).map(b => ({ name: b.model !== "" && (b.kind === "other" || all.filter(o => o.kind === b.kind).length > 1) ? b.model : kinds[b.kind][0], icon: kinds[b.kind][1], percent: b.percent, charging: b.charging }))
     }
     function clock(s) { const m = Math.floor(s / 60), r = String(Math.floor(s % 60)).padStart(2, "0"); return m < 60 ? m + ":" + r : Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0") + ":" + r }
     function hours(s) { return s < 3600 ? qsTr("%1 min").arg(Math.floor(s / 60)) : qsTr("%1 h %2 min").arg(Math.floor(s / 3600)).arg(Math.floor(s % 3600 / 60)) }
@@ -107,6 +121,42 @@ Window {
             spacing: 2
             Text { text: win.now.toLocaleTimeString(Qt.locale(), Locale.ShortFormat); color: Theme.text; font { family: Theme.font; pixelSize: 56; weight: Font.Medium } }
             Text { text: win.now.toLocaleDateString(Qt.locale(), Locale.LongFormat); color: Theme.textDim; font { family: Theme.font; pixelSize: 20 } }
+            Item { width: 1; height: 20 }
+            Rectangle {
+                visible: Object.keys(win.busy).length > 0
+                width: 348
+                height: meters.height + 36
+                radius: Theme.radiusXL
+                color: Theme.surface
+                border { width: 1; color: Theme.outlineDim }
+                Column {
+                    id: meters
+                    x: 24; y: 20
+                    spacing: 6
+                    Row {
+                        bottomPadding: 8
+                        visible: win.busy.fps !== undefined
+                        spacing: 12
+                        Text { id: rate; text: win.busy.fps ?? ""; color: Theme.text; font { family: Theme.font; pixelSize: 40; weight: Font.Medium; features: ({ "tnum": 1 }) } }
+                        Column {
+                            anchors.verticalCenter: rate.verticalCenter
+                            Text { text: qsTr("frames a second"); color: Theme.textDim; font { family: Theme.font; pixelSize: 15 } }
+                            Text { text: qsTr("average %1, lowest %2 this minute").arg(win.busy.average ?? 0).arg(win.busy.lowest ?? 0); color: Theme.textMuted; font { family: Theme.font; pixelSize: 14 } }
+                        }
+                    }
+                    Text {
+                        visible: Settings.overlayFps && Library.performance.canMeasure && win.busy.fps === undefined
+                        width: parent.width; bottomPadding: 8
+                        wrapMode: Text.WordWrap
+                        text: qsTr("No frame rate from this game")
+                        color: Theme.textMuted; font { family: Theme.font; pixelSize: 14 }
+                    }
+                    Meter { visible: win.busy.gpu !== undefined; name: qsTr("Graphics card"); value: qsTr("%1 %").arg(win.busy.gpu ?? 0); more: win.degrees(win.busy.gpuTemp); level: (win.busy.gpu ?? 0) / 100; tint: Theme.green }
+                    Meter { visible: win.busy.vram !== undefined; name: qsTr("Its memory"); value: win.gigabytes(win.busy.vram, win.busy.vramTotal); level: (win.busy.vram ?? 0) / (win.busy.vramTotal || 1); tint: Theme.green }
+                    Meter { visible: win.busy.cpu !== undefined; name: qsTr("Processor"); value: qsTr("%1 %").arg(win.busy.cpu ?? 0); more: win.degrees(win.busy.cpuTemp); level: (win.busy.cpu ?? 0) / 100; tint: Theme.blue }
+                    Meter { visible: win.busy.memory !== undefined; name: qsTr("Memory"); value: win.gigabytes(win.busy.memory, win.busy.memoryTotal); level: (win.busy.memory ?? 0) / (win.busy.memoryTotal || 1); tint: Theme.purple }
+                }
+            }
         }
         Column {
             anchors { right: parent.right; top: parent.top; margins: 56 }
@@ -125,12 +175,18 @@ Window {
             }
             Text { anchors.right: parent.right; visible: !logo.visible; width: Math.min(implicitWidth, 720); elide: Text.ElideRight; text: win.game.name ?? ""; textFormat: Text.PlainText; color: Theme.text; font { family: Theme.font; pixelSize: 34; weight: Font.Medium } }
             Text { anchors.right: parent.right; text: qsTr("%1 this time").arg(win.hours(win.seconds)) + "  ·  " + qsTr("%1 in all").arg(Theme.duration(win.game.playtime ?? 0)); color: Theme.textDim; font { family: Theme.font; pixelSize: 18 } }
-            Row {
-                anchors.right: parent.right
-                spacing: 6
-                visible: Input.padBattery >= 0
-                Icon { anchors.verticalCenter: parent.verticalCenter; size: 22; path: Input.padCharging ? Icons.batteryCharging : Input.padBattery <= 25 ? Icons.batteryLow : Input.padBattery >= 90 ? Icons.batteryFull : Icons.battery; color: Input.padBattery <= 25 && !Input.padCharging ? Theme.orange : Theme.textDim }
-                Text { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Controller %1 %").arg(Input.padBattery); color: Theme.textDim; font { family: Theme.font; pixelSize: 18 } }
+            Repeater {
+                model: win.cells
+                Row {
+                    id: cell
+                    required property var modelData
+                    readonly property bool low: modelData.percent <= 25 && !modelData.charging
+                    anchors.right: parent.right
+                    spacing: 6
+                    Icon { anchors.verticalCenter: parent.verticalCenter; size: 20; path: cell.modelData.icon; color: Theme.textMuted }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: qsTr("%1  %2 %").arg(cell.modelData.name).arg(cell.modelData.percent); textFormat: Text.PlainText; color: cell.low ? Theme.orange : Theme.textDim; font { family: Theme.font; pixelSize: 18 } }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; size: 20; path: cell.modelData.charging ? Icons.batteryCharging : cell.low ? Icons.batteryLow : cell.modelData.percent >= 90 ? Icons.batteryFull : Icons.battery; color: cell.low ? Theme.orange : Theme.textDim }
+                }
             }
         }
 
@@ -182,8 +238,7 @@ Window {
             border { width: 1; color: Theme.outline }
             visible: win.panel === "notes"
             MouseArea { anchors.fill: parent }
-            Text { id: about; anchors { left: parent.left; top: parent.top; margins: 24 } text: qsTr("Notes"); color: Theme.text; font { family: Theme.font; pixelSize: Theme.textTitle; weight: Font.Medium } }
-            GameNote { id: pad; textSize: 17; gameId: win.gameId; navigable: visible; anchors { left: parent.left; right: parent.right; top: about.bottom; bottom: parent.bottom; margins: 24; topMargin: 16 } }
+            NoteBox { id: pad; prominent: true; textSize: 17; gameId: win.gameId; anchors { fill: parent; margins: 24; topMargin: 20 } }
         }
 
         Rectangle {

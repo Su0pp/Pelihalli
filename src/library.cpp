@@ -576,6 +576,12 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
         const QList<qint64> own = m_gamePids.values();
         return own + Processes::descendants(own);
     };
+    connect(&m_volume, &Volume::gameSet, this, [this](int percent) {
+        if (m_loudGame.isEmpty())
+            return;
+        QSettings().setValue("gameVolume/"_L1 + m_loudGame, percent);
+        m_volume.keep(percent);
+    });
     m_notes.copies = [this](const QString &id) { return m_model.copies(id); };
     connect(&m_notes, &Notes::failed, this, &Library::failed);
     m_captures.unfinished = [this] { return m_recorder.file(); };
@@ -1577,6 +1583,13 @@ void Library::stopPreparing(const QString &id)
     emit revisionChanged();
 }
 
+// Whether games write down their frame rate for the overlay
+static bool measures()
+{
+    const QSettings s;
+    return s.value(u"overlayFps"_s, false).toBool() && s.value(u"overlay"_s, true).toBool();
+}
+
 bool Library::start(const Game &g, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &environment, bool flatpak)
 {
     const QString id = g.id;
@@ -1585,9 +1598,16 @@ bool Library::start(const Game &g, const QString &token, const QStringList &comm
         defaults.remove(u"fps"_s);
     beginDisplay(g);
     const QSize screen = m_display.size().isValid() ? m_display.size() : screenSize();
+    QVariantMap switches = Extras::together(defaults, Extras::parse(g.extras));
+    if (measures() && !flatpak) { // which couldn't write there
+        QDir().mkpath(Performance::folder());
+        Performance::clean();
+        switches[u"measure"_s] = true;
+        switches[u"number"_s] = Performance::wanted() == Performance::Number;
+    }
     // The launchers are left alone: the switches are for games
     const Extras::Wrap extras = g.isLauncher() ? Extras::Wrap()
-        : Extras::wrap(Extras::together(defaults, Extras::parse(g.extras)), Extras::tools(), screen, isWindowsGame(g) || flatpak);
+        : Extras::wrap(switches, Extras::tools(), screen, isWindowsGame(g) || flatpak);
     const QStringList cmd = extras.before + command;
     QProcessEnvironment env = environment;
     for (const auto &[key, value] : extras.env)
@@ -1907,8 +1927,11 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         QSet<qint64> all;
         for (const QList<qint64> &pids : std::as_const(playing))
             all.unite(QSet<qint64>(pids.cbegin(), pids.cend()));
-        if (std::exchange(m_gamePids, all) != all)
+        if (std::exchange(m_gamePids, all) != all) {
             m_hotkey.refresh(); // its window may have been there first
+            m_volume.again();
+        }
+        followVolume();
         if (m_gameMode.enabled())
             m_gameMode.follow(playing);
     }
@@ -1939,6 +1962,22 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
 
 void Library::chime(bool rare) { Chime::play(rare); }
 bool Library::canChime() { return Chime::canPlay(); }
+
+// How loud a game was made in the overlay counts the next time as well. It's kept by game and not by
+// program, as many share a name for that, such as Wine's.
+void Library::followVolume()
+{
+    QString id;
+    for (auto it = m_sessions.cbegin(); it != m_sessions.cend() && id.isEmpty(); ++it)
+        if (const Game *g = m_model.find(it.key()); g && g->kind == "game"_L1)
+            id = it.key();
+    if (id == m_loudGame)
+        return;
+    m_loudGame = id;
+    m_volume.keep(-1);
+    if (!id.isEmpty())
+        m_volume.keep(QSettings().value("gameVolume/"_L1 + id, -1).toInt());
+}
 
 int Library::sessionSeconds(const QString &id) const
 {
@@ -2053,7 +2092,15 @@ void Library::setExtra(const QString &id, const QString &key, const QVariant &va
 QString Library::steamOptions(const QString &id, int) const
 {
     const Game *g = m_model.find(id);
-    return g ? Extras::forSteam(Extras::together(m_extras, Extras::parse(g->extras)), Extras::tools(), screenSize()) : QString();
+    if (!g)
+        return {};
+    QVariantMap switches = Extras::together(m_extras, Extras::parse(g->extras));
+    if (measures()) {
+        QDir().mkpath(Performance::folder());
+        switches[u"measure"_s] = true;
+        switches[u"number"_s] = Performance::wanted() == Performance::Number;
+    }
+    return Extras::forSteam(switches, Extras::tools(), screenSize());
 }
 
 QString Library::picturesFolder()

@@ -11,6 +11,7 @@
 #include "shortcuts.h"
 #include "stats.h"
 #include "extras.h"
+#include "batteries.h"
 #include "captures.h"
 #include "galaxy.h"
 #include "game.h"
@@ -19,6 +20,7 @@
 #include "media.h"
 #include "notes.h"
 #include "online.h"
+#include "performance.h"
 #include "recorder.h"
 #include "processes.h"
 #include "importer.h"
@@ -177,6 +179,8 @@ class Library : public QObject
     Q_PROPERTY(Hotkey *hotkey READ hotkey CONSTANT)
     Q_PROPERTY(Notes *notes READ notes CONSTANT)
     Q_PROPERTY(Recorder *recorder READ recorder CONSTANT)
+    Q_PROPERTY(Performance *performance READ performance CONSTANT)
+    Q_PROPERTY(Batteries *batteries READ batteries CONSTANT)
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
@@ -226,6 +230,8 @@ public:
     Hotkey *hotkey() { return &m_hotkey; }
     Notes *notes() { return &m_notes; }
     Recorder *recorder() { return &m_recorder; }
+    Performance *performance() { return &m_performance; }
+    Batteries *batteries() { return &m_batteries; }
     // How long a game has been on this time, in seconds
     Q_INVOKABLE int sessionSeconds(const QString &id) const;
     bool isGameProcess(qint64 pid) const;
@@ -407,6 +413,10 @@ private:
     Hotkey m_hotkey;
     Notes m_notes{ &m_model };
     Recorder m_recorder;
+    Performance m_performance;
+    Batteries m_batteries;
+    QString m_loudGame; // the one whose volume is kept
+    void followVolume();
     QSet<qint64> m_gamePids; // of the games that are on, as of the last look
     void beginDisplay(const Game &game);
     void followDisplay();

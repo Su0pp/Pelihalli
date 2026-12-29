@@ -43,6 +43,8 @@ class Settings : public QObject
     Q_PROPERTY(QString achievementSoundFile READ achievementSoundFile WRITE setAchievementSoundFile NOTIFY changed) // "": Pelihalli's own
     // The overlay over a game: whether there's one, its key as Hyprland writes it, and Input::overlayButton
     Q_PROPERTY(bool overlay READ overlay WRITE setOverlay NOTIFY changed)
+    Q_PROPERTY(bool overlayFpsShown READ overlayFpsShown WRITE setOverlayFpsShown NOTIFY changed)
+    Q_PROPERTY(bool overlayFps READ overlayFps WRITE setOverlayFps NOTIFY changed)
     Q_PROPERTY(QString overlayKeys READ overlayKeys WRITE setOverlayKeys NOTIFY changed)
     Q_PROPERTY(QString overlayPad READ overlayPad WRITE setOverlayPad NOTIFY changed)
     // Recordings, see Recorder::Options
@@ -110,6 +112,10 @@ public:
     void setAchievementSoundFile(const QString &v) { set("achievementSoundFile", v); }
     bool overlay() const { return get("overlay", true).toBool(); }
     void setOverlay(bool v) { set("overlay", v); }
+    bool overlayFpsShown() const { return get("overlayFpsShown", false).toBool(); }
+    void setOverlayFpsShown(bool v) { set("overlayFpsShown", v); }
+    bool overlayFps() const { return get("overlayFps", false).toBool(); }
+    void setOverlayFps(bool v) { set("overlayFps", v); }
     QString overlayKeys() const { return get("overlayKeys", QStringLiteral("CTRL + SHIFT + Tab")).toString(); }
     void setOverlayKeys(const QString &v) { set("overlayKeys", v); }
     QString overlayPad() const { return get("overlayPad", QStringLiteral("hold")).toString(); }

@@ -20,7 +20,14 @@ Rectangle {
         if (Input.device === "gamepad") { input.cursorPosition = input.length; Window.window.keyboard.openFor(root) }
         else { input.forceActiveFocus(); input.cursorPosition = input.length }
     }
-    function insert(t) { input.insert(input.cursorPosition, t); edited() }
+    // Return in a list begins its next line, and on an empty one ends the list
+    function newLine() {
+        const at = input.cursorPosition, m = /^(\s*[-*+] )(\[[ xX]\] )?(.*)$/.exec(line)
+        if (m && m[3].trim() === "") input.remove(at - line.length, at)
+        else input.insert(at, "\n" + (m ? m[1] + (m[2] ? "[ ] " : "") : ""))
+        edited()
+    }
+    function insert(t) { if (t === "\n") { newLine(); return } input.insert(input.cursorPosition, t); edited() }
     function erase() { if (input.cursorPosition > 0) { input.remove(input.cursorPosition - 1, input.cursorPosition); edited() } }
     function paste() { input.paste(); edited() }
 
@@ -65,6 +72,8 @@ Rectangle {
             selectByMouse: true
             font { family: Theme.font; pixelSize: root.textSize }
             onTextChanged: if (activeFocus) root.edited()
+            Keys.onReturnPressed: root.newLine()
+            Keys.onEnterPressed: root.newLine()
             onCursorRectangleChanged: {
                 if (cursorRectangle.y < flick.contentY) flick.contentY = cursorRectangle.y
                 else if (cursorRectangle.y + cursorRectangle.height > flick.contentY + flick.height) flick.contentY = cursorRectangle.y + cursorRectangle.height - flick.height

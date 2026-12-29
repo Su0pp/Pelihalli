@@ -16,6 +16,71 @@ Volume::Volume(QObject *parent) : QObject(parent)
     connect(&m_timer, &QTimer::timeout, this, &Volume::look);
     m_settle.setSingleShot(true);
     m_settle.setInterval(900);
+    // It takes a moment until a new sound says whose it is, and longer until the game's processes are known
+    m_soon.setSingleShot(true);
+    m_soon.setInterval(150);
+    m_later.setSingleShot(true);
+    m_later.setInterval(2500);
+    connect(&m_soon, &QTimer::timeout, this, &Volume::hold);
+    connect(&m_later, &QTimer::timeout, this, &Volume::hold);
+}
+
+void Volume::keep(int percent)
+{
+    if (percent == m_keep || !works())
+        return;
+    const bool began = m_keep < 0;
+    m_keep = percent;
+    if (percent < 0) {
+        m_soon.stop();
+        m_later.stop();
+        m_held.clear();
+        if (m_events) {
+            m_events->disconnect(this);
+            m_events->kill();
+            m_events->deleteLater();
+            m_events = nullptr;
+        }
+    } else if (began) {
+        m_events = new QProcess(this);
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"LC_ALL"_s, u"C.UTF-8"_s);
+        m_events->setProcessEnvironment(env);
+        m_events->setStandardErrorFile(QProcess::nullDevice());
+        connect(m_events, &QProcess::readyRead, this, [this] {
+            while (m_events->canReadLine())
+                if (const QByteArray line = m_events->readLine(); line.contains("sink-input") && line.contains("'new'"))
+                    again();
+        });
+        m_events->start(u"pactl"_s, { u"subscribe"_s }, QIODevice::ReadOnly);
+        again();
+    }
+}
+
+void Volume::again()
+{
+    if (m_keep < 0)
+        return;
+    m_soon.start();
+    m_later.start();
+}
+
+void Volume::hold()
+{
+    if (m_keep < 0)
+        return;
+    ask([this](const QList<Stream> &streams) {
+        if (m_keep < 0)
+            return;
+        const QList<qint64> mine = processes ? processes() : QList<qint64>();
+        for (const Stream &s : streams) {
+            if (m_held.contains(s.index) || !ofGame(s, mine))
+                continue;
+            m_held << s.index;
+            if (s.level != m_keep)
+                run(this, { u"set-sink-input-volume"_s, QString::number(s.index), QString::number(m_keep) + u'%' }, [](const QByteArray &) {});
+        }
+    });
 }
 
 bool Volume::works() { return !QStandardPaths::findExecutable(u"pactl"_s).isEmpty(); }
@@ -191,6 +256,8 @@ void Volume::set(const QString &what, int percent)
     m_settle.start();
     emit changed();
     apply();
+    if (which == 1)
+        emit gameSet(m_levels[1]);
 }
 
 // One after the other. While a slider is dragged only the last place counts.

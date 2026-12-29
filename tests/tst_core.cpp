@@ -4,7 +4,10 @@
 #include "../src/windowwatch.h"
 #include "../src/hotkey.h"
 #include "../src/media.h"
+#include "../src/batteries.h"
 #include "../src/notes.h"
+#include "../src/performance.h"
+#include "../src/extras.h"
 #include "../src/recorder.h"
 #include "../src/processes.h"
 #include "../src/volume.h"
@@ -3142,6 +3145,9 @@ last: 'wrapped
     void processTree();
     void gameNotes();
     void recorder();
+    void performance();
+    void batteries();
+    void keepsVolume();
 
     void captures()
     {
@@ -4023,6 +4029,173 @@ void TestCore::recorder()
     home.isNull() ? qunsetenv("HOME") : qputenv("HOME", home);
     config.isNull() ? qunsetenv("XDG_CONFIG_HOME") : qputenv("XDG_CONFIG_HOME", config);
     flatpaks.isNull() ? qunsetenv("FLATPAK_USER_DIR") : qputenv("FLATPAK_USER_DIR", flatpaks);
+}
+
+void TestCore::performance()
+{
+    const Performance::Busy first = Performance::busy("cpu  100 0 50 800 50 0 0 0 30 0\ncpu0 1 1 1 1\n");
+    QCOMPARE(first.all, 1000);
+    QCOMPARE(first.idle, 850);
+
+    QTemporaryDir dir;
+    const auto put = [&](const QString &name, const QByteArray &data) {
+        QDir().mkpath(QFileInfo(dir.filePath(name)).path());
+        QFile f(dir.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(data);
+    };
+    put(u"proc/stat"_s, "cpu  160 0 65 825 50 0 0 0 30 0\n");
+    put(u"proc/meminfo"_s, "MemTotal:       33554432 kB\nMemFree: 5 kB\nMemAvailable:   25165824 kB\n");
+    put(u"sys/class/hwmon/hwmon0/name"_s, "nvme\n");
+    put(u"sys/class/hwmon/hwmon0/temp1_input"_s, "31000\n");
+    put(u"sys/class/hwmon/hwmon1/name"_s, "coretemp\n");
+    put(u"sys/class/hwmon/hwmon1/temp1_input"_s, "61600\n");
+    // A processor's own graphics, and a card
+    for (const auto &[card, load, memory, warm] : { std::tuple{ "card0", "3", "536870912", "40000" }, std::tuple{ "card1", "97", "17179869184", "71000" } }) {
+        const QString at = "sys/class/drm/"_L1 + QLatin1String(card) + "/device/"_L1;
+        put(at + "gpu_busy_percent"_L1, load);
+        put(at + "mem_info_vram_total"_L1, memory);
+        put(at + "mem_info_vram_used"_L1, "4294967296");
+        put(at + "hwmon/hwmon5/temp1_input"_L1, warm);
+    }
+    Performance::Busy last = first;
+    const QVariantMap m = Performance::system(dir.path(), &last);
+    QCOMPARE(m[u"cpu"_s].toInt(), 75);
+    QCOMPARE(m[u"cpuTemp"_s].toInt(), 62);
+    QCOMPARE(m[u"memory"_s].toDouble(), 8.0);
+    QCOMPARE(m[u"memoryTotal"_s].toDouble(), 32.0);
+    QCOMPARE(m[u"gpu"_s].toInt(), 97);
+    QCOMPARE(m[u"gpuTemp"_s].toInt(), 71);
+    QCOMPARE(m[u"vram"_s].toDouble(), 4.0);
+    QVERIFY(Performance::system(u"/nothing"_s, &last).isEmpty());
+
+    // MangoHud's log
+    const QByteArray head = "os,cpu,gpu,ram,kernel,driver,cpuscheduler\nArch,x,y,1,2,3,4\nfps,frametime,cpu_load,cpu_power,gpu_load,cpu_temp,gpu_temp,gpu_core_clock,gpu_mem_clock,gpu_vram_used,gpu_power,ram_used,swap_used,process_rss,cpu_mhz,elapsed\n";
+    const QByteArray rest = ",7,20,0,90,60,70,1,1,1,1,1,1,1,1,99\n";
+    QVariantMap f = Performance::frames(head + "144.4" + rest + "60" + rest + "120" + rest + "13");
+    QCOMPARE(f[u"fps"_s].toInt(), 120);
+    QCOMPARE(f[u"average"_s].toInt(), 108);
+    QCOMPARE(f[u"lowest"_s].toInt(), 60);
+    QVERIFY(Performance::frames(head).isEmpty() && Performance::frames({}).isEmpty());
+    put(u"log/game_1.csv"_s, head + "50" + rest);
+    put(u"log/game_1_summary.csv"_s, "1,2\n");
+    QCOMPARE(Performance::latest(dir.filePath(u"log"_s), 5)[u"fps"_s].toInt(), 50);
+    put(u"log/game_2.csv"_s, head + ("30" + rest).repeated(2000));
+    {
+        QFile old(dir.filePath(u"log/game_1.csv"_s));
+        QVERIFY(old.open(QIODevice::ReadWrite) && old.setFileTime(QDateTime::currentDateTime().addSecs(-100), QFileDevice::FileModificationTime));
+    }
+    QCOMPARE(Performance::latest(dir.filePath(u"log"_s), 5)[u"fps"_s].toInt(), 30);
+    // Several processes that draw: some have nothing to tell, and the game was begun after its launcher
+    const QString many = dir.filePath(u"many"_s);
+    const auto age = [&](const QString &name, int seconds) {
+        QFile f(dir.filePath(name));
+        QVERIFY(f.open(QIODevice::ReadWrite) && f.setFileTime(QDateTime::currentDateTime().addSecs(-seconds), QFileDevice::FileModificationTime));
+    };
+    put(u"many/Game_2026-12-29_03-10-27.csv"_s, head + "72" + rest);
+    age(u"many/Game_2026-12-29_03-10-27.csv"_s, 3);
+    put(u"many/Helper_2026-12-29_03-10-40.csv"_s, head);
+    QCOMPARE(Performance::latest(many, 6)[u"fps"_s].toInt(), 72);
+    put(u"many/Helper_2026-12-29_03-10-40.csv"_s, head + "0.4" + rest);
+    QCOMPARE(Performance::latest(many, 6)[u"fps"_s].toInt(), 72);
+    put(u"many/Launcher_2026-12-29_03-10-02.csv"_s, head + "60" + rest);
+    QCOMPARE(Performance::latest(many, 6)[u"fps"_s].toInt(), 72);
+    age(u"many/Game_2026-12-29_03-10-27.csv"_s, 100);
+    QCOMPARE(Performance::latest(many, 6)[u"fps"_s].toInt(), 60);
+
+    // What the game is started with
+    const QVariantMap tools{ { u"mangohud"_s, true }, { u"gamescope"_s, true } };
+    const auto config = [&](const QVariantMap &x, bool windows) {
+        for (const auto &[k, v] : Extras::wrap(x, tools, {}, windows).env)
+            if (k == "MANGOHUD_CONFIG"_L1)
+                return v;
+        return QString();
+    };
+    QVERIFY(config({ { u"measure"_s, true } }, true).startsWith("read_cfg,no_display=0,alpha=0,"_L1));
+    QVERIFY(config({ { u"measure"_s, true }, { u"fps"_s, 60 } }, true).endsWith("/pelihalli/fps,fps_limit=60"_L1));
+    QVERIFY(config({ { u"measure"_s, true }, { u"hud"_s, true } }, false).startsWith("read_cfg,autostart_log=1,"_L1));
+    QVERIFY(config({ { u"measure"_s, true }, { u"number"_s, true } }, true).startsWith("read_cfg,no_display=0,gpu_stats=0,cpu_stats=0,frametime=0,frame_timing=0,background_alpha=0,width=8000,table_columns=64,autostart_log=1,"_L1));
+    QCOMPARE(config({ { u"fps"_s, 60 } }, true), u"read_cfg,no_display,fps_limit=60"_s);
+    QVERIFY(Extras::wrap({ { u"measure"_s, true } }, {}, {}, true).env.isEmpty());
+}
+
+void TestCore::batteries()
+{
+    const auto look = [](uint type, double percent, uint state, bool supply = false, uint level = 0) {
+        return Batteries::parse({ { u"Type"_s, type }, { u"Percentage"_s, percent }, { u"State"_s, state }, { u"PowerSupply"_s, supply }, { u"BatteryLevel"_s, level }, { u"IsPresent"_s, true }, { u"Model"_s, u" G Pro "_s } });
+    };
+    QCOMPARE(look(5, 54.6, 2), (QVariantMap{ { u"kind"_s, u"mouse"_s }, { u"model"_s, u"G Pro"_s }, { u"percent"_s, 55 }, { u"charging"_s, false } }));
+    QCOMPARE(look(2, 80, 1, true)[u"kind"_s].toString(), u"laptop"_s);
+    QVERIFY(look(2, 80, 1, true)[u"charging"_s].toBool());
+    QCOMPARE(look(2, 80, 2)[u"kind"_s].toString(), u"other"_s);
+    QCOMPARE(look(17, 0, 2, false, 3)[u"percent"_s].toInt(), 25);
+    QVERIFY(look(1, 0, 0, true).isEmpty()); // a cable
+    QVERIFY(look(17, 0, 0).isEmpty());      // switched off
+
+    QTemporaryDir dir;
+    const auto put = [&](const QString &name, const QByteArray &data) {
+        QDir().mkpath(QFileInfo(dir.filePath(name)).path());
+        QFile f(dir.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(data);
+    };
+    put(u"AC/type"_s, "Mains\n");
+    put(u"BAT0/type"_s, "Battery\n");
+    put(u"BAT0/capacity"_s, "77\n");
+    put(u"BAT0/status"_s, "Charging\n");
+    put(u"hid-1/type"_s, "Battery\n");
+    put(u"hid-1/scope"_s, "Device\n");
+    put(u"hid-1/capacity"_s, "20\n");
+    put(u"hid-1/model_name"_s, "Some Mouse\n");
+    const QVariantList all = Batteries::fromKernel(dir.path());
+    QCOMPARE(all.size(), 2);
+    QCOMPARE(all[0].toMap()[u"kind"_s].toString(), u"laptop"_s);
+    QCOMPARE(all[1].toMap()[u"model"_s].toString(), u"Some Mouse"_s);
+}
+
+// With a stand-in for pactl that tells of a new sound now and then
+void TestCore::keepsVolume()
+{
+    QTemporaryDir dir;
+    const auto put = [&](const QString &name, const QByteArray &data) {
+        QFile f(dir.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(data);
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    };
+    const auto log = [&] {
+        QFile f(dir.filePath(u"log"_s));
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    };
+    const auto stream = [](int index, int pid, int level) { return u"{\"index\":%1,\"volume\":{\"mono\":{\"value_percent\":\"%3%\"}},\"properties\":{\"application.process.id\":\"%2\"}}"_s.arg(index).arg(pid).arg(level).toUtf8(); };
+    put(u"streams"_s, "[" + stream(1, 999991, 100) + "," + stream(2, 999992, 100) + "]");
+    put(u"pactl"_s, "#!/bin/sh\ncd \"" + dir.path().toUtf8() + "\"\ncase \"$*\" in subscribe) while :; do if [ -e ring ]; then rm ring; echo \"Event 'new' on sink-input #3\"; fi; sleep 0.1; done;; *sink-inputs) cat streams;; *clients) echo '[]';; set-*) echo \"$*\" >> log;; esac\n");
+    const QByteArray path = qgetenv("PATH");
+    qputenv("PATH", dir.path().toUtf8() + ":" + path);
+    {
+        Volume v;
+        v.processes = [] { return QList<qint64>{ 999991, 999993 }; };
+        v.keep(40);
+        QTRY_COMPARE(log(), u"set-sink-input-volume 1 40%\n"_s);
+        QTest::qWait(3000);
+        QCOMPARE(log(), u"set-sink-input-volume 1 40%\n"_s); // only once, and not another program's
+        put(u"streams"_s, "[" + stream(1, 999991, 70) + "," + stream(2, 999992, 100) + "," + stream(3, 999993, 100) + "]");
+        put(u"ring"_s, "x");
+        QTRY_COMPARE(log(), u"set-sink-input-volume 1 40%\nset-sink-input-volume 3 40%\n"_s);
+        // By hand
+        QSignalSpy set(&v, &Volume::gameSet);
+        v.setWatching(true);
+        QTRY_COMPARE(v.game(), 100);
+        v.set(u"game"_s, 62);
+        QCOMPARE(set.count(), 1);
+        QCOMPARE(set.first().first().toInt(), 62);
+        v.setWatching(false);
+        v.keep(-1);
+        put(u"streams"_s, "[" + stream(9, 999991, 100) + "]");
+        QTest::qWait(400);
+        QVERIFY(!log().contains("volume 9"_L1));
+    }
+    qputenv("PATH", path);
 }
 #endif
 

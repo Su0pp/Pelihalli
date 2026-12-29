@@ -1,4 +1,5 @@
 #include "extras.h"
+#include "performance.h"
 
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -84,11 +85,13 @@ Extras::Wrap Extras::wrap(const QVariantMap &x, const QVariantMap &tools, const 
         if (on("hud") && has("mangoapp"))
             out.before << u"--mangoapp"_s;
         out.before << u"--"_s;
-    } else if ((on("hud") || fps) && has("mangohud")) {
+    } else if ((on("hud") || fps || on("measure")) && has("mangohud")) {
         // MangoHud also does the limiting, with its numbers hidden when they aren't wanted. The
         // user's own MangoHud settings go on counting.
         QStringList config;
-        if (!on("hud"))
+        if (on("measure"))
+            config << Performance::config(on("hud") ? Performance::Everything : on("number") ? Performance::Number : Performance::Nothing);
+        else if (!on("hud"))
             config << u"no_display"_s;
         if (fps)
             config << u"fps_limit=%1"_s.arg(fps);
