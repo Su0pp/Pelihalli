@@ -12,8 +12,12 @@
 #include "desktop.h"
 #include "emulators.h"
 #include "library.h"
+#include "timing.h"
 
 #include <cstring>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -30,7 +34,8 @@ int main(int argc, char *argv[])
             fputs("Pelihalli isn't running.\n", stderr);
             return 1;
         }
-    QGuiApplication app(argc, argv);
+    TimedApplication::begin();
+    TimedApplication app(argc, argv);
     app.setOrganizationName(u"pelihalli"_s);
     app.setApplicationName(u"pelihalli"_s);
     app.setApplicationDisplayName(u"Pelihalli"_s);
@@ -94,9 +99,32 @@ int main(int argc, char *argv[])
     engine.setInitialProperties({ { u"wantFullscreen"_s, args.isSet(u"fullscreen"_s) }, { u"wantCouch"_s, args.isSet(u"couch"_s) }, { u"firstGame"_s, game } });
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    TimedApplication::mark("begins to load");
     engine.load(QUrl(u"qrc:/Pelihalli/qml/Main.qml"_s));
     if (engine.rootObjects().isEmpty())
         return 1;
+    TimedApplication::mark("loaded");
+    // In the tray, or out of the way of a game, its pictures don't take the graphics card's memory.
+    // They're still here, so they only have to be handed over again.
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
+        window->setPersistentSceneGraph(false);
+        QObject::connect(window, &QQuickWindow::sceneGraphInvalidated, window, [] { TimedApplication::mark("pictures handed back"); }, Qt::DirectConnection);
+        QObject::connect(window, &QWindow::visibleChanged, window, [window](bool visible) {
+            if (visible)
+                return;
+            window->releaseResources();
+            QTimer::singleShot(1000, window, [window] {
+#ifdef __GLIBC__
+                if (!window->isVisible())
+                    ::malloc_trim(0); // what's free goes back to the system
+#endif
+            });
+        }, Qt::QueuedConnection);
+    }
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first()))
+        QObject::connect(window, &QQuickWindow::frameSwapped, &app, [] { TimedApplication::mark("first frame"); }, Qt::SingleShotConnection);
+    if (auto *lib = engine.singletonInstance<Library *>(u"Pelihalli"_s, u"Library"_s))
+        QObject::connect(lib, &Library::scanningChanged, &app, [lib] { if (!lib->scanning()) TimedApplication::mark("looked through the games"); });
     QObject::connect(&instance, SIGNAL(showAsked()), engine.rootObjects().first(), SLOT(present()));
     QObject::connect(&instance, SIGNAL(screenshotAsked()), engine.rootObjects().first(), SLOT(takeScreenshot()));
     QObject::connect(&instance, SIGNAL(overlayAsked()), engine.rootObjects().first(), SLOT(toggleOverlay()));
@@ -133,6 +161,12 @@ int main(int argc, char *argv[])
                 win->resize(step.section(u':', 1, 1).toInt(), step.section(u':', 2, 2).toInt());
             else if (step.startsWith("achieve"_L1)) // or "achieve:rare"
                 from->singletonInstance<Library *>(u"Pelihalli"_s, u"Library"_s)->sampleAchievement(step.endsWith("rare"_L1));
+            else if (step == "hide"_L1)
+                win->hide();
+            else if (step == "show"_L1)
+                win->show();
+            else if (step.startsWith("mark:"_L1))
+                TimedApplication::mark(qPrintable(step.mid(5)));
             else if (step.startsWith("backup:"_L1)) // into a folder
                 from->singletonInstance<Library *>(u"Pelihalli"_s, u"Library"_s)->archive()->make(step.mid(7), true);
             else if (step.startsWith("restore:"_L1)) { // a file, and then it starts again without these keys

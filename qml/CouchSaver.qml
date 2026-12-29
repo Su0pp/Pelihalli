@@ -82,30 +82,30 @@ FocusScope {
     }
     Column {
         readonly property int corner: saver.at % 4
-        x: corner % 2 ? parent.width - width - 56 * Theme.zoom : 56 * Theme.zoom
-        y: corner < 2 ? parent.height - height - 48 * Theme.zoom : 48 * Theme.zoom
-        spacing: 4 * Theme.zoom
+        x: corner % 2 ? parent.width - width - 56 * Theme.couchZoom : 56 * Theme.couchZoom
+        y: corner < 2 ? parent.height - height - 48 * Theme.couchZoom : 48 * Theme.couchZoom
+        spacing: 4 * Theme.couchZoom
         Text {
             anchors.right: parent.corner % 2 ? parent.right : undefined
             text: clock.now.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
             color: "#e6ffffff"
-            font { family: Theme.font; pixelSize: 54 * Theme.zoom; weight: Font.Medium }
+            font { family: Theme.font; pixelSize: 54 * Theme.couchZoom; weight: Font.Medium }
             Timer { id: clock; property date now: new Date(); interval: 5000; running: saver.shown; repeat: true; triggeredOnStart: true; onTriggered: now = new Date() }
         }
         Text {
             anchors.right: parent.corner % 2 ? parent.right : undefined
             text: clock.now.toLocaleDateString(Qt.locale(), Locale.LongFormat)
             color: "#ccffffff"
-            font { family: Theme.font; pixelSize: 24 * Theme.zoom }
+            font { family: Theme.font; pixelSize: 24 * Theme.couchZoom }
         }
-        Item { width: 1; height: 6 * Theme.zoom }
+        Item { width: 1; height: 6 * Theme.couchZoom }
         Text {
             anchors.right: parent.corner % 2 ? parent.right : undefined
             width: Math.min(implicitWidth, saver.width * 0.6)
             elide: Text.ElideRight
             text: saver.now.name ?? ""
             color: "#b3ffffff"
-            font { family: Theme.font; pixelSize: 20 * Theme.zoom }
+            font { family: Theme.font; pixelSize: 20 * Theme.couchZoom }
         }
     }
 }

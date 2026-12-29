@@ -104,9 +104,9 @@ FocusScope {
     Item {
         id: backdrop
         width: parent.width
-        height: Math.round(couch.banner * Theme.zoom)
+        height: Math.round(couch.banner * Theme.couchZoom)
         visible: !sheet.shown || details.shown
-        y: details.shown ? -details.scrolled * Theme.zoom : 0
+        y: details.shown ? -details.scrolled * Theme.couchZoom : 0
         property string wanted: couch.game.hero ?? ""
         property bool second: false
         // After staying on a game for a while, its screenshots take turns: the user's own, then the store's
@@ -118,7 +118,7 @@ FocusScope {
             id: linger
             interval: backdrop.turns.length ? 9000 : 5000
             repeat: true
-            running: Settings.couchPictures && couch.lively && !couch.playing && !details.shown && !sheet.shown && !saver.shown && couch.gameId !== ""
+            running: Settings.couchPictures && couch.visible && couch.lively && !couch.playing && !details.shown && !sheet.shown && !saver.shown && couch.gameId !== ""
             onRunningChanged: if (!running && backdrop.turns.length) { backdrop.turns = []; change.restart() }
             onTriggered: {
                 if (!backdrop.turns.length) {
@@ -170,9 +170,9 @@ FocusScope {
 
     Item {
         id: stage
-        width: couch.width / Theme.zoom
-        height: couch.height / Theme.zoom
-        scale: Theme.zoom
+        width: couch.width / Theme.couchZoom
+        height: couch.height / Theme.couchZoom
+        scale: Theme.couchZoom
         transformOrigin: Item.TopLeft
 
         // Search, the menu and the time
@@ -671,7 +671,7 @@ FocusScope {
         }
         Column {
             anchors.centerIn: parent
-            scale: Theme.zoom
+            scale: Theme.couchZoom
             spacing: 44
             Image {
                 id: curtainLogo
@@ -722,9 +722,9 @@ FocusScope {
             }
         }
         PadHint {
-            anchors { right: parent.right; bottom: parent.bottom; margins: 30 * Theme.zoom }
+            anchors { right: parent.right; bottom: parent.bottom; margins: 30 * Theme.couchZoom }
             visible: Input.device === "gamepad"
-            scale: Theme.zoom
+            scale: Theme.couchZoom
             transformOrigin: Item.BottomRight
             button: "back"; text: qsTr("Back to Pelihalli")
         }

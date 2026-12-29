@@ -7,6 +7,10 @@
 
 #include <algorithm>
 
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 using namespace Qt::StringLiterals;
 
 // Where a Windows program is here. Without a drive it's in the folder it runs in.
@@ -19,6 +23,29 @@ static QString local(const QString &program, const QString &prefix, const QStrin
         return QDir::cleanPath(program.mid(2));
     const QString root = prefix.isEmpty() ? QString() : QFileInfo(prefix + (drive == u'c' ? u"/drive_c"_s : "/dosdevices/"_L1 + drive + u':')).canonicalFilePath();
     return root.isEmpty() ? QString() : QDir::cleanPath(root + program.mid(2));
+}
+
+// Those of this user when they're `own`; the others' environment can't be read anyway. Straight from
+// the system, as it's looked through every few seconds while a game runs.
+static QList<qint64> running(const QString &proc, bool own)
+{
+    QList<qint64> out;
+    DIR *dir = ::opendir(QFile::encodeName(proc).constData());
+    if (!dir)
+        return out;
+    const uid_t me = ::geteuid();
+    while (const dirent *e = ::readdir(dir)) {
+        if (e->d_name[0] < '1' || e->d_name[0] > '9')
+            continue;
+        struct stat s;
+        if (own && (::fstatat(::dirfd(dir), e->d_name, &s, 0) != 0 || s.st_uid != me))
+            continue;
+        bool ok = false;
+        if (const qint64 pid = QByteArrayView(e->d_name).toLongLong(&ok); ok)
+            out << pid;
+    }
+    ::closedir(dir);
+    return out;
 }
 
 QList<qint64> Processes::Running::in(const QString &folder) const
@@ -38,12 +65,8 @@ Processes::Running Processes::scan(const QString &proc)
 {
     static const QByteArray key("PELIHALLI_SESSION=");
     Running out;
-    for (const QString &name : QDir(proc).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        bool isPid = false;
-        const qint64 pid = name.toLongLong(&isPid);
-        if (!isPid)
-            continue;
-        const QString base = proc + u'/' + name;
+    for (const qint64 pid : running(proc, true)) {
+        const QString base = proc + u'/' + QString::number(pid);
 
         QFile cmd(base + "/cmdline"_L1);
         QString program;
@@ -109,9 +132,8 @@ QList<qint64> Processes::ancestors(qint64 pid, const QString &proc)
 QList<qint64> Processes::descendants(const QList<qint64> &pids, const QString &proc)
 {
     QMultiHash<qint64, qint64> children;
-    for (const QString &name : QDir(proc).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
-        if (const qint64 p = name.toLongLong(); p > 0)
-            children.insert(parentOf(p, proc), p);
+    for (const qint64 p : running(proc, false))
+        children.insert(parentOf(p, proc), p);
     QList<qint64> out, next = pids;
     next.removeIf([](qint64 p) { return p <= 1; });
     while (!next.isEmpty())

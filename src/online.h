@@ -130,7 +130,22 @@ signals:
     void failed(const QString &text);
 
 private:
-    struct Entry { QString state, match; QJsonObject json; qint64 fetched = 0; bool chosen = false; };
+    // Info as it's kept in the library's file, read when it's asked for: that's for a few of all games
+    class Kept
+    {
+    public:
+        Kept() = default;
+        Kept(const QJsonObject &o) : m_json(o) {}
+        explicit Kept(const QByteArray &raw) : m_raw(raw) {}
+        const QJsonObject &get() const;
+        QJsonObject &edit() { get(); return m_json; }
+        bool isEmpty() const { return m_raw.isEmpty() && m_json.isEmpty(); }
+
+    private:
+        mutable QByteArray m_raw;
+        mutable QJsonObject m_json;
+    };
+    struct Entry { QString state, match; Kept json; qint64 fetched = 0; bool chosen = false; };
 
     void store(const QUrl &url, const Answer &done); // spaced out, newest first
     void nextStore();

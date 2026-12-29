@@ -381,51 +381,54 @@ int GameFilter::rowOf(const QString &id) const
     return -1;
 }
 
-bool GameFilter::filterAcceptsRow(int row, const QModelIndex &parent) const
+// These two run for every game, and several times for each, so they look at the games themselves
+// instead of asking for one role after the other.
+bool GameFilter::filterAcceptsRow(int row, const QModelIndex &) const
 {
-    const QModelIndex i = sourceModel()->index(row, 0, parent);
     const auto *model = qobject_cast<const GameModel *>(sourceModel());
-    const QString id = i.data(GameModel::IdRole).toString();
-    if (!model || model->lead(id) != id)
+    if (!model)
         return false;
-    const QStringList copies = model->copies(id);
+    const Game &g = model->games().at(row);
+    if ((g.absent && !g.installed) || (!m_showHidden && g.hidden) || (!m_kind.isEmpty() && g.kind != m_kind))
+        return false;
+    const bool alone = model->alone(g.id);
+    if (!alone && model->lead(g.id) != g.id)
+        return false;
+    const QStringList copies = alone ? QStringList() : model->copies(g.id);
     // Whether it's true for any of the copies this one stands for
-    const auto any = [&](auto test) { return std::any_of(copies.begin(), copies.end(), [&](const QString &c) { return test(*model->find(c)); }); };
-    if (i.data(GameModel::GoneRole).toBool())
+    const auto any = [&](auto test) { return alone ? test(g) : std::any_of(copies.begin(), copies.end(), [&](const QString &c) { return test(*model->find(c)); }); };
+    if (m_limited && !any([this](const Game &c) { return m_within.contains(c.id); }))
         return false;
-    if (!m_showHidden && i.data(GameModel::HiddenRole).toBool())
-        return false;
-    if (m_view == "favorites"_L1 && !i.data(GameModel::FavoriteRole).toBool())
+    // A favourite is the game, so it's listed with the store it's played from
+    if (m_view == "favorites"_L1 && (!any([](const Game &c) { return c.favorite; }) || (!m_source.isEmpty() && !g.isFrom(m_source))))
         return false;
     // One and the same copy has to be from there and installed
     const bool installed = m_view == "installed"_L1;
-    // A favourite is the game, so it's listed with the store it's played from
-    if (m_view == "favorites"_L1 && !m_source.isEmpty() && !model->find(id)->isFrom(m_source))
-        return false;
     if ((installed || !m_source.isEmpty())
-        && !any([&](const Game &g) { return (!installed || g.installed) && (m_source.isEmpty() || g.isFrom(m_source)); }))
+        && !any([&](const Game &c) { return (!installed || c.installed) && (m_source.isEmpty() || c.isFrom(m_source)); }))
         return false;
-    if (m_limited && !any([this](const Game &g) { return m_within.contains(g.id); }))
-        return false;
-    if (!m_kind.isEmpty() && i.data(GameModel::KindRole).toString() != m_kind)
-        return false;
+    if (m_search.isEmpty())
+        return true;
     // Every word has to be somewhere in the name
-    const QString name = i.data(GameModel::NameRole).toString();
-    for (const QString &word : m_search.split(u' ', Qt::SkipEmptyParts))
-        if (!name.contains(word, Qt::CaseInsensitive))
-            return false;
-    return true;
+    const QString name = model->nameOf(g);
+    const QStringList words = m_search.split(u' ', Qt::SkipEmptyParts);
+    return std::all_of(words.begin(), words.end(), [&](const QString &w) { return name.contains(w, Qt::CaseInsensitive); });
 }
 
 bool GameFilter::lessThan(const QModelIndex &a, const QModelIndex &b) const
 {
+    const auto *model = static_cast<const GameModel *>(sourceModel());
+    const Game &x = model->games().at(a.row()), &y = model->games().at(b.row());
     const int role = m_order == "recent"_L1 ? GameModel::LastPlayedRole
                    : m_order == "playtime"_L1 ? GameModel::PlaytimeRole
                    : m_order == "added"_L1 ? GameModel::AddedRole : 0;
     if (role) { // largest first
-        const qint64 x = a.data(role).toLongLong(), y = b.data(role).toLongLong();
-        if (x != y)
-            return x > y;
+        // Those of all copies together, when there are any
+        const auto of = [&](const Game &g, const QModelIndex &i) {
+            return !model->alone(g.id) ? i.data(role).toLongLong() : role == GameModel::LastPlayedRole ? g.lastPlayed : role == GameModel::PlaytimeRole ? g.playtime : g.added;
+        };
+        if (const qint64 p = of(x, a), q = of(y, b); p != q)
+            return p > q;
     }
     static const QCollator collator = [] {
         // The "C" collation doesn't know numbers
@@ -434,7 +437,7 @@ bool GameFilter::lessThan(const QModelIndex &a, const QModelIndex &b) const
         c.setCaseSensitivity(Qt::CaseInsensitive);
         return c;
     }();
-    return collator.compare(a.data(GameModel::NameRole).toString(), b.data(GameModel::NameRole).toString()) < 0;
+    return collator.compare(model->nameOf(x), model->nameOf(y)) < 0;
 }
 
 // ---- Library

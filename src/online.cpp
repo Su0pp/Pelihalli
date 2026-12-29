@@ -71,11 +71,18 @@ Online::Online(Database *db, const GameModel *games, QObject *parent) : QObject(
     connect(&m_tagTimer, &QTimer::timeout, this, [this] { askTags(std::exchange(m_tagApps, {})); });
 }
 
+const QJsonObject &Online::Kept::get() const
+{
+    if (!m_raw.isEmpty())
+        m_json = QJsonDocument::fromJson(std::exchange(m_raw, {})).object();
+    return m_json;
+}
+
 void Online::load()
 {
     m_tags = m_db->tags();
     for (const Database::Info &i : m_db->infos())
-        m_info.insert(i.gameId, { i.json.isEmpty() ? u"none"_s : u"ready"_s, i.match, QJsonDocument::fromJson(i.json).object(), i.fetched, i.chosen });
+        m_info.insert(i.gameId, { i.json.isEmpty() ? u"none"_s : u"ready"_s, i.match, Kept(i.json), i.fetched, i.chosen });
 }
 
 bool Online::enabled() { return QSettings().value(u"online"_s, true).toBool(); }
@@ -269,7 +276,7 @@ QJsonObject Online::parseIgdb(const QJsonObject &g)
 QVariantMap Online::info(const QString &id, int) const
 {
     const Entry e = m_info.value(id);
-    QVariantMap out = e.json.toVariantMap();
+    QVariantMap out = e.json.get().toVariantMap();
     out.insert(u"state"_s, e.state);
     out.insert(u"match"_s, e.match);
     return out;
@@ -280,7 +287,7 @@ QString Online::steamIdOf(const QString &id) const
     if (id.startsWith("steam:"_L1))
         return id.mid(6);
     const QString match = m_info.value(id).match;
-    return match.startsWith("steam:"_L1) ? match.mid(6) : m_info.value(id).json.value("steamApp"_L1).toString();
+    return match.startsWith("steam:"_L1) ? match.mid(6) : m_info.value(id).json.get().value("steamApp"_L1).toString();
 }
 
 void Online::open(const QString &id)
@@ -293,7 +300,7 @@ void Online::open(const QString &id)
         return;
     const bool known = e.state == "ready"_L1 || e.state == "none"_L1;
     // Info from before the sources were compared is compared once
-    const bool compared = e.chosen || g->source == "steam"_L1 || e.json.isEmpty() || e.json.contains("compared"_L1);
+    const bool compared = e.chosen || g->source == "steam"_L1 || e.json.isEmpty() || e.json.get().contains("compared"_L1);
     if (known && compared && (e.chosen || nowSecs() - e.fetched < refreshAfter)) {
         if (const QString app = steamIdOf(id); !app.isEmpty() || g->fromStore() || g->fromLauncher() || g->emulated())
             missingPictures(id, app, { u"cover"_s, u"hero"_s, u"logo"_s });
@@ -310,7 +317,7 @@ void Online::open(const QString &id)
 void Online::askNeeds(const QString &id)
 {
     const QString app = steamIdOf(id);
-    if (app.isEmpty() || m_needsAsked.contains(id) || m_info.value(id).json.isEmpty() || m_info.value(id).json.contains("needs"_L1))
+    if (app.isEmpty() || m_needsAsked.contains(id) || m_info.value(id).json.isEmpty() || m_info.value(id).json.get().contains("needs"_L1))
         return;
     m_needsAsked.insert(id);
     fetchSteam(app, [this, id](bool reached, const QJsonObject &info, const QString &) {
@@ -318,8 +325,8 @@ void Online::askNeeds(const QString &id)
         const auto it = m_info.find(id);
         if (!reached || it == m_info.end() || it->json.isEmpty())
             return;
-        it->json.insert(u"needs"_s, info.value("needs"_L1).toObject()); // also when there are none
-        m_db->saveInfo({ id, it->match, QJsonDocument(it->json).toJson(QJsonDocument::Compact), it->fetched, it->chosen });
+        it->json.edit().insert(u"needs"_s, info.value("needs"_L1).toObject()); // also when there are none
+        m_db->saveInfo({ id, it->match, QJsonDocument(it->json.get()).toJson(QJsonDocument::Compact), it->fetched, it->chosen });
         changed();
     });
 }
@@ -419,11 +426,11 @@ void Online::settle(const QString &id, const QString &state, const QJsonObject &
     e.state = state;
     e.json = json;
     if (!json.isEmpty())
-        e.json.insert(u"compared"_s, true);
+        e.json.edit().insert(u"compared"_s, true);
     if (!match.isEmpty())
         e.match = match;
     e.fetched = nowSecs();
-    m_db->saveInfo({ id, e.match, json.isEmpty() ? QByteArray() : QJsonDocument(e.json).toJson(QJsonDocument::Compact), e.fetched, e.chosen });
+    m_db->saveInfo({ id, e.match, json.isEmpty() ? QByteArray() : QJsonDocument(e.json.get()).toJson(QJsonDocument::Compact), e.fetched, e.chosen });
     changed();
 }
 
@@ -596,7 +603,7 @@ QStringList Online::tags(const QString &id) const
 {
     if (const QStringList known = m_tags.value(id); !known.isEmpty())
         return known;
-    QString genres = m_info.value(id).json.value("genres"_L1).toString();
+    QString genres = m_info.value(id).json.get().value("genres"_L1).toString();
     if (const Game *g = m_games->find(id); genres.isEmpty() && g && g->fromStore())
         genres = storeInfo(*g).value("genres"_L1).toString();
     return genres.split(u", "_s, Qt::SkipEmptyParts);
@@ -1095,7 +1102,7 @@ void Online::boxCover(const QString &id)
             download(id, u"cover"_s, address(u"boxes"_s, u'/' + QString::fromLatin1(QUrl::toPercentEncoding(c->covers)) + "/Named_Boxarts/"_L1
                                                              + QString::fromLatin1(QUrl::toPercentEncoding(name)) + ".png"_L1), false, true);
         else if (const Entry e = m_info.value(id); !e.json.isEmpty())
-            igdbPictures(id, e.json);
+            igdbPictures(id, e.json.get());
     });
 }
 
@@ -1368,7 +1375,7 @@ void Online::setIgdbKeys(const QString &clientId, const QString &secret)
             if (it->state == "none"_L1 && !it->chosen)
                 *it = {};
             else if (!it->chosen && !it.key().startsWith("steam:"_L1)) // and the others are compared again
-                it->json.remove("compared"_L1);
+                it->json.edit().remove("compared"_L1);
         emit keysChanged();
         changed();
         emit message(tr("IGDB is connected"));

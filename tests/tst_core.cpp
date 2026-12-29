@@ -3147,6 +3147,7 @@ last: 'wrapped
     void recorder();
     void performance();
     void batteries();
+    void filterOrder();
     void specs();
     void places();
     void archive();
@@ -4389,6 +4390,55 @@ void TestCore::archive()
     QDir(data + "notes"_L1).removeRecursively();
     QDir(data + "before-restore"_L1).removeRecursively();
     QFile::remove(config + "pelihalli.conf"_L1);
+}
+
+// The library's filter looks at the games themselves, and copies of one count together
+void TestCore::filterOrder()
+{
+    GameModel m;
+    const auto put = [&](const QString &id, const QString &name, qint64 played, qint64 last, qint64 added, bool installed, bool favorite = false) {
+        Game g;
+        g.id = id; g.source = id.section(u':', 0, 0); g.sourceId = id.section(u':', 1); g.name = name; g.kind = u"game"_s;
+        g.playtime = played; g.lastPlayed = last; g.added = added; g.installed = installed; g.favorite = favorite;
+        m.put(g);
+    };
+    put(u"steam:1"_s, u"Portal 10"_s, 50, 5, 100, false);
+    put(u"steam:2"_s, u"Portal 2"_s, 0, 0, 90, false);
+    put(u"steam:3"_s, u"Tide"_s, 40, 9, 80, true);
+    put(u"gog:3"_s, u"Tide™"_s, 30, 2, 10, false, true); // 70 with Steam's, and added first
+    put(u"epic:4"_s, u"Äpple"_s, 60, 7, 95, true);
+    GameFilter f;
+    f.setSourceModel(&m);
+    f.sort(0);
+    const auto ids = [&] {
+        QStringList out;
+        for (int i = 0; i < f.rowCount(); ++i)
+            out << f.idAt(i);
+        return out.join(u' ');
+    };
+    f.setOrder(u"name"_s);
+    QCOMPARE(ids(), u"epic:4 steam:2 steam:1 steam:3"_s);
+    f.setOrder(u"playtime"_s);
+    QCOMPARE(ids(), u"steam:3 epic:4 steam:1 steam:2"_s);
+    f.setOrder(u"recent"_s);
+    QCOMPARE(ids(), u"steam:3 epic:4 steam:1 steam:2"_s);
+    f.setOrder(u"added"_s);
+    QCOMPARE(ids(), u"steam:1 epic:4 steam:2 steam:3"_s);
+    f.setView(u"favorites"_s);
+    QCOMPARE(ids(), u"steam:3"_s); // the other copy is the favourite
+    f.setView(u"installed"_s);
+    QCOMPARE(ids(), u"epic:4 steam:3"_s);
+    f.setSource(u"gog"_s); // that copy isn't installed
+    QCOMPARE(ids(), QString());
+    f.setView(u"all"_s);
+    QCOMPARE(ids(), u"steam:3"_s);
+    f.setSource({});
+    f.setSearch(u"port 2"_s);
+    QCOMPARE(ids(), u"steam:2"_s);
+    f.setSearch({});
+    f.setWithin({ u"gog:3"_s, u"steam:1"_s });
+    f.setLimited(true);
+    QCOMPARE(ids(), u"steam:1 steam:3"_s);
 }
 
 void TestCore::batteries()

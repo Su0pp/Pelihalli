@@ -80,6 +80,7 @@ public:
     QString nameOf(const Game &game) const;
     // The copy to show and play: the one chosen by hand, or else an installed one
     QString lead(const QString &id) const;
+    bool alone(const QString &id) const { return !group(id); } // quicker than looking at copies()
     // Whether same-named games of different stores are taken together by themselves
     bool merging() const { return m_merging; }
     void setMerging(bool on);

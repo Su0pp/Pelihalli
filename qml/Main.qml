@@ -6,7 +6,11 @@ Window {
     id: win
     property bool wantFullscreen: false
     property bool wantCouch: false
-    readonly property alias keyboard: osk // used by TextEntry
+    readonly property QtObject keyboard: QtObject { // used by TextEntry and NotePad
+        readonly property bool opened: osk.item?.opened ?? false
+        readonly property var field: osk.item?.field ?? null
+        function openFor(entry) { osk.get().openFor(entry) }
+    }
     width: 1320
     height: 860
     minimumWidth: 940
@@ -29,7 +33,9 @@ Window {
         { icon: Icons.storage, label: qsTr("Storage"), page: 7 },
         { icon: Icons.cog, label: qsTr("Settings"), page: 8, bottom: true }
     ]
-    readonly property Item other: page === 3 ? collections : page === 4 ? downloads : page === 5 ? (reviewing ? review : stats) : page === 6 ? proton : page === 7 ? storage : page === 9 ? captures : page === 10 ? deals : settings
+    readonly property bool gameShown: gamePage.item?.shown ?? false
+    // The page that's open, when it isn't the library
+    function other() { return (page === 3 ? collections : page === 4 ? downloads : page === 5 ? (reviewing ? review : stats) : page === 6 ? proton : page === 7 ? storage : page === 9 ? captures : page === 10 ? deals : settings).get() }
     property int page: 0
     property bool reviewing: false // the year in review, on the stats' page
     property bool settled: false
@@ -39,14 +45,14 @@ Window {
     function beside(by) { const all = pageInfo.map(p => p.page); return all[(all.indexOf(page) + by + all.length) % all.length] }
     function go(i) {
         if (couch) return
-        if (gamePage.shown) gamePage.close()
+        if (gameShown) gamePage.get().close()
         collection = ""
         reviewing = false
         page = i
         if (inLibrary) library.focusGrid()
-        else { other.reset(); if (!(page === 3 && collections.focusCurrent() || page === 9 && captures.refocus() || page === 10 && deals.refocus()) && !Nav.first(other)) rail.focusCurrent() }
+        else { other().reset(); if (!(page === 3 && collections.get().focusCurrent() || page === 9 && captures.get().refocus() || page === 10 && deals.get().refocus()) && !Nav.first(other())) rail.focusCurrent() }
     }
-    function openReview(on) { reviewing = on; other.reset(); if (!Nav.first(other)) rail.focusCurrent() }
+    function openReview(on) { reviewing = on; other().reset(); if (!Nav.first(other())) rail.focusCurrent() }
     function openShot(shot, item) { shotMenu.shot = shot; shotMenu.openAt(item, Math.max(0, item.width - shotMenu.width - 8), Math.min(item.height, 48)) }
     // The capture button, for games Steam doesn't do it for
     function takeScreenshot() { Library.captures.take() }
@@ -85,7 +91,7 @@ Window {
         submenu.openAt(item, x, y)
     }
     function openCollection(id) { if (couch) { couchLoader.item.openCollection(id); return } collection = id; library.currentId = ""; library.toTop(); library.focusGrid() }
-    function leaveCollection() { collections.currentId = collection; collection = ""; if (!collections.focusCurrent() && !Nav.first(collections)) rail.focusCurrent() }
+    function leaveCollection() { collections.get().currentId = collection; collection = ""; if (!collections.get().focusCurrent() && !Nav.first(collections.get())) rail.focusCurrent() }
     function collectionMenu(id, item, x, y) {
         const list = Library.collections.list, i = list.findIndex(c => c.id === id)
         if (i < 0) return
@@ -100,7 +106,7 @@ Window {
     // Up and down stay in the rail or on the page; left and right cross between them
     function moveFocus(key) {
         if (key === Qt.Key_Left || key === Qt.Key_Right) return Nav.move(root, key)
-        const here = rail.activeFocus ? rail : inLibrary ? library : other
+        const here = rail.activeFocus ? rail : inLibrary ? library : other()
         if (Nav.move(here, key)) return true
         if (!inLibrary && !rail.activeFocus && key === Qt.Key_Down) here.toEnd()
         return false
@@ -162,7 +168,7 @@ Window {
     onCouchChanged: {
         aside = false
         if (couch) {
-            if (gamePage.shown) gamePage.gameId = ""
+            if (gameShown) gamePage.get().gameId = ""
             beforeCouch = visibility === Window.FullScreen ? Window.FullScreen : Window.Windowed
             if (visible && !playingNow) visibility = Window.FullScreen
             wasFullscreen = true
@@ -220,7 +226,8 @@ Window {
         running: win.couch && win.visible && win.active && !gameWindow.works && !win.gameSeen && Library.get(win.playingNow, Library.revision).state === "running"
         onTriggered: win.visibility = Window.Windowed
     }
-    Binding { target: Theme; property: "zoom"; value: win.couch ? Math.max(0.6, win.height / 1000) * Settings.couchSize : 1 }
+    Binding { target: Theme; property: "zoom"; value: win.couch ? Theme.couchZoom : 1 }
+    Binding { target: Theme; property: "couchZoom"; when: win.couch; restoreMode: Binding.RestoreNone; value: Math.max(0.6, win.height / 1000) * Settings.couchSize }
     Power { id: power }
 
     // Colours: Tokyo Night or from the wallpaper on this window's screen (same engine as Kansio and Kuva)
@@ -248,7 +255,7 @@ Window {
         if (!g.installed && Theme.isStore(g.source)) {
             present()
             if (g.partial) Library.stores.resume(id)
-            else installDialog.ask(id)
+            else installDialog.get().ask(id)
             return
         }
         // Steam and the launchers ask in a window of their own
@@ -267,21 +274,21 @@ Window {
     }
     // Settings are a page in the window and another in couch mode
     function connectSettings(page) {
-        page.setUpPad.connect(() => padSetup.begin())
-        page.findInstalled.connect(() => importDialog.ask())
-        page.addFolders.connect(() => consoleFolders.ask())
+        page.setUpPad.connect(() => padSetup.get().begin())
+        page.findInstalled.connect(() => importDialog.get().ask())
+        page.addFolders.connect(() => consoleFolders.get().ask())
         page.failed.connect(m => snackbar.show(m))
-        page.signIn.connect(store => signIn.begin(store))
+        page.signIn.connect(store => signIn.get().begin(store))
         page.setUpLauncher.connect(source => setUpLauncher(source))
-        page.listGames.connect(source => ownedDialog.begin(source))
+        page.listGames.connect(source => ownedDialog.get().begin(source))
         page.removeLauncher.connect(source => askRemoveLauncher(source))
     }
     function connectDeals(page) {
         page.freeMenu.connect((offer, item) => dealMenu.free(offer, item))
         page.wishMenu.connect((wish, item) => dealMenu.wished(wish, item))
-        page.openBundle.connect(b => bundleDialog.show(b))
+        page.openBundle.connect(b => bundleDialog.get().show(b))
         page.addMenu.connect(item => dealMenu.add(item))
-        page.settings.connect(() => { if (couch) couchLoader.item.openPage("settings"); else { go(8); settings.toDeals() } })
+        page.settings.connect(() => { if (couch) couchLoader.item.openPage("settings"); else { go(8); settings.get().toDeals() } })
     }
     function askRemoveBuild(build) {
         const uses = Library.usesOf(build.path)
@@ -384,9 +391,9 @@ Window {
     Shortcut { sequence: "Ctrl+,"; onActivated: win.go(8) }
     Shortcut { sequence: "Ctrl+Tab"; onActivated: win.go(win.beside(1)) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: win.go(win.beside(-1)) }
-    Shortcut { sequence: "Ctrl+F"; onActivated: { if (!win.inLibrary || gamePage.shown) win.go(0); library.focusSearch() } }
-    Shortcut { sequence: "Ctrl+D"; onActivated: if (gamePage.shown) gamePage.toggleFavorite(); else if (win.inLibrary) library.toggleFavorite() }
-    Shortcut { sequence: "Ctrl+N"; onActivated: gameDialog.edit("") }
+    Shortcut { sequence: "Ctrl+F"; onActivated: { if (!win.inLibrary || gameShown) win.go(0); library.focusSearch() } }
+    Shortcut { sequence: "Ctrl+D"; onActivated: if (gameShown) gamePage.get().toggleFavorite(); else if (win.inLibrary) library.toggleFavorite() }
+    Shortcut { sequence: "Ctrl+N"; onActivated: gameDialog.get().edit("") }
     Shortcut { sequence: "Ctrl+R"; onActivated: Library.rescan() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.exit(0) }
     Shortcut { sequence: "Ctrl+W"; autoRepeat: false; onActivated: closeSoon.start() }
@@ -419,8 +426,9 @@ Window {
         }
 
         Item {
+            id: pages
             anchors.fill: parent
-            visible: gamePage.opacity < 1
+            visible: (gamePage.item?.opacity ?? 0) < 1
             NavRail {
                 id: rail
                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
@@ -437,89 +445,120 @@ Window {
                 view: ["all", "installed", "favorites"][win.page] ?? "all"
                 collection: win.collection
                 onLeaveCollection: win.leaveCollection()
-                onFillCollection: pickGames.fill(win.collection)
+                onFillCollection: pickGames.get().fill(win.collection)
                 onCollectionMenu: (item, x, y) => win.collectionMenu(win.collection, item, x, y)
                 onCouch: win.couch = true
-                onOpenGame: id => gamePage.show(id)
+                onOpenGame: id => gamePage.get().show(id)
                 onGameMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
                 onAddGame: item => addMenu.openAt(item, item.width - addMenu.width, item.height + 8)
             }
-            CollectionsPage {
+            Later {
                 id: collections
-                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 3 && win.collection === ""
-                onOpenCollection: id => win.openCollection(id)
-                onCollectionMenu: (id, item, x, y) => win.collectionMenu(id, item, x, y)
-                onNewCollection: collectionDialog.begin("")
-                onSurprise: surpriseDialog.begin()
+                into: pages
+                CollectionsPage {
+                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    visible: win.page === 3 && win.collection === ""
+                    onOpenCollection: id => win.openCollection(id)
+                    onCollectionMenu: (id, item, x, y) => win.collectionMenu(id, item, x, y)
+                    onNewCollection: collectionDialog.get().begin("")
+                    onSurprise: surpriseDialog.get().begin()
+                }
             }
-            SettingsPage {
+            Later {
                 id: settings
-                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 8
-                picker: files
-                Component.onCompleted: win.connectSettings(this)
+                into: pages
+                SettingsPage {
+                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    visible: win.page === 8
+                    picker: files
+                    Component.onCompleted: win.connectSettings(this)
+                }
             }
-            DownloadsPage {
+            Later {
                 id: downloads
-                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 4
-                onOpenGame: id => { win.page = 0; gamePage.show(id) }
-                onDiscard: id => win.askUninstall(id)
+                into: pages
+                DownloadsPage {
+                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    visible: win.page === 4
+                    onOpenGame: id => { win.page = 0; gamePage.get().show(id) }
+                    onDiscard: id => win.askUninstall(id)
+                }
             }
-            StatsPage {
+            Later {
                 id: stats
-                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 5 && !win.reviewing
-                onOpenGame: id => { win.page = 0; gamePage.show(id) }
-                onReview: win.openReview(true)
+                into: pages
+                StatsPage {
+                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    visible: win.page === 5 && !win.reviewing
+                    onOpenGame: id => { win.page = 0; gamePage.get().show(id) }
+                    onReview: win.openReview(true)
+                }
             }
-            YearPage {
+            Later {
                 id: review
-                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 5 && win.reviewing
-                onOpenGame: id => { win.page = 0; win.reviewing = false; gamePage.show(id) }
-                onLeave: win.openReview(false)
-                onPicture: data => yearPicture.show(data)
+                into: pages
+                YearPage {
+                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    visible: win.page === 5 && win.reviewing
+                    onOpenGame: id => { win.page = 0; win.reviewing = false; gamePage.get().show(id) }
+                    onLeave: win.openReview(false)
+                    onPicture: data => yearPicture.get().show(data)
+                }
             }
-            CapturesPage {
+            Later {
                 id: captures
-                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 9
-                onShow: (list, i) => viewer.show(list, i)
-                onShotMenu: (shot, item) => win.openShot(shot, item)
+                into: pages
+                CapturesPage {
+                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    visible: win.page === 9
+                    onShow: (list, i) => viewer.get().show(list, i)
+                    onShotMenu: (shot, item) => win.openShot(shot, item)
+                }
             }
-            DealsPage {
+            Later {
                 id: deals
-                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 10
-                Component.onCompleted: win.connectDeals(this)
+                into: pages
+                DealsPage {
+                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    visible: win.page === 10
+                    Component.onCompleted: win.connectDeals(this)
+                }
             }
-            StoragePage {
+            Later {
                 id: storage
-                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 7
-                onGameMenu: (id, item) => win.openSpace(id, item)
-                onClean: (paths, size, saves, title) => win.askClean(paths, size, saves, title)
+                into: pages
+                StoragePage {
+                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    visible: win.page === 7
+                    onGameMenu: (id, item) => win.openSpace(id, item)
+                    onClean: (paths, size, saves, title) => win.askClean(paths, size, saves, title)
+                }
             }
-            ProtonPage {
+            Later {
                 id: proton
-                anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
-                visible: win.page === 6
-                onRemoveBuild: build => win.askRemoveBuild(build)
+                into: pages
+                ProtonPage {
+                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    visible: win.page === 6
+                    onRemoveBuild: build => win.askRemoveBuild(build)
+                }
             }
         }
 
-        GamePage {
+        Item { id: gameHolder; anchors.fill: parent }
+        Later {
             id: gamePage
-            anchors.fill: parent
-            onClosed: id => { library.select(id); library.focusGrid() }
-            onPlay: id => win.play(id)
-            onMatch: id => matchDialog.ask(id)
-            onAchievements: id => achievementsDialog.show(id)
-            onScreenshots: (list, i) => viewer.show(list, i)
-            onMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
-            onStatusMenu: (id, item, x, y) => win.openStatus(id, item, x, y)
+            into: gameHolder
+            GamePage {
+                anchors.fill: parent
+                onClosed: id => { library.select(id); library.focusGrid() }
+                onPlay: id => win.play(id)
+                onMatch: id => matchDialog.get().ask(id)
+                onAchievements: id => achievementsDialog.get().show(id)
+                onScreenshots: (list, i) => viewer.get().show(list, i)
+                onMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
+                onStatusMenu: (id, item, x, y) => win.openStatus(id, item, x, y)
+            }
         }
 
         // What the controller's buttons do here
@@ -540,9 +579,9 @@ Window {
                 PadHint { button: "confirm"; text: qsTr("Choose") }
                 PadHint { button: "back"; text: qsTr("Back") }
                 PadHint { visible: win.inLibrary; button: "x"; text: qsTr("Favourite") }
-                PadHint { visible: win.inLibrary && !gamePage.shown; button: "y"; text: qsTr("Search") }
-                PadHint { visible: win.inLibrary || win.page === 9 || win.page === 10 && !gamePage.shown; button: "menu"; text: qsTr("Menu") }
-                PadHint { visible: !gamePage.shown; button: "shoulders"; text: qsTr("Page") }
+                PadHint { visible: win.inLibrary && !gameShown; button: "y"; text: qsTr("Search") }
+                PadHint { visible: win.inLibrary || win.page === 9 || win.page === 10 && !gameShown; button: "menu"; text: qsTr("Menu") }
+                PadHint { visible: !gameShown; button: "shoulders"; text: qsTr("Page") }
             }
         }
     }
@@ -550,9 +589,19 @@ Window {
     Loader {
         id: couchLoader
         anchors.fill: parent
-        active: win.couch
+        // Kept for a while after leaving, as making it takes a moment and its covers are loaded
+        active: win.couch || couchKept.running
+        visible: win.couch
         focus: win.couch
         onLoaded: item.forceActiveFocus()
+        Connections {
+            target: win
+            function onCouchChanged() {
+                if (win.couch) { couchKept.stop(); couchLoader.item?.forceActiveFocus() }
+                else { couchKept.restart(); couchLoader.item?.begin() }
+            }
+        }
+        Timer { id: couchKept; interval: 60000 }
         sourceComponent: CouchMode {
             focus: true
             playing: win.playingNow
@@ -560,18 +609,18 @@ Window {
             lively: win.active
             onPlay: id => win.play(id)
             onMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
-            onAchievements: id => achievementsDialog.show(id)
-            onScreenshots: (list, i) => viewer.show(list, i)
+            onAchievements: id => achievementsDialog.get().show(id)
+            onScreenshots: (list, i) => viewer.get().show(list, i)
             onDiscard: id => win.askUninstall(id)
             onSettingsMade: page => { page.picker = files; win.connectSettings(page) }
             onStorageMade: page => { page.gameMenu.connect((id, item) => win.openSpace(id, item)); page.clean.connect((paths, size, saves, title) => win.askClean(paths, size, saves, title)) }
             onDealsMade: page => win.connectDeals(page)
-            onPicture: data => yearPicture.show(data)
+            onPicture: data => yearPicture.get().show(data)
             onShotMenu: (shot, item) => win.openShot(shot, item)
             onProtonMade: page => page.removeBuild.connect(build => win.askRemoveBuild(build))
             onCollectionMenu: (id, item, x, y) => win.collectionMenu(id, item, x, y)
-            onNewCollection: collectionDialog.begin("")
-            onSurprise: surpriseDialog.begin()
+            onNewCollection: collectionDialog.get().begin("")
+            onSurprise: surpriseDialog.get().begin()
             onSystemMenu: (item, x, y) => powerMenu.openAt(item, x, y)
         }
     }
@@ -605,9 +654,9 @@ Window {
         onTriggered: action => {
             if (action.startsWith("open:")) Qt.openUrlExternally(action.slice(5))
             else if (action === "hide") Library.deals.hide(entry.id)
-            else if (action === "price") priceDialog.ask(entry)
+            else if (action === "price") priceDialog.get().ask(entry)
             else if (action === "remove") Library.deals.remove(entry.key)
-            else if (action === "search") wishDialog.ask()
+            else if (action === "search") wishDialog.get().ask()
             else if (action === "steam") Library.deals.importSteam()
             else if (action === "paste") Library.deals.paste()
             else if (action === "clear") {
@@ -617,15 +666,15 @@ Window {
             }
         }
     }
-    BundleDialog { id: bundleDialog }
-    WishDialog { id: wishDialog }
-    PriceDialog { id: priceDialog }
+    Later { id: bundleDialog; into: win; BundleDialog {} }
+    Later { id: wishDialog; into: win; WishDialog {} }
+    Later { id: priceDialog; into: win; PriceDialog {} }
     Connections {
         target: Library.deals
         function onAsked(tab) { // a notification was clicked
             if (win.couch) { win.present(); couchLoader.item.openPage("deals"); return }
             win.present()
-            deals.tab = tab
+            deals.get().tab = tab
             win.go(10)
         }
     }
@@ -635,7 +684,7 @@ Window {
         width: 260
         onTriggered: action => {
             const id = gameId
-            if (action === "page") { if (win.couch) couchLoader.item.open(id); else { win.page = 0; gamePage.show(id) } }
+            if (action === "page") { if (win.couch) couchLoader.item.open(id); else { win.page = 0; gamePage.get().show(id) } }
             else if (action === "folder") Library.openFolder(id)
             else if (action === "move") files.pickFolder(qsTr("Where to move %1").arg(Library.get(id).name), "", p => Library.storage.move(id, p))
             else if (action === "stop") Library.storage.stopMove(id)
@@ -676,10 +725,10 @@ Window {
             case "stopJob": Library.stores.cancel(id); break
             case "update": Library.stores.update(id); break
             case "repair": Library.stores.repair(id); break
-            case "options": optionsDialog.edit(id); break
-            case "saves": savesDialog.show(id); break
-            case "backups": backupsDialog.show(id); break
-            case "mods": modsDialog.show(id); break
+            case "options": optionsDialog.get().edit(id); break
+            case "saves": savesDialog.get().show(id); break
+            case "backups": backupsDialog.get().show(id); break
+            case "mods": modsDialog.get().show(id); break
             case "shortcuts": {
                 const now = Library.shortcuts.state(id)
                 submenu.items = [{ header: qsTr("Start it from") },
@@ -693,7 +742,7 @@ Window {
             case "favorite": Library.setFavorite(id, !g.favorite); break
             case "hide":
                 Library.setHidden(id, !g.hidden)
-                if (!g.hidden) { gamePage.gameId = ""; snackbar.show(qsTr("%1 is hidden. Settings can show hidden games.").arg(g.name)); library.focusGrid() }
+                if (!g.hidden) { if (gamePage.item) gamePage.item.gameId = ""; snackbar.show(qsTr("%1 is hidden. Settings can show hidden games.").arg(g.name)); library.focusGrid() }
                 break
             case "folder": Library.openFolder(id); break
             case "steam": Qt.openUrlExternally("steam://nav/games/details/" + g.sourceId); break
@@ -726,7 +775,7 @@ Window {
                 submenu.openAt(anchor.item, anchor.x, anchor.y)
                 break
             }
-            case "art": artDialog.choose(id); break
+            case "art": artDialog.get().choose(id); break
             case "backlog": win.openStatus(id, anchor.item, anchor.x, anchor.y); break
             case "collections":
                 submenu.items = [{ text: qsTr("New collection…"), icon: Icons.plus, action: "newCollection" }]
@@ -740,9 +789,9 @@ Window {
                         [{ separator: true }, { text: qsTr("Merge with another…"), icon: Icons.merge, action: "merge" }, { text: qsTr("Show each on its own"), icon: Icons.split, action: "separate" }])
                 submenu.openAt(anchor.item, anchor.x, anchor.y)
                 break
-            case "merge": pickGames.mergeFor(id); break
-            case "match": matchDialog.ask(id); break
-            case "edit": gameDialog.edit(id); break
+            case "merge": pickGames.get().mergeFor(id); break
+            case "match": matchDialog.get().ask(id); break
+            case "edit": gameDialog.get().edit(id); break
             case "openLauncher": Library.play(g.source + ":launcher"); break
             case "removeLauncher": win.askRemoveLauncher(g.source); break
             case "remove":
@@ -761,20 +810,20 @@ Window {
             const id = menu.gameId
             if (action.startsWith("status:")) {
                 Library.setStatus(id, action.slice(7))
-                if (!gamePage.shown) library.focusGrid()
+                if (!gameShown) library.focusGrid()
             } else if (action.startsWith("kind:")) {
                 Library.setKind(id, action.slice(5))
-                if (!gamePage.shown) library.focusGrid()
+                if (!gameShown) library.focusGrid()
             } else if (action.startsWith("collection:")) {
                 const c = action.slice(11), had = Library.collections.has(c, id), name = Library.collections.list.find(l => l.id === c).name
                 Library.collections.put(c, [id], !had)
                 snackbar.show((had ? qsTr("Taken out of %1") : qsTr("Added to %1")).arg(name))
-                if (!gamePage.shown) library.focusGrid()
-            } else if (action === "newCollection") collectionDialog.begin(id)
-            else if (action === "merge") pickGames.mergeFor(id)
+                if (!gameShown) library.focusGrid()
+            } else if (action === "newCollection") collectionDialog.get().begin(id)
+            else if (action === "merge") pickGames.get().mergeFor(id)
             else if (action === "separate" || action.startsWith("prefer:")) {
                 if (action === "separate") Library.separate(id); else Library.prefer(id, action.slice(7))
-                if (win.couch) couchLoader.item.follow(id); else if (gamePage.shown) gamePage.gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() }
+                if (win.couch) couchLoader.item.follow(id); else if (gameShown) gamePage.get().gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() }
             } else if (action.startsWith("shortcut:")) {
                 const where = action.slice(9)
                 Library.shortcuts.set(menu.gameId, where, !Library.shortcuts.state(menu.gameId)[where])
@@ -783,7 +832,7 @@ Window {
                 if (e) snackbar.show(e)
             } else if (action.startsWith("proton:")) Library.setProton(id, action.slice(7))
             else if (action === "run") files.pick(qsTr("Choose a program to run"), [], Library.get(id).path, p => Library.runInPrefix(id, p))
-            else if (action === "components") components.ask(id)
+            else if (action === "components") components.get().ask(id)
             else if (action === "winecfg") Library.runInPrefix(id, "winecfg")
             else if (action === "prefix") Library.openPrefix(id)
         }
@@ -793,9 +842,9 @@ Window {
         property string collectionId
         onTriggered: action => {
             const id = collectionId
-            if (action === "fill") pickGames.fill(id)
-            else if (action === "edit") collectionDialog.edit(id)
-            else if (action === "earlier" || action === "later") { collections.currentId = id; Library.collections.move(id, action === "later" ? 1 : -1); if (win.couch) couchLoader.item.backToCollections(); else if (win.collection === "") collections.focusCurrent() }
+            if (action === "fill") pickGames.get().fill(id)
+            else if (action === "edit") collectionDialog.get().edit(id)
+            else if (action === "earlier" || action === "later") { collections.get().currentId = id; Library.collections.move(id, action === "later" ? 1 : -1); if (win.couch) couchLoader.item.backToCollections(); else if (win.collection === "") collections.get().focusCurrent() }
             else {
                 confirm.icon = Icons.trash
                 confirm.accent = Theme.red
@@ -806,35 +855,38 @@ Window {
             }
         }
     }
-    CollectionDialog {
+    Later {
         id: collectionDialog
-        // One made on its page opens; one made from a game's menu only gets the game
-        onMade: id => { if (game === "") { win.openCollection(id); if (!auto) pickGames.fill(id) } else snackbar.show(qsTr("Added to %1").arg(Library.collections.list.find(c => c.id === id).name)) }
+        into: win
+        CollectionDialog {
+            // One made on its page opens; one made from a game's menu only gets the game
+            onMade: id => { if (game === "") { win.openCollection(id); if (!auto) pickGames.get().fill(id) } else snackbar.show(qsTr("Added to %1").arg(Library.collections.list.find(c => c.id === id).name)) }
+        }
     }
-    PickGamesDialog { id: pickGames; onMerged: id => { if (win.couch) couchLoader.item.follow(id); else if (gamePage.shown) gamePage.gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() } } }
-    ComponentsDialog { id: components }
-    ArtDialog { id: artDialog; picker: files; onChooseGame: id => gridGames.ask(id) }
-    GridGameDialog { id: gridGames; onChosen: artDialog.reload() }
-    SignInDialog { id: signIn }
-    InstallDialog { id: installDialog; picker: files }
-    ImportDialog { id: importDialog; picker: files }
-    ConsoleFoldersDialog { id: consoleFolders; picker: files; onAdded: n => snackbar.show(n === 1 ? qsTr("1 game is being added") : qsTr("%1 games are being added").arg(n)) }
+    Later { id: pickGames; into: win; PickGamesDialog { onMerged: id => { if (win.couch) couchLoader.item.follow(id); else if (gameShown) gamePage.get().gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() } } } }
+    Later { id: components; into: win; ComponentsDialog {} }
+    Later { id: artDialog; into: win; ArtDialog { picker: files; onChooseGame: id => gridGames.get().ask(id) } }
+    Later { id: gridGames; into: win; GridGameDialog { onChosen: artDialog.get().reload() } }
+    Later { id: signIn; into: win; SignInDialog {} }
+    Later { id: installDialog; into: win; InstallDialog { picker: files } }
+    Later { id: importDialog; into: win; ImportDialog { picker: files } }
+    Later { id: consoleFolders; into: win; ConsoleFoldersDialog { picker: files; onAdded: n => snackbar.show(n === 1 ? qsTr("1 game is being added") : qsTr("%1 games are being added").arg(n)) } }
     ContextMenu {
         id: addMenu
         width: 280
         items: [{ text: qsTr("A game's file…"), icon: Icons.controller, action: "file" },
                 { text: qsTr("Folders for emulators…"), icon: Icons.handheld, action: "emulators" },
                 { text: qsTr("From other launchers…"), icon: Icons.search, action: "launchers" }]
-        onTriggered: a => a === "file" ? gameDialog.edit("") : a === "emulators" ? consoleFolders.ask() : importDialog.ask()
+        onTriggered: a => a === "file" ? gameDialog.get().edit("") : a === "emulators" ? consoleFolders.get().ask() : importDialog.get().ask()
     }
-    OwnedDialog { id: ownedDialog }
-    OptionsDialog { id: optionsDialog; onCopied: snackbar.show(qsTr("Copied. Paste it in the game's properties in Steam.")) }
-    SurpriseDialog { id: surpriseDialog; onChosen: id => win.couch ? couchLoader.item.open(id) : gamePage.show(id) }
-    SavesDialog { id: savesDialog }
+    Later { id: ownedDialog; into: win; OwnedDialog {} }
+    Later { id: optionsDialog; into: win; OptionsDialog { onCopied: snackbar.show(qsTr("Copied. Paste it in the game's properties in Steam.")) } }
+    Later { id: surpriseDialog; into: win; SurpriseDialog { onChosen: id => win.couch ? couchLoader.item.open(id) : gamePage.get().show(id) } }
+    Later { id: savesDialog; into: win; SavesDialog {} }
     SavesQuestion { id: savesQuestion }
-    BackupsDialog { id: backupsDialog; picker: files }
-    YearPicture { id: yearPicture; onSaved: path => snackbar.show(qsTr("Saved as %1").arg(path)); onFailed: snackbar.show(qsTr("The picture couldn't be saved.")) }
-    ModsDialog { id: modsDialog; picker: files; onSettings: if (win.couch) couchLoader.item.openPage("settings"); else win.go(8) }
+    Later { id: backupsDialog; into: win; BackupsDialog { picker: files } }
+    Later { id: yearPicture; into: win; YearPicture { onSaved: path => snackbar.show(qsTr("Saved as %1").arg(path)); onFailed: snackbar.show(qsTr("The picture couldn't be saved.")) } }
+    Later { id: modsDialog; into: win; ModsDialog { picker: files; onSettings: if (win.couch) couchLoader.item.openPage("settings"); else win.go(8) } }
     Connections {
         target: Library.archive
         function onChecked(a) {
@@ -849,16 +901,16 @@ Window {
         target: Library.saves
         function onQuestionChanged() { if (Library.saves.question.id && !win.visible) win.present() }
     }
-    MatchDialog { id: matchDialog }
-    AchievementsDialog { id: achievementsDialog }
-    ScreenshotViewer { id: viewer; onMenu: (shot, item) => win.openShot(shot, item) }
+    Later { id: matchDialog; into: win; MatchDialog {} }
+    Later { id: achievementsDialog; into: win; AchievementsDialog {} }
+    Later { id: viewer; into: win; ScreenshotViewer { onMenu: (shot, item) => win.openShot(shot, item) } }
     ContextMenu {
         id: shotMenu
         property var shot: ({})
         width: 260
         items: [{ text: shot.video ? qsTr("Play it") : qsTr("Open with another program"), icon: shot.video ? Icons.play : Icons.open, action: "open" }, { text: qsTr("Copy"), icon: Icons.copy, action: "copy" }, { text: qsTr("Open folder"), icon: Icons.folder, action: "folder" }]
             .concat(shot.video ? [] : [{ text: qsTr("Use as the game's background"), icon: Icons.brush, action: "hero" }],
-                    viewer.visible && !win.couch && gamePage.shown ? [] : [{ text: qsTr("Open the game's page"), icon: Icons.controller, action: "page" }],
+                    (viewer.item?.visible ?? false) && !win.couch && gameShown ? [] : [{ text: qsTr("Open the game's page"), icon: Icons.controller, action: "page" }],
                     [{ separator: true }, { text: qsTr("Put in the trash"), icon: Icons.trash, action: "trash", danger: true }])
         onTriggered: action => {
             const s = shot
@@ -866,21 +918,26 @@ Window {
             else if (action === "copy") Library.captures.copy(s.path)
             else if (action === "folder") Library.captures.showInFolder(s.path)
             else if (action === "hero") { Library.online.useFile(s.id, "hero", s.path); snackbar.show(qsTr("It's the background of %1 now").arg(s.name)) }
-            else if (action === "page") { viewer.close(); if (win.couch) couchLoader.item.open(s.id); else { win.page = 0; gamePage.show(s.id) } }
-            else if (action === "trash") { Library.captures.trash(s.path); viewer.drop(s.path) }
+            else if (action === "page") { viewer.get().close(); if (win.couch) couchLoader.item.open(s.id); else { win.page = 0; gamePage.get().show(s.id) } }
+            else if (action === "trash") { Library.captures.trash(s.path); viewer.get().drop(s.path) }
         }
     }
-    PadSetup { id: padSetup }
+    Later { id: padSetup; into: win; PadSetup {} }
     ConfirmDialog { id: confirm }
     FilePicker { id: files; builtIn: win.couch }
-    GameDialog { id: gameDialog; picker: files; 
-        onSaved: (id, added) => {
-            if (!added) return
-            snackbar.show(qsTr("%1 is in your library").arg(Library.get(id).name))
-            gamePage.show(id)
+    Later {
+        id: gameDialog
+        into: win
+        GameDialog {
+            picker: files
+            onSaved: (id, added) => {
+                if (!added) return
+                snackbar.show(qsTr("%1 is in your library").arg(Library.get(id).name))
+                gamePage.get().show(id)
+            }
         }
     }
-    OnScreenKeyboard { id: osk }
+    Later { id: osk; into: win; OnScreenKeyboard {} }
     // Achievements that unlock, on top of the game
     // The overlay over a game. Steam's games can have it as well as Steam's own.
     readonly property bool overlaid: Layer.works && Settings.overlay && onNow !== ""
@@ -946,7 +1003,7 @@ Window {
     Connections {
         target: Library
         // The first start has no games until the first scan is done
-        function onScanningChanged() { if (Library.ready && !win.settled) { win.settled = true; if (win.inLibrary && !gamePage.shown && Input.device === "mouse") library.focusGrid() } }
+        function onScanningChanged() { if (Library.ready && !win.settled) { win.settled = true; if (win.inLibrary && !gameShown && Input.device === "mouse") library.focusGrid() } }
         function onAchieved(what) { cardLoader.item?.show(what) }
         function onMessage(text) { snackbar.show(text) }
         function onFailed(text) { if (win.overlayOpen) { overlayLoader.item.shot(text); return } if (!win.visible && !win.aside) win.present(); snackbar.show(text, true) }

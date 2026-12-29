@@ -10,6 +10,7 @@ QtObject {
 
     // How much bigger everything is in couch mode; Main binds it, and popups follow
     property real zoom: 1
+    property real couchZoom: 1 // the same in couch mode, and still that while it's kept behind the window
 
     // Surfaces, darkest to lightest
     readonly property color bgDark: pal.bgDark ?? "#16161e"

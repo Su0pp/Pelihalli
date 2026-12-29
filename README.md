@@ -18,8 +18,10 @@ controller, a keyboard or a mouse.
 
 | | |
 | --- | --- |
-| ![Downloads](docs/screenshots/downloads.webp) | ![A game from GOG](docs/screenshots/game-gog.webp) |
-| ![A game from Epic Games](docs/screenshots/game-epic.webp) | ![A game from Steam](docs/screenshots/game-steam.webp) |
+| ![A game's page](docs/screenshots/game.webp) | ![Downloads](docs/screenshots/downloads.webp) |
+| ![Couch mode](docs/screenshots/couch.webp) | ![A game's page in couch mode](docs/screenshots/couch-game.webp) |
+
+![The overlay over a game](docs/screenshots/overlay.webp)
 
 ## Features
 
@@ -955,6 +957,10 @@ cmake -S . -B build -G Ninja -DBUILD_TESTING=ON && cmake --build build && dbus-r
 
 Any control with `property bool navigable: true` can be reached with a controller without
 further wiring; `src/nav.h` explains how.
+
+`PELIHALLI_TIMES=1 pelihalli` prints how far the start is after how many milliseconds, with the memory it uses, and
+whatever keeps the window from drawing for longer than 12 ms. Pages and dialogs are made when they're first opened: in
+`qml/Main.qml` they're in a `Later`, and `get()` makes them.
 
 ## License
 
