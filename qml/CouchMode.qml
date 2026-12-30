@@ -9,6 +9,7 @@ FocusScope {
     signal play(string id)
     signal menu(string id, Item item, real x, real y)
     signal achievements(string id)
+    signal reports(string id)
     signal screenshots(var list, int index)
     signal discard(string id)
     signal settingsMade(var page)
@@ -33,7 +34,7 @@ FocusScope {
 
     // Only games from here: "", "own", another source, "rom" or "rom:<console>"
     property string chosenSource: ""
-    readonly property var sources: ["steam", "epic", "gog", "itch", "humble", "ea", "ubisoft", "battlenet", "own"].filter(s => Library.hasSource(s, Library.revision))
+    readonly property var sources: ["steam", "epic", "gog", "itch", "humble", "ea", "ubisoft", "battlenet", "minecraft", "own"].filter(s => Library.hasSource(s, Library.revision))
     readonly property var consoles: Library.consoles(Library.revision)
     readonly property string from: chosenSource !== "" && Library.hasSource(chosenSource, Library.revision) ? chosenSource : ""
     readonly property string fromName: from === "" ? qsTr("All games") : from === "own" ? qsTr("My own") : from === "rom" ? qsTr("All consoles") : from.startsWith("rom:") ? Theme.sourceName(from) : qsTr("From %1").arg(Theme.sourceName(from))
@@ -434,6 +435,8 @@ FocusScope {
             readonly property var compat: shown ? Library.compat.info(gameId, Library.compat.revision + Library.online.revision) : ({})
             readonly property var own: shown ? Library.captures.of(gameId, Library.captures.revision).slice(0, 30) : []
             readonly property var job: Library.stores.jobs[gameId]
+            readonly property var mods: shown && Library.mods.covers(gameId, Library.revision) ? Library.mods.state(gameId, Library.mods.revision) : ({})
+            readonly property var saves: shown ? Library.saves.state(gameId, Library.saves.revision) : ({})
             readonly property string state_: game.state ?? ""
             readonly property bool steam: game.source === "steam"
             function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
@@ -554,11 +557,15 @@ FocusScope {
                         Icon { path: Icons.shieldAlert; size: 22; color: Theme.orange }
                         Text { width: 900; text: parent.needs; color: Theme.textDim; wrapMode: Text.Wrap; textFormat: Text.PlainText; font { family: Theme.font; pixelSize: Theme.textBody } }
                     }
-                    Row {
+                    Flow { // takes no room without any
+                        width: parent.width
                         spacing: 10
                         readonly property bool rated: !!details.compat.tier && details.game.platform !== "linux"
                         id: ratings
-                        visible: rated || !!details.compat.antiCheat
+                        StatChip { visible: !!details.game.instance; icon: Icons.cube; label: "Minecraft"; value: details.game.instance ?? "" }
+                        StatChip { visible: !!details.game.windows; icon: Icons.proton; label: qsTr("Runs with"); value: Proton.nameOf(details.game.proton || Settings.defaultProton) }
+                        StatChip { visible: !!details.saves.supported && !!details.game.installed; icon: Theme.savesIcon(details.saves); label: qsTr("Cloud saves"); value: Theme.savesText(details.saves) }
+                        StatChip { visible: (details.mods.count ?? 0) > 0; icon: Icons.puzzle; label: qsTr("Mods"); value: !details.mods.on ? qsTr("off") : details.mods.updates ? qsTr("%1, %2 to update").arg(details.mods.count).arg(details.mods.updates) : details.mods.count }
                         StatChip {
                             visible: ratings.rated
                             icon: Icons.trophy; iconColor: Theme.tierColor(details.compat.tier)
@@ -588,6 +595,36 @@ FocusScope {
                         font { family: Theme.font; pixelSize: Theme.textTitle }
                     }
                     AchievementsCard { visible: details.awards.total > 0; width: Math.min(parent.width, 900); awards: details.awards; onOpened: couch.achievements(details.gameId) }
+                    ReportCard { width: Math.min(parent.width, 900); height: implicitHeight; gameId: details.gameId; onOpened: couch.reports(details.gameId) }
+                    NoteBox { width: Math.min(parent.width, 900); height: implicitHeight; gameId: details.gameId; limit: 340; textSize: Theme.textTitle }
+                    Grid {
+                        columns: 2
+                        columnSpacing: 24
+                        rowSpacing: 8
+                        visible: details.info.state === "ready" && facts.count > 0
+                        Repeater {
+                            id: facts
+                            // Flat pairs of label and value, so the grid lines them up
+                            model: details.info.state !== "ready" ? [] : [[qsTr("Developer"), details.info.developers], [qsTr("Publisher"), details.info.publishers], [qsTr("Released"), details.info.released],
+                                    [qsTr("Genres"), details.info.genres], [details.info.scoreFrom, details.info.score > 0 ? qsTr("%1 / 100").arg(details.info.score) : ""]].filter(p => p[1]).reduce((all, p) => all.concat(p), [])
+                            Text {
+                                required property var modelData
+                                required property int index
+                                width: index % 2 ? Math.min(implicitWidth, 700) : implicitWidth
+                                text: modelData
+                                color: index % 2 ? Theme.textDim : Theme.textMuted
+                                elide: Text.ElideRight
+                                font { family: Theme.font; pixelSize: Theme.textTitle }
+                            }
+                        }
+                    }
+                    SpecsCard {
+                        width: Math.min(parent.width, 900)
+                        height: implicitHeight
+                        needs: details.info.needs ?? ({})
+                        runsNatively: details.game.platform === "linux" || (!details.game.windows && !details.game.proton && needs.linux !== undefined)
+                        installed: !!details.game.installed
+                    }
                     Text { visible: details.own.length > 0; text: qsTr("Your screenshots"); color: Theme.textDim; font { family: Theme.font; pixelSize: Theme.textTitle; weight: Font.Medium } }
                     ScreenshotStrip { x: -couch.side; width: details.width; side: couch.side; shots: details.own; onChosen: i => couch.screenshots(details.own, i) }
                     ScreenshotStrip { x: -couch.side; width: details.width; side: couch.side; shots: details.info.screenshots ?? []; onChosen: i => couch.screenshots(details.info.screenshots, i) }

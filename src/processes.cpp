@@ -56,7 +56,7 @@ QList<qint64> Processes::Running::in(const QString &folder) const
         return out;
     const QString start = real.toLower() + u'/';
     for (const Program &p : programs)
-        if (p.path.startsWith(start) && !p.path.contains("/__installer/"_L1))
+        if (p.path.startsWith(start) && !p.path.contains("/__installer/"_L1) && !out.contains(p.pid))
             out << p.pid;
     return out;
 }
@@ -85,6 +85,16 @@ Processes::Running Processes::scan(const QString &proc)
             // Wine shows a program under its Windows name
             if (args.first().toLower().endsWith(".exe") && !args.first().startsWith('/'))
                 program = QString::fromUtf8(args.first()).replace(u'\\', u'/');
+            // Minecraft's launchers start it in the instance's folder, and its libraries are unpacked there
+            else if (const QByteArray name = args.first().mid(args.first().lastIndexOf('/') + 1); name == "java" || name == "javaw") {
+                QSet<QString> where{ QFile::symLinkTarget(base + "/cwd"_L1) };
+                for (const QByteArray &a : args)
+                    if (a.startsWith("-Djava.library.path="))
+                        where << QFileInfo(QString::fromUtf8(a.mid(20)).section(u':', 0, 0)).canonicalFilePath();
+                where.remove(QString());
+                for (const QString &w : std::as_const(where))
+                    out.programs << Program{ pid, w.toLower() + "/java"_L1 };
+            }
         }
 
         QFile env(base + "/environ"_L1); // only readable for our own processes

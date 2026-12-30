@@ -33,6 +33,7 @@ controller, a keyboard or a mouse.
 - Games for consoles, from folders you choose, each started in its emulator
 - Your games from Epic Games, GOG, itch.io and Humble Bundle
 - Games from the EA app, Ubisoft Connect and Battle.net, run through those with Proton
+- Minecraft instances of Louhos and Prism Launcher, each as a game
 - Games already installed with Epic's own launcher for Linux, Heroic, Legendary, Rare, Lutris or
   Bottles, used where they are
 - Search, sorting (last played, name, most played, newly added), favourites and hidden games
@@ -46,6 +47,7 @@ controller, a keyboard or a mouse.
 - Games start from the system's app menu, the desktop, the tray or a command
 - Copies of saves after playing, with the last few of each game to go back to
 - Stats of what you played by day, week, month and year, and a year in review that can be saved as a picture
+- A report of each session: the frame rate, temperatures, and how much of the computer the game used
 - What games, their Proton folders, mods and backups take up on each drive, what removed games left behind, and
   moving games from the stores to another folder or drive
 
@@ -92,6 +94,7 @@ controller, a keyboard or a mouse.
 
 **Couch mode**
 - Shelves of large covers in full screen, for a TV and a controller
+- A game's notes, last session and system requirements are on its page there as well
 - Everything in a game's menu works there too, along with search and putting the computer to sleep
 
 **Collections and backlog**
@@ -324,6 +327,37 @@ at the end of the replay; the others leave it out.
   begins. A replay waits up to a minute for the game's first sound. If neither is known, everything is heard.
 - The Flatpak of GPU Screen Recorder has to be installed for the whole system on AMD and Intel, and asks for your password
   when it begins to record.
+
+### Session reports
+
+While a game runs, Pelihalli looks at the computer every five seconds. Afterwards the game's page shows how the last session
+went, and opens the ones before it: the frame rate on average and in its slowest hundredth, the highest temperatures of the
+processor and graphics card, how busy both were, and the most memory in use, with lines over the time of the session.
+
+- **The frame rate** is read from MangoHud, so it's only there with *Frame rate while playing* switched on in Settings, under
+  *Overlay and recording*. For Steam's games it has to be in their launch options as well.
+- **Temperatures and memory** are the whole computer's, with everything else that was open.
+- **A graphics card that's switched off**, as in a laptop using its other one, isn't asked, since that would wake it up.
+- Sessions shorter than a minute have no report. The newest 50 of each game are kept, on this computer only.
+- *Session reports* in Settings, under *Playing and saves*, switches them off.
+
+### Minecraft
+
+Instances of [Louhos](https://github.com/Su0pp/Louhos), from version 0.5.0 on, and [Prism Launcher](https://prismlauncher.org),
+from a package or Flathub, show up in the library by themselves, with their Minecraft version and mod loader. What's below about
+Prism Launcher goes for Louhos as well, unless it says otherwise.
+
+- **Starting one** hands it to Prism Launcher, which signs in and downloads what's missing. Playtime, the overlay, recording
+  and screenshots work as with other games, also when you start it in Prism Launcher.
+- **Playtime** from Prism Launcher is taken over when an instance is new here.
+- **Mods, worlds and settings** stay in Prism Launcher: *Mods, worlds and settings…* in the menu opens the instance there.
+  If Prism Launcher (not Louhos) is open already, it can't be told which instance to show, so only its own window comes to the front (on
+  Hyprland and niri; on other desktops, switch to it yourself).
+- **MangoHud, GameMode and the frame rate** only reach the game if Prism Launcher wasn't open yet. If it's always open, use
+  the switches in the instance's own settings. The version from Flathub can't use the ones installed on your system.
+- **When it crashes**, the crash report is shown with what it says.
+- Worlds aren't in the save backups, as they can be many gigabytes.
+- *Show them in the library* in Settings, under *Other stores*, takes them out again. Nothing in Prism Launcher is changed.
 
 ### Notes
 
@@ -823,7 +857,7 @@ All of them are free and are added in Settings.
 | `~/.config/pelihalli/itch/`, `humble/` | Your key for itch.io and your sign-in at Humble Bundle, readable only by you |
 | `~/.local/share/pelihalli/before-restore/` | What a backup of Pelihalli replaced the last time, with sign-ins if they were in it, readable only by you |
 | `~/.config/pelihalli/controllers.txt` | Controllers you've set up, as SDL mappings |
-| `~/.local/share/pelihalli/library.db` | Library and playtime |
+| `~/.local/share/pelihalli/library.db` | Library, playtime and session reports |
 | `~/.local/share/pelihalli/achievements/` | Achievements of each game |
 | `~/.local/share/pelihalli/retroachievements/` | RetroAchievements' lists of games |
 | `~/.local/share/pelihalli/notes/` | Your notes |
@@ -938,6 +972,9 @@ src/          C++
   library     the library: scanning, merging, starting games, playtime
   steam, vdf  reading Steam's files and Web API answers
   steamlines  setting launch options in Steam
+  minecraft   instances of Minecraft launchers
+  reports     how each session went
+  windows     bringing another program's window to the front
   trouble     what a game that didn't start left behind
   appinfo     what each Steam app is, from Steam's binary app list
   proton      Proton versions: finding, downloading, removing

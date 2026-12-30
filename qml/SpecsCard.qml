@@ -23,7 +23,7 @@ Rectangle {
 
     onHeightChanged: if (activeFocus) Qt.callLater(() => Nav.first(specsCard)) // the other system's list is longer
     visible: rows.length > 0
-    onNeedsChanged: if (rows.length > 0) Library.specs.look()
+    onNeedsChanged: if ((rows?.length ?? 0) > 0) Library.specs.look()
     onVisibleChanged: if (visible) Library.specs.look()
     implicitHeight: all.height + 44
     radius: Theme.radiusXL

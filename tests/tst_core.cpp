@@ -18,6 +18,7 @@
 #include "../src/nav.h"
 #include "../src/steamlines.h"
 #include "../src/trouble.h"
+#include "../src/windows.h"
 #include <QQuickWindow>
 #include "../src/appinfo.h"
 #include "../src/calibration.h"
@@ -205,6 +206,196 @@ private slots:
         Vdf::parse("\"unterminated");
     }
 
+    void louhosInstances()
+    {
+        QTemporaryDir dir;
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", (dir.path() + "/bin:"_L1).toUtf8() + path);
+        write(dir.path() + "/bin/louhos"_L1, "#!/bin/sh\n");
+        QFile::setPermissions(dir.path() + "/bin/louhos"_L1, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QString home = dir.path() + "/home"_L1, all = home + "/.local/share/louhos/instances"_L1;
+        QVERIFY(Minecraft::launchers(home).isEmpty());
+        write(all + "/my-world/instance.json"_L1, R"({"name":"My world","version":"26.3","loader":"neoforge","playSeconds":7200,"lastPlayed":"2026-12-22T00:00:00Z"})");
+        write(all + "/plain/instance.json"_L1, R"({"version":"b1.7.3","loader":""})");
+        write(all + "/half/instance.json"_L1, R"({"name":"Half"})");
+        write(all + "/half/.unfinished"_L1, "");
+        write(all + "/broken/instance.json"_L1, "{");
+        const QList<Minecraft::Launcher> found = Minecraft::launchers(home);
+        qputenv("PATH", path);
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().name, u"Louhos"_s);
+        const QList<Game> games = Minecraft::instances(found.first());
+        QCOMPARE(games.size(), 2);
+        QCOMPARE(games[0].id, u"minecraft:louhos/my-world"_s);
+        QCOMPARE(games[0].name, u"My world"_s);
+        QCOMPARE(games[0].version, u"26.3 NeoForge"_s);
+        QCOMPARE(games[0].playtime, 7200);
+        QCOMPARE(games[0].lastPlayed, 1797897600);
+        QCOMPARE(games[1].name, u"plain"_s);
+        QCOMPARE(games[1].version, u"b1.7.3"_s);
+        QCOMPARE(games[1].lastPlayed, 0);
+        QCOMPARE(Minecraft::startCommand(found.first(), u"my-world"_s), QStringList({ u"louhos"_s, u"--launch"_s, u"my-world"_s }));
+    }
+    void minecraftInstances()
+    {
+        QTemporaryDir dir;
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", (dir.path() + "/bin:"_L1).toUtf8() + path);
+        write(dir.path() + "/bin/prismlauncher"_L1, "#!/bin/sh\n");
+        QFile::setPermissions(dir.path() + "/bin/prismlauncher"_L1, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QString home = dir.path() + "/home"_L1, data = home + "/.local/share/PrismLauncher"_L1;
+        QVERIFY(Minecraft::launchers(home).isEmpty());
+        write(data + "/prismlauncher.cfg"_L1, "[General]\nInstanceDir=worlds, and more\n");
+        const QString all = data + "/worlds, and more"_L1;
+        write(all + "/One/instance.cfg"_L1, "[General]\nname=Mossy, with bricks\ntotalTimePlayed=7200\nlastLaunchTime=1797900000000\n");
+        write(all + "/One/mmc-pack.json"_L1, R"({"components":[{"uid":"org.lwjgl3","version":"3"},{"uid":"net.minecraft","version":"26.3"},{"uid":"net.fabricmc.fabric-loader","version":"0.18"}]})");
+        write(all + "/Old One/instance.cfg"_L1, "name=Plain\n"); // from before it had sections
+        write(all + "/.tmp/x"_L1, "");
+        write(all + "/notone/x"_L1, "");
+        const QList<Minecraft::Launcher> found = Minecraft::launchers(home);
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found.first().instances, all);
+        QList<Game> games = Minecraft::instances(found.first());
+        std::sort(games.begin(), games.end(), [](const Game &a, const Game &b) { return a.id < b.id; });
+        QCOMPARE(games.size(), 2);
+        QCOMPARE(games[0].id, u"minecraft:prism/Old One"_s);
+        QCOMPARE(games[0].name, u"Plain"_s);
+        QCOMPARE(games[0].version, QString());
+        QCOMPARE(games[1].name, u"Mossy, with bricks"_s);
+        QCOMPARE(games[1].version, u"26.3 Fabric"_s);
+        QCOMPARE(games[1].playtime, 7200);
+        QCOMPARE(games[1].lastPlayed, 1797900000);
+        QVERIFY(games[1].startsElsewhere() && !games[1].fromLauncher() && !games[1].emulated());
+        QCOMPARE(Minecraft::startCommand(found.first(), u"Old One"_s), QStringList({ u"prismlauncher"_s, u"--launch"_s, u"Old One"_s }));
+        QCOMPARE(Minecraft::gameFolder(games[1].path), games[1].path + "/minecraft"_L1);
+        write(games[1].path + "/.minecraft/crash-reports/crash.txt"_L1, "Description: Ticking entity\n");
+        QCOMPARE(Minecraft::gameFolder(games[1].path), games[1].path + "/.minecraft"_L1);
+        QVERIFY(!Minecraft::crashReport(games[1].path, QDateTime::currentSecsSinceEpoch() - 60).isEmpty());
+        QVERIFY(Minecraft::crashReport(games[1].path, QDateTime::currentSecsSinceEpoch() + 60).isEmpty());
+        qputenv("PATH", path);
+
+        // Java in an instance is that game, wherever the launcher keeps it
+        const QString proc = dir.path() + "/proc"_L1;
+        write(proc + "/21/cmdline"_L1, QByteArray("/usr/lib/jvm/bin/java\0-Xmx4G\0net.Main", 38));
+        write(proc + "/21/environ"_L1, "A=1");
+        QFile::link(games[1].path + "/.minecraft"_L1, proc + "/21/cwd"_L1);
+        write(proc + "/22/cmdline"_L1, QByteArray("java\0-jar\0x", 11));
+        write(proc + "/22/environ"_L1, "A=1");
+        QFile::link(dir.path(), proc + "/22/cwd"_L1);
+        const Processes::Running running = Processes::scan(proc);
+        QCOMPARE(running.in(games[1].path), QList<qint64>{ 21 });
+        QVERIFY(running.in(games[0].path).isEmpty());
+    }
+    void otherWindows()
+    {
+        const QList<Windows::Window> h = Windows::fromHyprland(R"([{"address":"0xa1","mapped":true,"title":"Prism Launcher","pid":7},{"address":"0xb2","mapped":true,"title":"Console window for One","pid":7},{"address":"0xc3","mapped":false,"title":"x","pid":8}])", R"({"address":"0xb2"})");
+        QCOMPARE(h.size(), 2);
+        QCOMPARE(h[1].id, u"0xb2"_s);
+        QCOMPARE(h[1].pid, 7);
+        QVERIFY(h[1].focused && !h[0].focused);
+        const QList<Windows::Window> n = Windows::fromNiri(R"([{"id":12,"title":null,"pid":9,"is_focused":true}])");
+        QCOMPARE(n.size(), 1);
+        QCOMPARE(n[0].id, u"12"_s);
+        QVERIFY(n[0].focused && n[0].pid == 9);
+        QVERIFY(Windows::fromHyprland("Couldn't connect", {}).isEmpty() && Windows::fromNiri({}).isEmpty());
+
+        // Prism Launcher, from a package and as a Flatpak
+        QTemporaryDir proc;
+        for (const auto &[pid, exe] : { std::pair("31", "/usr/bin/prismlauncher"), std::pair("32", "/app/bin/prismlauncher") }) {
+            write(proc.path() + u'/' + QLatin1String(pid) + "/comm"_L1, "prismlauncher\n");
+            QFile::link(QLatin1String(exe), proc.path() + u'/' + QLatin1String(pid) + "/exe"_L1);
+        }
+        write(proc.path() + "/33/comm"_L1, "bash\n");
+        write(proc.path() + "/34/comm"_L1, "louhos\n");
+        Minecraft::Launcher l{ u"louhos"_s, u"Louhos"_s, {}, { u"louhos"_s }, false };
+        QCOMPARE(Minecraft::running(l, proc.path()), QList<qint64>{ 34 });
+        QVERIFY(l.takesShow());
+        l = { u"prism"_s, u"Prism Launcher"_s, {}, { u"prismlauncher"_s }, false };
+        QVERIFY(!l.takesShow());
+        QCOMPARE(Minecraft::running(l, proc.path()), QList<qint64>{ 31 });
+        l.flatpak = true;
+        QCOMPARE(Minecraft::running(l, proc.path()), QList<qint64>{ 32 });
+    }
+    void reportsNumbers()
+    {
+        Reports::Series s;
+        QVERIFY(s.isEmpty() && s.points().isEmpty());
+        for (int i = 0; i < 10000; ++i)
+            s.add(i % 100);
+        QCOMPARE(s.average(), 49.5);
+        QCOMPARE(s.highest(), 99);
+        const QList<double> points = s.points();
+        QVERIFY(points.size() >= Reports::Series::most / 2 && points.size() <= Reports::Series::most);
+        QVERIFY(std::all_of(points.cbegin(), points.cend(), [](double v) { return v > 10 && v < 99; }));
+        QCOMPARE(Reports::low({}), 0);
+        QCOMPARE(Reports::low({ 60, 20, 61 }), 20);
+        QList<double> fps(198, 60);
+        fps << 10 << 20;
+        QCOMPARE(Reports::low(fps), 15);
+        // Below zero as well
+        Reports::Series cold;
+        cold.add(-5);
+        QCOMPARE(cold.highest(), -5);
+    }
+    void reportsSaved()
+    {
+        QTemporaryDir dir;
+        Database db;
+        QVERIFY(db.open(dir.filePath(u"library.db"_s)));
+        for (int i = 0; i < 5; ++i)
+            QVERIFY(db.saveReport({ QString::number(i), u"a"_s, 100 + i, 60, R"({"fps":60})" }, 3));
+        QVERIFY(db.saveReport({ u"b"_s, u"b"_s, 1, 60, "{}" }, 3));
+        Reports reports(&db);
+        const QVariantList all = reports.of(u"a"_s);
+        QCOMPARE(all.size(), 3);
+        QCOMPARE(all.first().toMap().value(u"token"_s).toString(), u"4"_s);
+        QCOMPARE(all.first().toMap().value(u"fps"_s).toInt(), 60);
+        reports.remove(u"a"_s, u"4"_s);
+        QCOMPARE(reports.of(u"a"_s).size(), 2);
+        QCOMPARE(reports.of(u"b"_s).size(), 1);
+
+        // A session that's long enough, with what MangoHud wrote
+        QDir().mkpath(Performance::folder());
+        QByteArray log = "os,cpu\nfps,frametime,c,d,e,f,g,h,i,j,k,l\n";
+        for (int i = 0; i < 100; ++i)
+            log += (i ? "60" : "12") + QByteArray(",16.6,1,1,1,1,1,1,1,1,1,1\n");
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        const QString file = Performance::folder() + "/report-test_"_L1 + QDateTime::currentDateTime().toString(u"yyyy-MM-dd_HH-mm-ss"_s) + ".csv"_L1;
+        write(file, log);
+        QSignalSpy made(&reports, &Reports::made);
+        reports.follow({ { u"c"_s, { u"t"_s, now - 5, 1 } } });
+        reports.follow({ { u"c"_s, { u"t"_s, now - 5, 90 } } });
+        reports.follow({});
+        QTRY_COMPARE(made.size(), 1);
+        const QVariantMap r = reports.of(u"c"_s).first().toMap();
+        QCOMPARE(r.value(u"seconds"_s).toInt(), 90);
+        QCOMPARE(r.value(u"low"_s).toInt(), 12);
+        QCOMPARE(r.value(u"fps"_s).toInt(), 60);
+        QCOMPARE(r.value(u"points"_s).toMap().value(u"fps"_s).toList().size(), 100);
+        // Too short
+        reports.follow({ { u"c"_s, { u"u"_s, now, 20 } } });
+        reports.follow({});
+        QTest::qWait(100);
+        QCOMPARE(made.size(), 1);
+        QFile::remove(file);
+    }
+    void nvidiaAsleep()
+    {
+        QTemporaryDir dir;
+        const QString at = dir.path() + "/sys/bus/pci/devices/0000:01:00."_L1;
+        QVERIFY(!Performance::asleep(dir.path()));
+        write(at + "1/vendor"_L1, "0x10de\n"); // its sound
+        write(at + "1/class"_L1, "0x040300\n");
+        write(at + "1/power/runtime_status"_L1, "active\n");
+        QVERIFY(!Performance::asleep(dir.path()));
+        write(at + "0/vendor"_L1, "0x10de\n");
+        write(at + "0/class"_L1, "0x030200\n");
+        write(at + "0/power/runtime_status"_L1, "suspended\n");
+        QVERIFY(Performance::asleep(dir.path()));
+        write(at + "0/power/runtime_status"_L1, "active\n");
+        QVERIFY(!Performance::asleep(dir.path()));
+    }
+
     // Steam's own file: only the asked lines may change
     void steamLines()
     {
@@ -335,6 +526,11 @@ private slots:
         QCOMPARE(first("wine: Unhandled page fault on read access to 0000000000000000", f), u"proton|"_s);
         f.space = 5;
         QCOMPARE(first("", f), u"storage|"_s);
+        f = {};
+        f.minecraft = true;
+        QVERIFY(!Trouble::look("[main/ERROR]: Incompatible mods found!", f).isEmpty());
+        QVERIFY(Trouble::look("Description: Ticking entity\n", f).first().toMap().value(u"text"_s).toString().contains("Ticking entity"_L1));
+        QVERIFY(Trouble::look("Setting user: x\nStopping!", f).isEmpty());
         QCOMPARE(Trouble::excerpt("\x1b[31mone\x1b[0m\n\ntwo\n0024:fixme:ntdll:x\ntwo\nthree"), QStringList({ u"one"_s, u"two"_s, u"three"_s }));
         QCOMPARE(Trouble::excerpt(QByteArray("a\nb\n").repeated(100), 4).size(), 4);
         QCOMPARE(Trouble::missing(u"A=1 B=\"c d\" surely-not-there -f -- %command%"_s), QStringList{ u"surely-not-there"_s });

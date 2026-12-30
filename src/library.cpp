@@ -1,5 +1,6 @@
 #include "library.h"
 #include "trouble.h"
+#include "windows.h"
 #include "calibration.h"
 #include "chime.h"
 #include "secrets.h"
@@ -25,6 +26,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QThread>
 #include <QThreadPool>
 #include <QUrlQuery>
 #include <QUuid>
@@ -122,7 +124,7 @@ QString GameModel::keyOf(const Game &g) const
         const QString set = Emulators::setOf(g);
         return set.isEmpty() ? QString() : u'#' + set;
     }
-    if (g.merge == "-"_L1 || (g.emulated() && g.merge.isEmpty()) || g.isLauncher() || (g.absent && !g.installed))
+    if (g.merge == "-"_L1 || ((g.emulated() || g.minecraft()) && g.merge.isEmpty()) || g.isLauncher() || (g.absent && !g.installed))
         return {};
     if (!g.merge.isEmpty())
         return u'!' + g.merge;
@@ -152,7 +154,7 @@ const QStringList *GameModel::group(const QString &id) const
 
 QStringList GameModel::copies(const QString &id) const
 {
-    static const QStringList order{ u"steam"_s, u"gog"_s, u"epic"_s, u"itch"_s, u"humble"_s, u"ea"_s, u"ubisoft"_s, u"battlenet"_s, u"own"_s, u"rom"_s };
+    static const QStringList order{ u"steam"_s, u"gog"_s, u"epic"_s, u"itch"_s, u"humble"_s, u"ea"_s, u"ubisoft"_s, u"battlenet"_s, u"minecraft"_s, u"own"_s, u"rom"_s };
     const QStringList *ids = group(id);
     if (!ids)
         return { id };
@@ -551,6 +553,19 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
                     return m_model.nameOf(*g);
         return QString();
     };
+    connect(&m_reports, &Reports::made, this, [this](const QString &id, const QVariantMap &r) {
+        const Game *g = m_model.find(id);
+        if (!g || r.value(u"seconds"_s).toInt() < 300)
+            return;
+        QStringList parts;
+        if (r.contains(u"fps"_s))
+            parts << tr("%1 frames a second on average").arg(r.value(u"fps"_s).toInt());
+        const int hot = std::max(r.value(u"cpuTemp"_s).toInt(), r.value(u"gpuTemp"_s).toInt());
+        if (hot > 0)
+            parts << tr("up to %1 °C").arg(hot);
+        if (!parts.isEmpty())
+            emit message(m_model.nameOf(*g) + ": "_L1 + parts.join(u", "_s));
+    });
     connect(&m_steamLines, &SteamLines::message, this, &Library::message);
     connect(&m_steamLines, &SteamLines::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_steamLines, [this] { m_steamLines.setSteam(m_steam, m_user.accountId); });
@@ -749,7 +764,7 @@ QVariantMap Library::get(const QString &id, int) const
              { u"logo"_s, m_model.art(*g, u"logo") }, { u"ownCover"_s, g->cover }, { u"path"_s, g->path }, { u"options"_s, g->options },
              { u"playtime"_s, played }, { u"lastPlayed"_s, last }, { u"favorite"_s, favorite }, { u"copies"_s, copies }, { u"apart"_s, g->merge == "-"_L1 }, { u"status"_s, m_model.status(id) },
              { u"extras"_s, Extras::parse(g->extras) },
-             { u"hidden"_s, g->hidden }, { u"kind"_s, g->kind }, { u"proton"_s, runner ? runner->proton : g->proton }, { u"launcher"_s, g->isLauncher() },
+             { u"instance"_s, g->minecraft() ? g->version : QString() }, { u"hidden"_s, g->hidden }, { u"kind"_s, g->kind }, { u"proton"_s, runner ? runner->proton : g->proton }, { u"launcher"_s, g->isLauncher() },
              { u"windows"_s, isWindowsGame(*g) }, { u"platform"_s, g->platform }, { u"emulated"_s, g->emulated() }, { u"update"_s, g->hasUpdate() },
              { u"platforms"_s, detailsOf(*g).value("platforms"_L1).toArray().toVariantList() },
              { u"partial"_s, g->fromStore() && !g->installed && !g->path.isEmpty() && QFileInfo(g->path).isDir() },
@@ -915,6 +930,153 @@ void Library::mergeLauncher(const QString &launcher, const QList<Game> &games)
     }
     put(out);
     m_online.fillIn();
+}
+
+// ---- Minecraft's instances
+
+void Library::setMinecraft(bool on)
+{
+    if (on == m_minecraftOn)
+        return;
+    m_minecraftOn = on;
+    QSettings().setValue(u"minecraft"_s, on);
+    if (on)
+        scanMinecraft();
+    else
+        mergeMinecraft(m_minecraft, {}); // their playtime is kept
+    emit minecraftChanged();
+}
+
+QVariantList Library::minecraftLaunchers() const
+{
+    QVariantList out;
+    for (const Minecraft::Launcher &l : m_minecraft) {
+        const QString start = Minecraft::entryId(l, {});
+        const auto count = std::count_if(m_model.games().cbegin(), m_model.games().cend(), [&](const Game &g) { return g.installed && g.id.startsWith(start); });
+        out << QVariantMap{ { u"name"_s, l.name }, { u"flatpak"_s, l.flatpak }, { u"count"_s, int(count) } };
+    }
+    return out;
+}
+
+const Minecraft::Launcher *Library::launcherOf(const Game &g) const
+{
+    const QString id = g.sourceId.section(u'/', 0, 0);
+    const auto it = std::find_if(m_minecraft.cbegin(), m_minecraft.cend(), [&](const Minecraft::Launcher &l) { return l.id == id; });
+    return it == m_minecraft.cend() ? nullptr : &*it;
+}
+
+void Library::scanMinecraft()
+{
+    if (m_minecraftBusy)
+        return;
+    m_minecraftBusy = true;
+    QPointer<Library> self(this);
+    QThreadPool::globalInstance()->start([self] {
+        const QList<Minecraft::Launcher> launchers = Minecraft::launchers(QDir::homePath());
+        QList<Game> games;
+        for (const Minecraft::Launcher &l : launchers)
+            games << Minecraft::instances(l);
+        QMetaObject::invokeMethod(qApp, [self, launchers, games] {
+            if (!self)
+                return;
+            self->m_minecraftBusy = false;
+            self->m_minecraft = launchers;
+            for (const Minecraft::Launcher &l : launchers) // for new ones
+                if (!self->m_watch.directories().contains(l.instances))
+                    self->m_watch.addPath(l.instances);
+            self->mergeMinecraft(launchers, self->m_minecraftOn ? games : QList<Game>());
+            QHash<QString, QString> shots;
+            for (const Game &g : games)
+                shots.insert(g.id, Minecraft::gameFolder(g.path) + "/screenshots"_L1);
+            if (std::exchange(self->m_captures.byGame, shots) != shots)
+                self->m_captures.look();
+            emit self->minecraftChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Library::mergeMinecraft(const QList<Minecraft::Launcher> &launchers, const QList<Game> &games)
+{
+    QList<Game> out;
+    QSet<QString> seen;
+    for (const Game &g : games) {
+        seen.insert(g.id);
+        const Game *old = m_model.find(g.id);
+        Game next = old ? *old : g;
+        if (!old)
+            next.added = nowSecs();
+        next.name = g.name;
+        next.path = g.path;
+        next.version = g.version;
+        next.platform = g.platform;
+        next.installed = true;
+        next.absent = false;
+        // The launcher counts as well. While it's on, that's behind.
+        if (!m_sessions.contains(g.id))
+            next.playtime = std::max(next.playtime, g.playtime);
+        next.lastPlayed = std::max(next.lastPlayed, g.lastPlayed);
+        out << next;
+    }
+    // Of a launcher that isn't there now, such as on another drive, everything stays as it was
+    for (const Game &g : m_model.games()) {
+        if (!g.minecraft() || seen.contains(g.id) || !(g.installed || !g.absent)
+            || std::none_of(launchers.cbegin(), launchers.cend(), [&](const Minecraft::Launcher &l) { return g.id.startsWith(Minecraft::entryId(l, {})); }))
+            continue;
+        Game next = g;
+        next.installed = false;
+        next.absent = true;
+        out << next;
+    }
+    put(out);
+    m_online.fillIn();
+}
+
+void Library::showInstance(const QString &id)
+{
+    const Game *g = m_model.find(id);
+    const Minecraft::Launcher *l = g ? launcherOf(*g) : nullptr;
+    if (!l)
+        return;
+    const QString folder = g->sourceId.section(u'/', 1), name = g->name;
+    const bool open = !Minecraft::running(*l).isEmpty();
+    const QStringList cmd = Minecraft::showCommand(*l, folder);
+    QProcess p;
+    p.setProgram(cmd.first());
+    p.setArguments(cmd.mid(1));
+    p.setStandardOutputFile(QProcess::nullDevice());
+    p.setStandardErrorFile(QProcess::nullDevice());
+    if (!p.startDetached()) {
+        emit failed(tr("%1 couldn't be started.").arg(l->name));
+        return;
+    }
+    if (!open)
+        emit message(tr("Opening %1").arg(l->name));
+    // It can't bring itself to the front, and a new window may open behind one that fills the screen
+    QPointer<Library> self(this);
+    QThreadPool::globalInstance()->start([self, launcher = *l, name, open] {
+        bool instance = false;
+        QElapsedTimer waited;
+        waited.start();
+        while (Windows::works() && waited.elapsed() < (open ? 3000 : 20000)) {
+            QThread::msleep(300);
+            const QList<qint64> pids = Minecraft::running(launcher);
+            QList<Windows::Window> its = Windows::list();
+            its.removeIf([&](const Windows::Window &w) { return !pids.contains(w.pid); });
+            if (its.isEmpty())
+                continue;
+            // The instance's own window, when that's among them, has its name in the title
+            const auto own = std::find_if(its.cbegin(), its.cend(), [&](const Windows::Window &w) { return w.title.endsWith(name); });
+            instance = own != its.cend();
+            if (const Windows::Window &w = instance ? *own : its.first(); !w.focused)
+                Windows::focus(w);
+            break;
+        }
+        if (open && !instance && !launcher.takesShow())
+            QMetaObject::invokeMethod(qApp, [self, name, launcher] {
+                if (self)
+                    emit self->message(tr("%1 is open already, and can't be told which instance to show then. Choose %2 there and press Edit.").arg(launcher.name, name));
+            }, Qt::QueuedConnection);
+    });
 }
 
 void Library::scanLaunchers()
@@ -1143,6 +1305,7 @@ void Library::rescan()
             emit me->scanningChanged();
             me->m_stores.scan();
             me->scanLaunchers();
+            me->scanMinecraft();
             if (first) {
                 me->fetchOwned(true);
                 for (const QString &store : { u"epic"_s, u"gog"_s, u"itch"_s, u"humble"_s })
@@ -1233,7 +1396,7 @@ QString Library::logPath(const QString &id) const
     const QString state = qEnvironmentVariable("XDG_STATE_HOME", QDir::homePath() + "/.local/state"_L1);
     const QString dir = state + "/pelihalli/logs"_L1;
     QDir().mkpath(dir);
-    return dir + u'/' + QString(id).replace(u':', u'-') + ".log"_L1;
+    return dir + u'/' + QString(id).replace(u':', u'-').replace(u'/', u'-') + ".log"_L1;
 }
 
 QString Library::detailFolder(const QString &id) const
@@ -1291,8 +1454,17 @@ QVariantMap Library::trouble(const QString &id) const
         facts.space = disk.bytesAvailable();
 
     // Steam and the launchers keep what their games say to themselves
-    const QString file = steam || launched ? QString() : logPath(id);
-    const QByteArray log = file.isEmpty() ? QByteArray() : Trouble::read(file);
+    QString file = steam || launched ? QString() : logPath(id);
+    QByteArray log = file.isEmpty() ? QByteArray() : Trouble::read(file);
+    if (g->minecraft()) { // what's at logPath() is the launcher's
+        facts.minecraft = true;
+        file = Minecraft::gameFolder(g->path) + "/logs/latest.log"_L1;
+        log = Trouble::read(file);
+        if (const QString crash = Minecraft::crashReport(g->path, g->lastPlayed - 600); !crash.isEmpty()) {
+            file = crash;
+            log += '\n' + Trouble::read(crash);
+        }
+    }
     const QFileInfoList proton = file.isEmpty() ? QFileInfoList() : QDir(detailFolder(id)).entryInfoList({ u"*.log"_s }, QDir::Files, QDir::Time);
     const QByteArray detail = proton.isEmpty() ? QByteArray() : Trouble::read(proton.first().filePath());
     const Extras::Wrap w = Extras::wrap(extras, Extras::tools(), {}, facts.windows);
@@ -1473,6 +1645,20 @@ QString Library::play(const QString &id)
         } else {
             emit message(tr("%1 is opening the install window for %2").arg(Launchers::nameOf(g.source), g.name));
         }
+        return {};
+    }
+
+    if (g.minecraft()) {
+        const Minecraft::Launcher *l = launcherOf(g);
+        if (!l || !g.installed)
+            return fail(tr("%1 isn't there any more.").arg(g.name));
+        if (!run(g, Minecraft::startCommand(*l, g.sourceId.section(u'/', 1)), QDir::homePath(), QProcessEnvironment::systemEnvironment(), l->flatpak))
+            return u"error"_s;
+        m_starting.insert(id, nowSecs()); // it's running once Java is, which can take a while when there's something to download
+        m_model.setState(id, u"starting"_s);
+        m_pollTimer.start(playingPoll);
+        ++m_revision;
+        emit revisionChanged();
         return {};
     }
 
@@ -1701,7 +1887,7 @@ static bool measures()
     return s.value(u"overlayFps"_s, false).toBool() && s.value(u"overlay"_s, true).toBool();
 }
 
-bool Library::start(const Game &g, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &environment, bool flatpak)
+bool Library::run(const Game &g, const QStringList &command, const QString &workdir, const QProcessEnvironment &environment, bool flatpak)
 {
     const QString id = g.id;
     const Once once = m_once.take(id);
@@ -1745,7 +1931,14 @@ bool Library::start(const Game &g, const QString &token, const QStringList &comm
         emit failed(tr("%1 couldn't be started.").arg(g.name));
         return false;
     }
+    return true;
+}
 
+bool Library::start(const Game &g, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &environment, bool flatpak)
+{
+    if (!run(g, command, workdir, environment, flatpak))
+        return false;
+    const QString id = g.id;
     Session s;
     s.token = token;
     s.gameId = id;
@@ -1851,7 +2044,7 @@ void Library::stop(const QString &id)
         return;
     }
     const Game *g = m_model.find(id);
-    const bool launched = g && g->fromLauncher() && !g->isLauncher();
+    const bool launched = g && g->startsElsewhere();
     if ((launched || id.startsWith("steam:"_L1)) && m_starting.remove(id)) { // no longer waited for; it may still come up
         m_model.setState(id, {});
         ++m_revision;
@@ -1888,7 +2081,7 @@ void Library::stop(const QString &id)
 
 void Library::poll()
 {
-    if (m_polling || (m_sessions.isEmpty() && m_starting.isEmpty() && !m_steam.isValid()))
+    if (m_polling || (m_sessions.isEmpty() && m_starting.isEmpty() && !m_steam.isValid() && m_minecraft.isEmpty()))
         return;
     m_polling = true;
     QPointer<Library> self(this);
@@ -1952,7 +2145,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         up.insert("steam:"_L1 + it.key());
     if (!running.programs.isEmpty())
         for (const Game &g : m_model.games())
-            if (g.fromLauncher() && !g.isLauncher() && g.installed && !running.in(g.path).isEmpty())
+            if (g.startsElsewhere() && g.installed && !running.in(g.path).isEmpty())
                 up.insert(g.id);
     for (const QString &id : std::as_const(up)) {
         const Game *g = m_model.find(id);
@@ -1976,7 +2169,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         Session &s = *it;
         const QString id = it.key();
         const Game *g = m_model.find(id);
-        const bool steam = id.startsWith("steam:"_L1), launched = g && g->fromLauncher() && !g->isLauncher();
+        const bool steam = id.startsWith("steam:"_L1), launched = g && g->startsElsewhere();
         const bool alive = steam || launched ? up.contains(id) : running.tokens.contains(s.token);
         if (alive && g) {
             // Picked up again after Pelihalli was closed: it kept running all along
@@ -2012,6 +2205,8 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
             m_achievements.afterPlay(id);
             m_captures.look();
             m_mods.afterPlay(id);
+            if (g->minecraft() && !stopped && !Minecraft::crashReport(g->path, s.started).isEmpty())
+                stumble(id, tr("%1 crashed").arg(g->name));
             if (shortLived)
                 stumble(id, tr("%1 closed right after starting").arg(g->name));
         }
@@ -2034,7 +2229,7 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
             const Game *g = m_model.find(it.key());
             if (!g || g->kind != "game"_L1)
                 continue;
-            const QList<qint64> pids = g->source == "steam"_L1 ? running.steam.value(g->sourceId) : g->fromLauncher() ? running.in(g->path) : running.tokens.value(it->token);
+            const QList<qint64> pids = pidsOf(*g, running, it->token);
             if (!pids.isEmpty())
                 playing.insert(it.key(), pids);
         }
@@ -2048,6 +2243,11 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         followVolume();
         if (m_gameMode.enabled())
             m_gameMode.follow(playing);
+        QHash<QString, Reports::Running> reported;
+        for (auto it = playing.cbegin(); it != playing.cend(); ++it)
+            if (const Session &s = m_sessions[it.key()]; true)
+                reported.insert(it.key(), { s.token, s.started, s.seconds });
+        m_reports.follow(reported);
     }
 
     for (auto it = m_starting.begin(); it != m_starting.end();) {
@@ -2072,6 +2272,11 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         ++m_revision;
         emit revisionChanged();
     }
+}
+
+QList<qint64> Library::pidsOf(const Game &g, const Processes::Running &running, const QString &token)
+{
+    return g.source == "steam"_L1 ? running.steam.value(g.sourceId) : g.startsElsewhere() ? running.in(g.path) : running.tokens.value(token);
 }
 
 void Library::chime(bool rare) { Chime::play(rare); }
@@ -2511,6 +2716,8 @@ QString Library::folderOf(const Game &g) const
 {
     if (g.source == "own"_L1 || g.emulated() || g.isLauncher())
         return QFileInfo(g.path).absolutePath();
+    if (g.minecraft())
+        return Minecraft::gameFolder(g.path);
     if (g.fromStore() || g.fromLauncher())
         return g.path;
     QString dir;

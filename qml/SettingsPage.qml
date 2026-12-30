@@ -217,6 +217,28 @@ Item {
             }
         }
 
+        Card {
+            visible: page.tab === "stores"
+            Layout.fillWidth: true
+            title: "Minecraft"
+            subtitle: qsTr("Instances of Louhos and Prism Launcher, each as a game")
+            icon: Icons.cube
+            accent: Theme.cyan
+            lobes: 4; hoverLobes: 8
+
+            SettingRow {
+                readonly property var all: Library.minecraftLaunchers
+                readonly property string names: all.map(l => l.name).filter((n, i, a) => a.indexOf(n) === i).join(qsTr(" and "))
+                readonly property int count: all.reduce((n, l) => n + l.count, 0)
+                title: qsTr("Show them in the library")
+                description: all.length === 0 ? qsTr("Neither Louhos nor Prism Launcher was found. Their instances show up here once there are some.")
+                           : !Library.minecraft ? qsTr("Found: %1").arg(names)
+                           : count === 1 ? qsTr("1 instance, from %1, which starts it and has its mods and settings.").arg(names)
+                           : qsTr("%1 instances, from %2. The launcher starts them, and is where their mods and settings are.").arg(count).arg(names)
+                Switch { checked: Library.minecraft; onToggled: Library.minecraft = !Library.minecraft }
+            }
+        }
+
         EmulatorsCard { visible: page.tab === "emulators"; Layout.fillWidth: true; picker: page.picker; onAddFolders: page.addFolders(); onFailed: m => page.failed(m) }
         Card {
             visible: page.tab === "info"
@@ -581,6 +603,11 @@ Item {
             lobes: 9; hoverLobes: 7
 
             ExtrasRows { Layout.fillWidth: true }
+            SettingRow {
+                title: qsTr("Session reports")
+                description: qsTr("How busy and warm the computer was while you played, on the game's page. With the frame rate too when “Frame rate while playing” is on.")
+                Switch { checked: Library.reports.on; onToggled: Library.reports.on = !Library.reports.on }
+            }
             SettingRow {
                 visible: Library.steamLines.works
                 title: qsTr("In Steam's games too")

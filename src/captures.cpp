@@ -118,9 +118,13 @@ void Captures::setSteam(const QString &root, const QString &account)
 
 // ---- Looking
 
-QList<Captures::Item> Captures::find(const QString &steam, const QString &account, const QStringList &folders)
+QList<Captures::Item> Captures::find(const QString &steam, const QString &account, const QStringList &folders, const QHash<QString, QString> &byGame)
 {
     QList<Item> out;
+    for (auto it = byGame.cbegin(); it != byGame.cend(); ++it)
+        for (const QFileInfo &f : QDir(it.value()).entryInfoList(pictures(), QDir::Files))
+            if (f.size() > 0)
+                out << Item{ f.filePath(), {}, {}, timeOf(f), false, it.key() };
     if (!steam.isEmpty() && !account.isEmpty()) {
         const QDir remote(steam + "/userdata/"_L1 + account + "/760/remote"_L1);
         for (const QString &app : remote.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
@@ -155,6 +159,8 @@ void Captures::sort(QList<Item> &items, const QList<Database::Played> &sessions)
     QList<Database::Played> by = sessions;
     std::sort(by.begin(), by.end(), [](const auto &a, const auto &b) { return a.started < b.started; });
     for (Item &i : items) {
+        if (!i.id.isEmpty())
+            continue;
         if (!i.app.isEmpty()) {
             i.id = "steam:"_L1 + i.app;
             continue;
@@ -217,8 +223,8 @@ void Captures::look()
         if (!watched.contains(f) && QFileInfo(f).isDir())
             m_watcher.addPath(f);
     QPointer<Captures> me(this);
-    QThreadPool::globalInstance()->start([me, steam = m_steam, account = m_account, where = folders(), played = sessions ? sessions() : QList<Database::Played>(), skip = unfinished ? unfinished() : QString()] {
-        QList<Item> items = find(steam, account, where);
+    QThreadPool::globalInstance()->start([me, steam = m_steam, account = m_account, where = folders(), own = byGame, played = sessions ? sessions() : QList<Database::Played>(), skip = unfinished ? unfinished() : QString()] {
+        QList<Item> items = find(steam, account, where, own);
         items.removeIf([&](const Item &i) { return i.path == skip; });
         sort(items, played);
         const auto tell = [me](const QList<Item> &list, bool done) {

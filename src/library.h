@@ -32,6 +32,8 @@
 #include "saves.h"
 #include "steam.h"
 #include "steamlines.h"
+#include "minecraft.h"
+#include "reports.h"
 #include "stores.h"
 #include "volume.h"
 
@@ -42,6 +44,7 @@
 #include <QNetworkAccessManager>
 #include <QProcessEnvironment>
 #include <QQmlEngine>
+#include <QSettings>
 #include <QSet>
 #include <QSortFilterProxyModel>
 #include <QTimer>
@@ -194,6 +197,10 @@ class Library : public QObject
     // see Extras
     Q_PROPERTY(QVariantMap extras READ extras NOTIFY extrasChanged)
     Q_PROPERTY(SteamLines *steamLines READ steamLines CONSTANT)
+    Q_PROPERTY(Reports *reports READ reports CONSTANT)
+    // Whether instances of Minecraft launchers are in the library, and those there are: [{ name, flatpak, count }]
+    Q_PROPERTY(bool minecraft READ minecraft WRITE setMinecraft NOTIFY minecraftChanged)
+    Q_PROPERTY(QVariantList minecraftLaunchers READ minecraftLaunchers NOTIFY minecraftChanged)
     Q_PROPERTY(QVariantMap extraTools READ extraTools CONSTANT)
     // Whether NewShell is told about running games
     Q_PROPERTY(bool tellShell READ tellShell WRITE setTellShell NOTIFY tellShellChanged)
@@ -258,6 +265,11 @@ public:
     // back to the default.
     Q_INVOKABLE void setExtra(const QString &id, const QString &key, const QVariant &value);
     SteamLines *steamLines() { return &m_steamLines; }
+    Reports *reports() { return &m_reports; }
+    bool minecraft() const { return m_minecraftOn; }
+    void setMinecraft(bool on);
+    QVariantList minecraftLaunchers() const;
+    Q_INVOKABLE void showInstance(const QString &id); // in its launcher
     // Why a game may not start: { steam, windows, repairable, log: [lines], file, detailed: Proton's own log is
     // among it, found: see Trouble::look(), switches: something is put around it that could be left out }
     Q_INVOKABLE QVariantMap trouble(const QString &id) const;
@@ -373,6 +385,7 @@ signals:
     void scanningChanged();
     void steamChanged();
     void revisionChanged();
+    void minecraftChanged();
     void stumbled(const QString &id, const QString &text); // a game closed right after starting
     void tellShellChanged();
     void extrasChanged();
@@ -413,6 +426,14 @@ private:
     Once m_next;                 // for the play() that follows
     QHash<QString, Once> m_once; // for games on their way
     QVariantMap steamSwitches(const Game &game) const;
+    // Starts a command with the switches and launch options around it, its output in the log
+    bool run(const Game &game, const QStringList &command, const QString &workdir, const QProcessEnvironment &environment, bool flatpak);
+    void scanMinecraft();
+    void mergeMinecraft(const QList<Minecraft::Launcher> &launchers, const QList<Game> &games);
+    const Minecraft::Launcher *launcherOf(const Game &game) const;
+    static QList<qint64> pidsOf(const Game &game, const Processes::Running &running, const QString &token);
+    QList<Minecraft::Launcher> m_minecraft;
+    bool m_minecraftOn = QSettings().value(QStringLiteral("minecraft"), true).toBool(), m_minecraftBusy = false;
     QString folderOf(const Game &game) const;
 
     Database m_db;
@@ -439,6 +460,7 @@ private:
     Recorder m_recorder;
     Performance m_performance;
     SteamLines m_steamLines{ &m_model };
+    Reports m_reports{ &m_db };
     Batteries m_batteries;
     Specs m_specs;
     Archive m_archive;

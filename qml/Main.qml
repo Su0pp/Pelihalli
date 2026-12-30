@@ -374,6 +374,9 @@ Window {
                      : through ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
                         { text: qsTr("Open %1").arg(Theme.sourceName(g.source)), icon: Theme.sourceIcon(g.source), action: "openLauncher" },
                         { text: qsTr("Find the game…"), icon: Icons.search, action: "match" }])
+                     : g.source === "minecraft" ? [
+                        { text: qsTr("Mods, worlds and settings…"), icon: Icons.tune, action: "instance" },
+                        { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" }]
                      : g.source === "rom" ? emulator.concat([
                         { text: qsTr("Launch options…"), icon: Icons.console_, action: "options" },
                         { text: qsTr("Find the game…"), icon: Icons.search, action: "match" }])
@@ -565,6 +568,7 @@ Window {
                 onPlay: id => win.play(id)
                 onMatch: id => matchDialog.get().ask(id)
                 onAchievements: id => achievementsDialog.get().show(id)
+            onReports: id => reportsDialog.get().show(id)
                 onScreenshots: (list, i) => viewer.get().show(list, i)
                 onMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
                 onStatusMenu: (id, item, x, y) => win.openStatus(id, item, x, y)
@@ -620,6 +624,7 @@ Window {
             onPlay: id => win.play(id)
             onMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
             onAchievements: id => achievementsDialog.get().show(id)
+            onReports: id => reportsDialog.get().show(id)
             onScreenshots: (list, i) => viewer.get().show(list, i)
             onDiscard: id => win.askUninstall(id)
             onSettingsMade: page => { page.picker = files; win.connectSettings(page) }
@@ -802,6 +807,7 @@ Window {
             case "merge": pickGames.get().mergeFor(id); break
             case "match": matchDialog.get().ask(id); break
             case "edit": gameDialog.get().edit(id); break
+            case "instance": if (win.couch && win.visible) { askWindow.quick = true; askWindow.begin() } Library.showInstance(id); break
             case "openLauncher": Library.play(g.source + ":launcher"); break
             case "removeLauncher": win.askRemoveLauncher(g.source); break
             case "remove":
@@ -932,6 +938,7 @@ Window {
     }
     Later { id: matchDialog; into: win; MatchDialog {} }
     Later { id: achievementsDialog; into: win; AchievementsDialog {} }
+    Later { id: reportsDialog; into: win; ReportsDialog {} }
     Later { id: viewer; into: win; ScreenshotViewer { onMenu: (shot, item) => win.openShot(shot, item) } }
     ContextMenu {
         id: shotMenu

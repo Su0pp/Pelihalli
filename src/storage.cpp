@@ -185,7 +185,7 @@ QList<Storage::Thing> Storage::collect(const Input &in)
                     if (f != file && f.fileName().startsWith(file.completeBaseName()))
                         files << f.filePath();
             add({ u"files"_s, file.path(), g.id, files, {}, g.name });
-        } else if (g.emulated() || g.fromStore() || (g.fromLauncher() && !g.isLauncher())) {
+        } else if (g.emulated() || g.fromStore() || g.minecraft() || (g.fromLauncher() && !g.isLauncher())) {
             add({ u"files"_s, g.path, g.id, {}, {}, g.name });
         } else if (g.source == "own"_L1) {
             // In a folder like Downloads, the rest there isn't the game's

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.31.0 LANGUAGES CXX)
+project(pelihalli VERSION 0.32.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,6 +13,9 @@ set(core_sources
     src/vdf.h src/vdf.cpp
     src/steam.h src/steam.cpp
     src/steamlines.h src/steamlines.cpp
+    src/minecraft.h src/minecraft.cpp
+    src/windows.h src/windows.cpp
+    src/reports.h src/reports.cpp
     src/trouble.h src/trouble.cpp
     src/appinfo.h src/appinfo.cpp
     src/calibration.h src/calibration.cpp

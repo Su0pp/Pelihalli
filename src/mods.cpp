@@ -211,7 +211,7 @@ void Mods::save(const QString &id)
 bool Mods::covers(const QString &id, int) const
 {
     const Game *g = m_games->find(id);
-    return g && g->installed && g->kind == "game"_L1 && !g->emulated() && !g->isLauncher() && (g->source == "steam"_L1 || !g->path.isEmpty());
+    return g && g->installed && g->kind == "game"_L1 && !g->emulated() && !g->minecraft() && !g->isLauncher() && (g->source == "steam"_L1 || !g->path.isEmpty());
 }
 
 bool Mods::idle(const QString &id) const { return m_games->state(id).isEmpty() && !m_tasks.contains(id); }

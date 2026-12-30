@@ -52,6 +52,20 @@ QVariantList Trouble::look(const QByteArray &data, const Facts &facts)
     };
     const auto has = [&](const QString &what) { return QRegularExpression(what, QRegularExpression::CaseInsensitiveOption | QRegularExpression::MultilineOption).match(log).hasMatch(); };
 
+    if (facts.minecraft) {
+        if (has(u"Incompatible mods? (set )?found|mods are incompatible|ModResolutionException|Missing or unsupported mandatory dependencies|requires (version|any version) .* of .*(missing|not)"_s))
+            say(tr("Some mods don't fit together"), tr("Its log names them, and which mod or version they need. They're changed in its launcher."));
+        if (has(u"OutOfMemoryError|insufficient memory for the Java"_s))
+            say(tr("It ran out of memory"), tr("Give the instance more memory in its launcher, or use fewer mods."));
+        if (has(u"UnsupportedClassVersionError|has been compiled by a more recent version of the Java"_s))
+            say(tr("It needs a newer Java"), tr("Choose another one for the instance in its launcher, or let the launcher choose."));
+        if (has(u"GLFW error 6554|Pixel format not accelerated|Failed to create (the )?(GLFW )?window"_s))
+            say(tr("The graphics card can't be reached"), tr("Check that its driver is installed, and restart the computer if it was just updated."));
+        if (static const QRegularExpression cause(u"^Description: (.+)$"_s, QRegularExpression::MultilineOption); out.isEmpty())
+            if (const auto m = cause.match(log); m.hasMatch())
+                say(tr("Minecraft crashed: %1").arg(m.captured(1).trimmed().left(120)), tr("The crash report says more. A mod that was just added or updated is a common cause."));
+    }
+
     // ---- What keeps anything from starting
     for (const QString &p : facts.missing)
         say(tr("“%1” isn't installed").arg(p), tr("Its launch options start the game with it. Install it, or take it out of them."), u"options"_s);

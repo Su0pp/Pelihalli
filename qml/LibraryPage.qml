@@ -7,7 +7,7 @@ Item {
     property string view: "all"
     property string source: "" // "", "own", or any other source
     // The stores there are games from
-    readonly property var sources: ["steam", "epic", "gog", "itch", "humble", "ea", "ubisoft", "battlenet", "own", "rom"].filter(s => Library.hasSource(s, Library.revision))
+    readonly property var sources: ["steam", "epic", "gog", "itch", "humble", "ea", "ubisoft", "battlenet", "minecraft", "own", "rom"].filter(s => Library.hasSource(s, Library.revision))
     readonly property var consoles: Library.consoles(Library.revision)
     // One collection instead of a view
     property string collection: ""

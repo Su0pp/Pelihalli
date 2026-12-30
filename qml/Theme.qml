@@ -103,8 +103,8 @@ QtObject {
     function antiCheatColor(s) { return ({ supported: green, running: green, planned: yellow, broken: red, denied: red })[s] ?? textMuted }
 
     // Where a game comes from
-    function sourceName(s) { return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", itch: "itch.io", humble: "Humble Bundle", ea: "EA app", ubisoft: "Ubisoft Connect", battlenet: "Battle.net", rom: qsTr("Emulators") })[s] ?? (s && s.startsWith("rom:") ? Library.emulators.consoleName(s.slice(4)) : qsTr("My own")) }
-    function sourceIcon(s) { return ({ steam: Icons.steam, epic: Icons.epic, gog: Icons.gog, itch: Icons.itch, humble: Icons.humble, ea: Icons.ea, ubisoft: Icons.ubisoft, battlenet: Icons.battlenet, rom: Icons.handheld })[s] ?? Icons.controller }
+    function sourceName(s) { return ({ steam: "Steam", epic: "Epic Games", gog: "GOG", itch: "itch.io", humble: "Humble Bundle", ea: "EA app", ubisoft: "Ubisoft Connect", battlenet: "Battle.net", minecraft: "Minecraft", rom: qsTr("Emulators") })[s] ?? (s && s.startsWith("rom:") ? Library.emulators.consoleName(s.slice(4)) : qsTr("My own")) }
+    function sourceIcon(s) { return ({ steam: Icons.steam, epic: Icons.epic, gog: Icons.gog, itch: Icons.itch, humble: Icons.humble, ea: Icons.ea, ubisoft: Icons.ubisoft, battlenet: Icons.battlenet, minecraft: Icons.cube, rom: Icons.handheld })[s] ?? Icons.controller }
     // Stores whose games Pelihalli installs by itself; the last two only give out files
     function isStore(s) { return s === "epic" || s === "gog" || isDirect(s) }
     function isDirect(s) { return s === "itch" || s === "humble" }

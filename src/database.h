@@ -12,6 +12,12 @@ class Database
 {
 public:
     // A session that is still open, or was when Pelihalli last ran.
+    struct Report
+    {
+        QString token, gameId; // the session's
+        qint64 started = 0, seconds = 0;
+        QByteArray json;
+    };
     struct Session
     {
         QString token;
@@ -58,6 +64,9 @@ public:
     bool startSession(const Session &s);
     // `seconds` is how long it was really played: a sleeping computer doesn't count
     bool touchSession(const QString &token, qint64 seen, qint64 seconds);
+    bool saveReport(const Report &report, int keep); // and only the newest `keep` of that game
+    QList<Report> reports(const QString &gameId) const; // newest first
+    bool removeReport(const QString &token);
     bool endSession(const QString &token, qint64 seen, qint64 seconds);
     QList<Session> openSessions() const;
     struct Played { QString gameId; qint64 started = 0, seen = 0, seconds = 0; };

@@ -177,7 +177,8 @@ void Backups::moveTo(const QString &chosen)
 bool Backups::covers(const QString &id, int) const
 {
     const Game *g = m_games->find(id);
-    if (!g || !g->installed || g->kind != "game"_L1 || g->isLauncher() || Steam::isTool(g->sourceId, g->name))
+    if (!g || !g->installed || g->kind != "game"_L1 || g->isLauncher() || g->minecraft() || // worlds can be many gigabytes
+         Steam::isTool(g->sourceId, g->name))
         return false;
     const QVariantMap cloud = m_saves->state(id);
     return !cloud.value(u"supported"_s).toBool() || !cloud.value(u"on"_s).toBool();

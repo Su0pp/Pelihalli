@@ -5,12 +5,13 @@
 
 // One entry in the library. `id` is "steam:<appid>", "epic:<app name>", "gog:<product id>",
 // "itch:<number>", "humble:<name>",
-// "ea|ubisoft|battlenet:<its id there>" (with "launcher" for the launcher itself), "own:<uuid>" or
+// "ea|ubisoft|battlenet:<its id there>" (with "launcher" for the launcher itself), "own:<uuid>",
+// "minecraft:<launcher>/<folder>" for an instance of a Minecraft launcher, or
 // "rom:<hash>" for a game in one of the folders for emulators.
 struct Game
 {
     QString id;
-    QString source;      // "steam", "epic", "gog", "itch", "humble", "ea", "ubisoft", "battlenet", "own" or "rom"
+    QString source;      // "steam", "epic", "gog", "itch", "humble", "ea", "ubisoft", "battlenet", "minecraft", "own" or "rom"
     QString sourceId;    // the id its store uses
     QString name;
     QString kind = QStringLiteral("game"); // "game", "soundtrack" or "tool"
@@ -53,6 +54,10 @@ struct Game
     // Games that run through the EA app, Ubisoft Connect or Battle.net, and those programs themselves
     bool fromLauncher() const { return source == QLatin1String("ea") || source == QLatin1String("ubisoft") || source == QLatin1String("battlenet"); }
     bool isLauncher() const { return fromLauncher() && sourceId == QLatin1String("launcher"); }
+    // An instance of a launcher like Prism Launcher; see minecraft.h. `path` is its folder.
+    bool minecraft() const { return source == QLatin1String("minecraft"); }
+    // Started by a program that may be open already, so it's recognised by what runs in its folder
+    bool startsElsewhere() const { return (fromLauncher() && !isLauncher()) || minecraft(); }
     // Run by an emulator: from a folder of them, or an own game with a console set
     bool emulated() const { return source == QLatin1String("rom") || (source == QLatin1String("own") && !platform.isEmpty()); }
     // Whether it counts as from `where`: a source, "rom" for all emulated games, or "rom:<console>"

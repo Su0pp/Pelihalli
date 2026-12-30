@@ -132,6 +132,15 @@ bool Database::migrate()
             m_db.rollback();
             return false;
         }
+        if (!m_db.commit())
+            return false;
+    }
+    if (version < 9) {
+        m_db.transaction();
+        if (!run(u"CREATE TABLE reports (token TEXT PRIMARY KEY, game_id TEXT NOT NULL, started INTEGER, seconds INTEGER, json BLOB)"_s) || !run(u"PRAGMA user_version=9"_s)) {
+            m_db.rollback();
+            return false;
+        }
         return m_db.commit();
     }
     return true;
@@ -302,7 +311,7 @@ bool Database::saveAll(const QList<Game> &games)
 
 bool Database::remove(const QString &id)
 {
-    return run(u"DELETE FROM sessions WHERE game_id=?"_s, { id }) && run(u"DELETE FROM collection_games WHERE game_id=?"_s, { id })
+    return run(u"DELETE FROM reports WHERE game_id=?"_s, { id }) && run(u"DELETE FROM sessions WHERE game_id=?"_s, { id }) && run(u"DELETE FROM collection_games WHERE game_id=?"_s, { id })
         && run(u"DELETE FROM tags WHERE game_id=?"_s, { id }) && run(u"DELETE FROM games WHERE id=?"_s, { id });
 }
 
@@ -320,6 +329,26 @@ bool Database::endSession(const QString &token, qint64 seen, qint64 seconds)
 {
     return run(u"UPDATE sessions SET seen=?, seconds=?, open=0 WHERE token=?"_s, { seen, std::max<qint64>(0, seconds), token });
 }
+
+bool Database::saveReport(const Report &r, int keep)
+{
+    return run(u"INSERT OR REPLACE INTO reports VALUES (?,?,?,?,?)"_s, { r.token, r.gameId, r.started, r.seconds, r.json })
+        && run(u"DELETE FROM reports WHERE game_id=? AND token NOT IN (SELECT token FROM reports WHERE game_id=? ORDER BY started DESC LIMIT ?)"_s, { r.gameId, r.gameId, keep });
+}
+
+QList<Database::Report> Database::reports(const QString &gameId) const
+{
+    QList<Report> out;
+    QSqlQuery q(m_db);
+    q.prepare(u"SELECT token, game_id, started, seconds, json FROM reports WHERE game_id=? ORDER BY started DESC"_s);
+    q.addBindValue(gameId);
+    q.exec();
+    while (q.next())
+        out << Report{ q.value(0).toString(), q.value(1).toString(), q.value(2).toLongLong(), q.value(3).toLongLong(), q.value(4).toByteArray() };
+    return out;
+}
+
+bool Database::removeReport(const QString &token) { return run(u"DELETE FROM reports WHERE token=?"_s, { token }); }
 
 QList<Database::Played> Database::played() const
 {

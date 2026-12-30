@@ -25,7 +25,8 @@ public:
     void setWatching(bool on);
     QVariantMap now() const { return m_now; }
 
-    static QVariantMap nvidia(); // what its driver tells about the card
+    static QVariantMap nvidia(); // what its driver tells about the card; nothing while the card is switched off
+    static bool asleep(const QString &root = {}); // every NVIDIA card is, as in a laptop that uses its other one
     static bool canMeasure();
     static QString folder();         // for MangoHud's logs
     enum Shown { Nothing, Number, Everything }; // of what MangoHud draws over the game
@@ -39,6 +40,7 @@ public:
     static Busy busy(const QByteArray &stat); // of /proc/stat
     static QVariantMap system(const QString &root, Busy *last);
     static QVariantMap frames(const QByteArray &log); // the end of one
+    static QList<double> session(const QString &folder, qint64 from); // every frame rate of the game's log since then
     static QVariantMap latest(const QString &folder, int within); // frames() of the game's log, of those written to in so many seconds
 
 signals:

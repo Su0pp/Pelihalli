@@ -302,7 +302,7 @@ void Online::open(const QString &id)
     // Info from before the sources were compared is compared once
     const bool compared = e.chosen || g->source == "steam"_L1 || e.json.isEmpty() || e.json.get().contains("compared"_L1);
     if (known && compared && (e.chosen || nowSecs() - e.fetched < refreshAfter)) {
-        if (const QString app = steamIdOf(id); !app.isEmpty() || g->fromStore() || g->fromLauncher() || g->emulated())
+        if (const QString app = steamIdOf(id); !app.isEmpty() || g->fromStore() || g->fromLauncher() || g->emulated() || g->minecraft())
             missingPictures(id, app, { u"cover"_s, u"hero"_s, u"logo"_s });
         askNeeds(id);
         return;
@@ -550,10 +550,14 @@ void Online::guess(const QString &id, const QString &name)
         if (s->app.isEmpty())
             igdbPictures(id, s->igdb);
     };
-    const auto same = [name](const QJsonObject &o) { return plainName(o.value("name"_L1).toString()) == plainName(name); };
+    const bool minecraft = about && about->minecraft(); // which isn't on Steam, though others with the name are
+    const auto same = [name, minecraft](const QJsonObject &o) {
+        const QString found = plainName(o.value("name"_L1).toString());
+        return found == plainName(name) || (minecraft && found == plainName(u"Minecraft: Java Edition"_s));
+    };
 
     // Steam would tell about the PC's version
-    if (console) {
+    if (console || minecraft) {
         if (!hasIgdbKeys()) {
             took(true, {}, {});
             return;
@@ -562,7 +566,7 @@ void Online::guess(const QString &id, const QString &name)
     }
     QUrl url(address(u"store"_s, u"/api/storesearch/"_s));
     url.setQuery(QUrlQuery{ { u"term"_s, QString::fromUtf8(QUrl::toPercentEncoding(name)) }, { u"l"_s, u"english"_s }, { u"cc"_s, u"US"_s } });
-    if (!console) store(url, [this, same, took](int status, const QByteArray &body) {
+    if (!console && !minecraft) store(url, [this, same, took](int status, const QByteArray &body) {
         for (const QJsonValue &v : QJsonDocument::fromJson(body).object().value("items"_L1).toArray()) {
             const QJsonObject o = v.toObject();
             if (o.value("type"_L1).toString(u"app"_s) == "app"_L1 && same(o)) {
@@ -621,7 +625,7 @@ void Online::saveTags(const QHash<QString, QStringList> &tags)
 void Online::fetchTags()
 {
     const auto wanted = [this](const Game &g) {
-        return g.kind == "game"_L1 && !g.absent && !m_tags.contains(g.id) && !m_tagsAsked.contains(g.id) && ((g.source != "own"_L1 && !g.emulated()) || !steamIdOf(g.id).isEmpty());
+        return g.kind == "game"_L1 && !g.absent && !m_tags.contains(g.id) && !m_tagsAsked.contains(g.id) && ((g.source != "own"_L1 && !g.emulated() && !g.minecraft()) || !steamIdOf(g.id).isEmpty());
     };
     if (std::none_of(m_games->games().begin(), m_games->games().end(), wanted))
         return;
@@ -994,7 +998,7 @@ void Online::gridPictures(const QString &id, const QString &kind, int page, cons
 QString Online::searchName(const Game &g)
 {
     static const QRegularExpression version(u"\\s*\\([^)]*\\)$"_s); // "Tetris (Europe)"
-    return g.emulated() ? QString(g.name).remove(version) : g.name;
+    return g.minecraft() ? u"Minecraft"_s : g.emulated() ? QString(g.name).remove(version) : g.name; // instances have names of their own
 }
 
 void Online::consoleCover(const QString &id)

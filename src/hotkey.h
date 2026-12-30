@@ -24,6 +24,7 @@ public:
     explicit Hotkey(QObject *parent = nullptr);
     ~Hotkey() override;
     static bool works();
+    static bool niri();
     bool active() const { return m_active; }
     void setActive(bool on);
     bool held() const { return m_held; }
@@ -54,7 +55,6 @@ signals:
 private:
     void look(); // what has the focus
     void update();
-    static bool niri();
     qint64 focused() const; // the process of the window that has the focus
     static bool bind(const QString &keys, bool on);
     static QString file();

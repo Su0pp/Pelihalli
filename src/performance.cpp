@@ -80,10 +80,28 @@ int warmth(const QString &hwmon, const QStringList &names)
 
 QVariantMap Performance::nvidia()
 {
+    // Asking wakes it up, and it would stay awake for as long as it's asked
+    if (asleep())
+        return {};
     static const Nvidia card;
     QVariantMap out;
     card.read(&out);
     return out;
+}
+
+bool Performance::asleep(const QString &root)
+{
+    const QDir all(root + "/sys/bus/pci/devices"_L1);
+    bool any = false;
+    for (const QString &d : all.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QString at = all.filePath(d);
+        if (contents(at + "/vendor"_L1).trimmed() != "0x10de" || !contents(at + "/class"_L1).startsWith("0x03"))
+            continue; // a card has a device for sound as well
+        if (contents(at + "/power/runtime_status"_L1).trimmed() != "suspended")
+            return false;
+        any = true;
+    }
+    return any;
 }
 
 Performance::Performance(QObject *parent) : QObject(parent)
@@ -246,7 +264,8 @@ QVariantMap Performance::latest(const QString &folder, int within)
     return found;
 }
 
-QVariantMap Performance::frames(const QByteArray &log)
+// Those in a log's lines
+static QList<double> rates(const QByteArray &log)
 {
     QList<double> all;
     QList<QByteArray> lines = log.split('\n');
@@ -260,6 +279,29 @@ QVariantMap Performance::frames(const QByteArray &log)
         if (parts.size() > 10 && fps && time && v >= 1)
             all << v;
     }
+    return all;
+}
+
+// As in latest(), several processes may have written one. The game's is the longest.
+QList<double> Performance::session(const QString &folder, qint64 from)
+{
+    QList<double> found;
+    for (const QFileInfo &f : QDir(folder).entryInfoList({ u"*.csv"_s }, QDir::Files, QDir::Time)) {
+        if (f.lastModified().toSecsSinceEpoch() < from)
+            break;
+        // One of another game, that was on already
+        const QDateTime begun = QDateTime::fromString(f.completeBaseName().right(19), u"yyyy-MM-dd_HH-mm-ss"_s);
+        if (f.fileName().endsWith("_summary.csv"_L1) || (begun.isValid() && begun.toSecsSinceEpoch() < from - 10))
+            continue;
+        if (const QList<double> all = rates(contents(f.filePath())); all.size() > found.size())
+            found = all;
+    }
+    return found;
+}
+
+QVariantMap Performance::frames(const QByteArray &log)
+{
+    QList<double> all = rates(log);
     if (all.isEmpty())
         return {};
     all = all.mid(std::max<qsizetype>(0, all.size() - 60));

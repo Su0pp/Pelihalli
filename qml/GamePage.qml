@@ -37,6 +37,7 @@ Rectangle {
     signal match(string id)
     signal openSaves(string id)
     signal achievements(string id)
+    signal reports(string id)
     signal screenshots(var list, int index)
 
     function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
@@ -215,7 +216,8 @@ Rectangle {
             StatChip { visible: (page.game.size ?? 0) > 0 && !!page.game.installed; icon: Icons.disk; label: qsTr("Size"); value: Qt.locale().formattedDataSize(page.game.size ?? 0) }
             StatChip { visible: !!page.game.emulated; icon: Icons.handheld; label: qsTr("Console"); value: Theme.sourceName("rom:" + page.game.platform) }
             StatChip { visible: !!page.emulator; icon: Icons.chip; label: qsTr("Runs with"); value: page.emulator?.name ?? "" }
-            StatChip { visible: page.copies.length < 2 && !page.game.emulated; icon: Theme.sourceIcon(page.game.source); label: qsTr("From"); value: Theme.sourceName(page.game.source) }
+            StatChip { visible: page.copies.length < 2 && !page.game.emulated && page.game.source !== "minecraft"; icon: Theme.sourceIcon(page.game.source); label: qsTr("From"); value: Theme.sourceName(page.game.source) }
+            StatChip { visible: !!page.game.instance; icon: Icons.cube; label: "Minecraft"; value: page.game.instance ?? "" }
             StatChip { visible: !!page.game.windows; icon: Icons.proton; label: qsTr("Runs with"); value: Proton.nameOf(page.game.proton || Settings.defaultProton) }
             StatChip { visible: !!page.saves.supported && !!page.game.installed; icon: Theme.savesIcon(page.saves); label: qsTr("Cloud saves"); value: Theme.savesText(page.saves) }
             StatChip { visible: (page.mods.count ?? 0) > 0; icon: Icons.puzzle; label: qsTr("Mods"); value: !page.mods.on ? qsTr("off") : page.mods.updates ? qsTr("%1, %2 to update").arg(page.mods.count).arg(page.mods.updates) : page.mods.count }
@@ -260,6 +262,7 @@ Rectangle {
             Text { width: Math.min(page.width - 140, 860); text: page.needs; color: Theme.textDim; wrapMode: Text.Wrap; textFormat: Text.PlainText; font { family: Theme.font; pixelSize: Theme.textSmall } }
         }
         AchievementsCard { visible: page.awards.total > 0; width: Math.min(parent.width, 900); awards: page.awards; onOpened: page.achievements(page.gameId) }
+        ReportCard { width: Math.min(parent.width, 900); height: implicitHeight; gameId: page.gameId; onOpened: page.reports(page.gameId) }
         NoteBox { width: Math.min(parent.width, 900); height: implicitHeight; gameId: page.gameId; canOpen: true; limit: 340 }
         Text {
             width: Math.min(parent.width, 900)
@@ -326,11 +329,11 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 text: page.info.state === "loading" ? qsTr("Looking for info…")
                     : page.info.state === "failed" ? qsTr("The info couldn't be loaded.")
-                    : page.info.state === "none" && page.info.match !== "none" ? page.game.emulated && !Library.online.hasIgdbKeys ? qsTr("Info about console games comes from IGDB, which needs keys from Settings.") : qsTr("No info was found for this name.") : ""
+                    : page.info.state === "none" && page.info.match !== "none" ? page.game.source === "minecraft" && !Library.online.hasIgdbKeys ? qsTr("Info about Minecraft comes from IGDB, which needs keys from Settings.") : page.game.emulated && !Library.online.hasIgdbKeys ? qsTr("Info about console games comes from IGDB, which needs keys from Settings.") : qsTr("No info was found for this name.") : ""
                 color: Theme.textMuted
                 font { family: Theme.font; pixelSize: Theme.textBody }
             }
-            Button { visible: !page.steam && page.info.state === "none" && page.info.match !== "none"; icon: Icons.search; text: qsTr("Find the game"); onClicked: page.match(page.gameId) }
+            Button { visible: !page.steam && page.game.source !== "minecraft" && page.info.state === "none" && page.info.match !== "none"; icon: Icons.search; text: qsTr("Find the game"); onClicked: page.match(page.gameId) }
         }
         Text { visible: page.own.length > 0; text: qsTr("Yours"); color: Theme.textDim; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
         ScreenshotStrip { x: -56; width: page.width; side: 56; shots: page.own; onChosen: i => page.screenshots(page.own, i) }

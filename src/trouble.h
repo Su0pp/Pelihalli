@@ -12,6 +12,7 @@ struct Facts
 {
     bool windows = false;     // runs with Proton
     bool steam = false;       // Steam starts it
+    bool minecraft = false;   // an instance of a Minecraft launcher
     bool gamescope = false;   // runs in one
     bool mods = false;        // with mods on
     QString tier;             // ProtonDB's rating, "" when it doesn't matter

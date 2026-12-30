@@ -37,6 +37,7 @@ public:
     static bool canTake();
 
     void setSteam(const QString &root, const QString &account);
+    QHash<QString, QString> byGame; // games with a folder of their own for them: id → folder
     std::function<QList<Database::Played>()> sessions; // set by the library
     std::function<QString()> playing;                  // the game that's on, or ""
 
@@ -62,7 +63,7 @@ public:
         QString id;
         bool operator==(const Item &) const = default;
     };
-    static QList<Item> find(const QString &steam, const QString &account, const QStringList &folders);
+    static QList<Item> find(const QString &steam, const QString &account, const QStringList &folders, const QHash<QString, QString> &byGame = {});
     static void sort(QList<Item> &items, const QList<Database::Played> &sessions);
     // A folder of the user's, such as Videos. The system says it's the home folder when it isn't set up.
     static QString userFolder(QStandardPaths::StandardLocation which);

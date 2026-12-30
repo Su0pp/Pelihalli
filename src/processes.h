@@ -16,11 +16,11 @@
 // when uninstalling, runs the same way: `reaper SteamLaunch AppId=<id> Install=1 -- … iscriptevaluator.exe …`.
 namespace Processes {
 
-// A Windows program, seen from here
+// A Windows program, seen from here, or Java in the folder it works in
 struct Program
 {
     qint64 pid = 0;
-    QString path; // the .exe as a path here, in lower case; Windows doesn't tell them apart
+    QString path; // the .exe as a path here, in lower case; Windows doesn't tell them apart. Java's is "<folder>/java"
 };
 
 struct Running
