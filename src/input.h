@@ -49,6 +49,8 @@ class Input : public QObject
     Q_PROPERTY(bool holdCapture MEMBER m_holdCapture NOTIFY alertChanged)
     // Keeps the controllers from everybody else, such as the game behind the overlay
     Q_PROPERTY(bool alone MEMBER m_alone WRITE setAlone NOTIFY alertChanged)
+    // RT, R2 or ZR is held: capitals on the on-screen keyboard
+    Q_PROPERTY(bool rightTrigger READ rightTrigger NOTIFY rightTriggerChanged)
     // Percent, -1 when it isn't known or there's no controller; see lookBattery()
     Q_PROPERTY(int padBattery READ padBattery NOTIFY batteryChanged)
     Q_PROPERTY(bool padCharging READ padCharging NOTIFY batteryChanged)
@@ -79,6 +81,7 @@ public:
 
     QString device() const { return m_device; }
     QString padName() const { return m_padName; }
+    bool rightTrigger() const { return m_triggers[1]; }
     QString padStyle() const { return m_padStyle; }
 
     QString setup() const { return m_setup; }
@@ -120,6 +123,7 @@ signals:
     void deviceChanged();
     void alertChanged();
     void overlayAsked();
+    void rightTriggerChanged();
     void batteryChanged();
     void replayAsked();  // the capture button was held
     void captureAsked(); // the capture or share button

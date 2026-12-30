@@ -75,6 +75,14 @@ private slots:
         QTest::qWait(300);
         QCOMPARE(w.repeats, before);
 
+        // The right trigger is a key press, and is known to be held
+        w.pressed.clear();
+        SDL_SetJoystickVirtualAxis(m_stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32000);
+        QTRY_VERIFY(input.rightTrigger());
+        QCOMPARE(w.pressed, QList<int>{ Qt::Key_PageDown });
+        SDL_SetJoystickVirtualAxis(m_stick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
+        QTRY_VERIFY(!input.rightTrigger());
+
         // A key press or a moved pointer takes over
         QTest::keyClick(&w, Qt::Key_A);
         QCOMPARE(input.device(), QStringLiteral("keyboard"));

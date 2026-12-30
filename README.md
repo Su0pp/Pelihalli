@@ -156,7 +156,7 @@ controller, a keyboard or a mouse.
 - Set up the buttons by pressing each one when it's asked for. The layout also counts in your own
   games when they use SDL or run with Proton
 - D-pad or left stick to move, with button hints for Xbox, PlayStation and Nintendo controllers
-- On-screen keyboard and a file picker that work without a mouse; with one, the desktop's own file dialog
+- On-screen keyboard, with capitals while RT is held, and a file picker that work without a mouse; with one, the desktop's own file dialog
   (through xdg-desktop-portal)
 - Ignores the controller while another window, such as a game, has the focus
 

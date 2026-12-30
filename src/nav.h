@@ -1,9 +1,12 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QRectF>
+#include <QTimer>
 
 // Moves the focus with the arrow keys, for keyboard and controller alike.
 //
@@ -19,17 +22,37 @@ class Nav : public QObject
     QML_ELEMENT
     QML_SINGLETON
 public:
-    using QObject::QObject;
+    explicit Nav(QObject *parent = nullptr);
 
     // Handles an arrow key inside `scope`. False when there's nothing that way.
     Q_INVOKABLE bool move(QQuickItem *scope, int key);
     // Focuses the first item of `scope` in reading order.
     Q_INVOKABLE bool first(QQuickItem *scope);
 
+    // Focuses the item of `scope` closest to where the focus last was.
+    Q_INVOKABLE bool closest(QQuickItem *scope);
+    // Watches a window for the focus getting lost, which leaves a controller with nothing to press:
+    // what had it was deleted, or is in a dialog that's gone. An open popup gets it back by itself,
+    // for anything else there's lost().
+    Q_INVOKABLE void watch(QQuickWindow *window);
+
     // The best of `to` from `from` in the direction of `key`, or -1.
     static int nearest(const QRectF &from, const QList<QRectF> &to, int key);
 
+signals:
+    void lost();
+
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override;
+
 private:
+    bool astray() const;
+    void note();
+    void recover();
+    static QQuickItem *overlayOf(const QQuickItem *item);
+    QPointer<QQuickWindow> m_window;
+    QTimer m_settle;
+    QRectF m_last; // where the focus was, outside of popups
     static void collect(QQuickItem *item, QList<QQuickItem *> &out);
     static QRectF rectOf(const QQuickItem *item);
     static void focus(QQuickItem *item, int key);

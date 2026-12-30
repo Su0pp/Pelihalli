@@ -1,5 +1,6 @@
 #include "nav.h"
 
+#include <QKeyEvent>
 #include <QPropertyAnimation>
 #include <QQuickWindow>
 #include <QVariant>
@@ -7,6 +8,14 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+
+Nav::Nav(QObject *parent) : QObject(parent)
+{
+    // Between a dialog closing and the next thing having the focus there's a moment without
+    m_settle.setSingleShot(true);
+    m_settle.setInterval(150);
+    connect(&m_settle, &QTimer::timeout, this, [this] { if (astray()) recover(); });
+}
 
 int Nav::nearest(const QRectF &from, const QList<QRectF> &to, int key)
 {
@@ -135,4 +144,101 @@ bool Nav::first(QQuickItem *scope)
     }
     focus(best, 0);
     return true;
+}
+
+bool Nav::closest(QQuickItem *scope)
+{
+    if (m_last.isNull())
+        return first(scope);
+    QList<QQuickItem *> items;
+    if (scope)
+        collect(scope, items);
+    QQuickItem *best = nullptr;
+    double least = std::numeric_limits<double>::max();
+    for (QQuickItem *i : std::as_const(items)) {
+        // The same row first: the next one moved up to where the deleted one was
+        const QPointF d = rectOf(i).center() - m_last.center();
+        const double score = std::abs(d.x()) + 4 * std::abs(d.y());
+        if (score < least) {
+            least = score;
+            best = i;
+        }
+    }
+    if (best)
+        focus(best, 0);
+    return best;
+}
+
+void Nav::watch(QQuickWindow *window)
+{
+    if (m_window == window)
+        return;
+    if (m_window) {
+        m_window->removeEventFilter(this);
+        disconnect(m_window, nullptr, this, nullptr);
+    }
+    m_window = window;
+    if (!window)
+        return;
+    window->installEventFilter(this);
+    connect(window, &QQuickWindow::activeFocusItemChanged, this, [this] {
+        if (astray())
+            m_settle.start();
+        else
+            note();
+    });
+}
+
+QQuickItem *Nav::overlayOf(const QQuickItem *item)
+{
+    for (QQuickItem *p = item->parentItem(); p; p = p->parentItem())
+        if (p->inherits("QQuickOverlay"))
+            return p;
+    return nullptr;
+}
+
+bool Nav::astray() const
+{
+    if (!m_window || !m_window->isActive())
+        return false; // nothing has it while another window does
+    const QQuickItem *item = m_window->activeFocusItem();
+    return !item || item == m_window->contentItem() || !item->isVisible();
+}
+
+void Nav::note()
+{
+    QQuickItem *item = m_window ? m_window->activeFocusItem() : nullptr;
+    while (item && !item->property("navigable").toBool())
+        item = item->parentItem();
+    if (item && !overlayOf(item))
+        m_last = rectOf(item);
+}
+
+void Nav::recover()
+{
+    QList<QQuickItem *> all = m_window->contentItem()->childItems();
+    for (QQuickItem *layer : std::as_const(all)) {
+        if (!layer->inherits("QQuickOverlay") || !layer->isVisible())
+            continue;
+        QList<QQuickItem *> popups = layer->childItems();
+        std::stable_sort(popups.begin(), popups.end(), [](const QQuickItem *a, const QQuickItem *b) { return a->z() > b->z(); });
+        for (QQuickItem *p : std::as_const(popups))
+            if (p->inherits("QQuickPopupItem") && p->isVisible() && first(p))
+                return;
+    }
+    emit lost();
+}
+
+bool Nav::eventFilter(QObject *object, QEvent *event)
+{
+    if (object != m_window || event->type() != QEvent::KeyPress)
+        return false;
+    if (!astray()) {
+        note(); // the page may have scrolled since it got the focus
+        return false;
+    }
+    recover();
+    // Moving or choosing starts from what's just been given the focus, once that can be seen
+    const int key = static_cast<QKeyEvent *>(event)->key();
+    return !astray() && ((key >= Qt::Key_Left && key <= Qt::Key_Down) || key == Qt::Key_Return || key == Qt::Key_Enter);
 }

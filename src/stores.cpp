@@ -1437,6 +1437,7 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
         const QString name = g->name, app = g->sourceId, path = g->path;
         const bool gog = g->source == "gog"_L1, direct = g->direct();
         if (job->action == "uninstall"_L1) {
+            const bool whole = g->installed; // or only a download that was never finished
             edit(id, [&](Game &game) {
                 game.path.clear();
                 game.version.clear();
@@ -1454,7 +1455,7 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
             if (m_games->find(id)->installed)
                 why = tr("%1 couldn't be uninstalled completely. Look in %2.").arg(name, path);
             else
-                emit message(tr("%1 is uninstalled").arg(name));
+                emit message((whole ? tr("%1 is uninstalled") : tr("The download of %1 is deleted")).arg(name));
         } else {
             if (gog) {
                 const QString version = gogBuild(path, app);

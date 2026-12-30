@@ -8,8 +8,10 @@ C.Popup {
     property Item field: null
     property bool shift: false
     property bool symbols: false
+    property bool done: false // closed with Done
+    readonly property bool upper: shift || Input.rightTrigger
 
-    function openFor(item) { field = item; shift = false; symbols = false; open() }
+    function openFor(item) { field = item; shift = false; symbols = false; done = false; open() }
 
     readonly property var letters: ["1234567890", "qwertyuiopå", "asdfghjklöä", "zxcvbnm-_."]
     readonly property var marks: ["1234567890", "!?@#%&/\\|~", "()[]{}<>=+", "'\":;,.*^$-"]
@@ -34,7 +36,13 @@ C.Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Theme.fast } }
     background: Rectangle { radius: Theme.radiusXL; color: Theme.surfaceHigh; border { width: 1; color: Theme.outline } }
     onOpened: Nav.first(keys)
-    onClosed: if (field) field.forceActiveFocus(Qt.TabFocusReason)
+    // Only now, as accepting can close the dialog the field is in: with both closing at once, the focus
+    // would end up in the one that's gone
+    onClosed: {
+        if (!field) return
+        field.forceActiveFocus(Qt.TabFocusReason)
+        if (done) field.accepted()
+    }
 
     component Key: Rectangle {
         id: key
@@ -101,7 +109,7 @@ C.Popup {
                         model: line.modelData.split("")
                         Key {
                             required property string modelData
-                            label: root.shift ? modelData.toUpperCase() : modelData
+                            label: root.upper ? modelData.toUpperCase() : modelData
                             onPressed: { root.field.insert(label); root.shift = false }
                         }
                     }
@@ -110,12 +118,12 @@ C.Popup {
             }
             Row {
                 spacing: keys.gap
-                Key { units: 1.5; icon: Icons.shift; lit: root.shift; onPressed: root.shift = !root.shift }
+                Key { units: 1.5; icon: Icons.shift; lit: root.upper; onPressed: root.shift = !root.shift }
                 Key { units: 1.5; label: root.symbols ? "abc" : "#+="; onPressed: { root.symbols = !root.symbols; forceActiveFocus() } }
                 Key { visible: !!root.field?.several; units: 1.5; icon: Icons.newLine; onPressed: root.field.insert("\n") }
                 Key { units: root.field?.several ? 3 : 4.5; label: qsTr("Space"); onPressed: root.field.insert(" ") }
                 Key { units: 1.5; icon: Icons.paste; onPressed: root.field.paste() }
-                Key { units: 2; label: qsTr("Done"); lit: true; onPressed: { root.close(); root.field.accepted() } }
+                Key { units: 2; label: qsTr("Done"); lit: true; onPressed: { root.done = true; root.close() } }
             }
         }
         Row {
@@ -124,6 +132,7 @@ C.Popup {
             PadHint { button: "confirm"; text: qsTr("Type") }
             PadHint { button: "x"; text: qsTr("Erase") }
             PadHint { button: "y"; text: qsTr("Space") }
+            PadHint { visible: !root.symbols; button: "trigger"; text: qsTr("Hold for capitals") }
             PadHint { button: "menu"; text: qsTr("Done") }
         }
     }

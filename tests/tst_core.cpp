@@ -16,6 +16,7 @@
 #include "../src/yaml.h"
 #include "../src/storage.h"
 #include "../src/nav.h"
+#include <QQuickWindow>
 #include "../src/appinfo.h"
 #include "../src/calibration.h"
 #include "../src/proton.h"
@@ -3118,6 +3119,42 @@ last: 'wrapped
         mode.follow({ { u"a"_s, { me } } });
         QTRY_COMPARE(told(), line + line);
         qputenv("PATH", path);
+    }
+
+    // What had the focus is deleted: a controller would have nothing left to press
+    void findsLostFocus()
+    {
+        QQuickWindow w;
+        w.resize(400, 400);
+        auto add = [&](double y) {
+            auto *i = new QQuickItem(w.contentItem());
+            i->setPosition({ 10, y });
+            i->setSize({ 100, 40 });
+            i->setProperty("navigable", true);
+            return i;
+        };
+        QQuickItem *top = add(10), *middle = add(100), *bottom = add(200);
+        w.show();
+        w.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&w));
+        Nav nav;
+        int lost = 0;
+        nav.watch(&w);
+        connect(&nav, &Nav::lost, this, [&] { ++lost; nav.closest(w.contentItem()); });
+        middle->forceActiveFocus();
+        QCOMPARE(w.activeFocusItem(), middle);
+        delete middle;
+        QTRY_COMPARE(lost, 1);
+        QCOMPARE(w.activeFocusItem(), top); // 90 away, the other one is 100
+        // A press that comes before that finds something as well, and isn't taken for a choice
+        bottom->forceActiveFocus();
+        delete bottom;
+        QTest::keyClick(&w, Qt::Key_Return);
+        QCOMPARE(lost, 2);
+        QCOMPARE(w.activeFocusItem(), top);
+        // Nothing to do while something has it
+        QTest::qWait(200);
+        QCOMPARE(lost, 2);
     }
 
     void nearest()

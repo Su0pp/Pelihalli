@@ -72,6 +72,11 @@ FocusScope {
     GameFilter { id: favourites; sourceModel: Library.games; view: "favorites"; source: couch.from }
     GameFilter { id: installed; sourceModel: Library.games; view: "installed"; source: couch.from }
 
+    function refocus() {
+        if (curtain.shown) curtain.forceActiveFocus()
+        else if (details.shown || sheet.shown) { if (!Nav.closest(details.shown ? details : sheet)) couch.forceActiveFocus() }
+        else shelfList.forceActiveFocus()
+    }
     function begin() { search.text = ""; details.gameId = ""; sheet.page = ""; shelfList.currentIndex = 0; shelfList.forceActiveFocus() }
     function open(id) { details.show(id) }
     // Another copy of the game was chosen

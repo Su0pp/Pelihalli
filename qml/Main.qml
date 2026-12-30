@@ -104,6 +104,15 @@ Window {
         groupMenu.openAt(item, x, y)
     }
     // Up and down stay in the rail or on the page; left and right cross between them
+    // What had the focus is gone: whatever is closest to it on the page that's shown
+    Connections {
+        target: Nav
+        function onLost() {
+            if (win.couch) couchLoader.item?.refocus()
+            else if (gameShown) Nav.closest(gamePage.get())
+            else if (!Nav.closest(win.inLibrary ? library : win.other())) root.forceActiveFocus()
+        }
+    }
     function moveFocus(key) {
         if (key === Qt.Key_Left || key === Qt.Key_Right) return Nav.move(root, key)
         const here = rail.activeFocus ? rail : inLibrary ? library : other()
@@ -236,6 +245,7 @@ Window {
     Binding { target: ColorScheme; property: "mode"; value: Settings.colorMode }
     Binding { target: ColorScheme; property: "screenName"; value: win.screen ? win.screen.name : "" }
     Component.onCompleted: {
+        Nav.watch(win)
         ColorScheme.refresh()
         if (Library.archive.restored) snackbar.show(qsTr("Pelihalli is back to how it was %1").arg(Theme.moment(Library.archive.restored)))
         if (firstGame !== "") {

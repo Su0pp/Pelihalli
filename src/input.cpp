@@ -364,9 +364,13 @@ void Input::axis(int axis, int value)
     auto trigger = [&](bool &down, int key) {
         if (!down && value > stickOn) {
             down = true;
+            if (&down == &m_triggers[1])
+                emit rightTriggerChanged();
             press(key);
         } else if (down && value < stickOff) {
             down = false;
+            if (&down == &m_triggers[1])
+                emit rightTriggerChanged();
         }
     };
     switch (axis) {

@@ -4,6 +4,7 @@
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QTimer>
 #include <QWheelEvent>
@@ -161,7 +162,10 @@ int main(int argc, char *argv[])
                 win->resize(step.section(u':', 1, 1).toInt(), step.section(u':', 2, 2).toInt());
             else if (step.startsWith("achieve"_L1)) // or "achieve:rare"
                 from->singletonInstance<Library *>(u"Pelihalli"_s, u"Library"_s)->sampleAchievement(step.endsWith("rare"_L1));
-            else if (step == "hide"_L1)
+            else if (step == "focus"_L1) { // says what has it
+                const QQuickItem *f = win->activeFocusItem();
+                qInfo("FOCUS %s%s", f ? f->metaObject()->className() : "nothing", f && f == win->contentItem() ? " (the window itself)" : f && !f->isVisible() ? " (can't be seen)" : "");
+            } else if (step == "hide"_L1)
                 win->hide();
             else if (step == "show"_L1)
                 win->show();
