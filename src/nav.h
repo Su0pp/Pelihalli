@@ -49,10 +49,14 @@ private:
     bool astray() const;
     void note();
     void recover();
-    static QQuickItem *overlayOf(const QQuickItem *item);
+    static QQuickItem *popupOf(QQuickItem *item);
     QPointer<QQuickWindow> m_window;
     QTimer m_settle;
-    QRectF m_last; // where the focus was, outside of popups
+    QMetaObject::Connection m_seen; // whether what has the focus still can be
+    QRectF m_last;      // where the focus was, outside of popups
+    QRectF m_lastInner; // and in the popup it was in last
+    QPointer<QQuickItem> m_popup;
+    bool closest(QQuickItem *scope, const QRectF &from);
     static void collect(QQuickItem *item, QList<QQuickItem *> &out);
     static QRectF rectOf(const QQuickItem *item);
     static void focus(QQuickItem *item, int key);

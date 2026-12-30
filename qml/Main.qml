@@ -890,7 +890,26 @@ Window {
         onTriggered: a => a === "file" ? gameDialog.get().edit("") : a === "emulators" ? consoleFolders.get().ask() : importDialog.get().ask()
     }
     Later { id: ownedDialog; into: win; OwnedDialog {} }
-    Later { id: optionsDialog; into: win; OptionsDialog { onCopied: snackbar.show(qsTr("Copied. Paste it in the game's properties in Steam.")) } }
+    Later {
+        id: troubleDialog
+        into: win
+        TroubleDialog {
+            onPlay: (plain, detailed) => { const problem = Library.playOnce(gameId, plain, detailed); if (problem === "notExecutable") win.play(gameId); else if (problem === "" && win.couch) couchLoader.item.launched() }
+            onCopied: snackbar.show(qsTr("Copied, without the name of your home folder"))
+            onAct: (action, value) => {
+                const g = Library.get(gameId)
+                if (action === "components") components.get().ask(gameId, value)
+                else if (action === "allow") { if (Library.makeExecutable(gameId)) win.play(gameId) }
+                else if (action === "options") optionsDialog.get().edit(gameId)
+                else if (action === "check") { if (g.source === "steam") Qt.openUrlExternally("steam://validate/" + g.sourceId); else Library.stores.repair(gameId) }
+                else if (action === "steam") Qt.openUrlExternally("steam://open/main")
+                else if (action === "properties") Qt.openUrlExternally("steam://gameproperties/" + g.sourceId)
+                else if (action === "mods") modsDialog.get().show(gameId)
+                else if (action === "storage") { if (win.couch) couchLoader.item.openPage("storage"); else win.go(7) }
+            }
+        }
+    }
+    Later { id: optionsDialog; into: win; OptionsDialog { onTroubled: id => troubleDialog.get().show(id, ""); onCopied: snackbar.show(qsTr("Copied. Paste it in the game's properties in Steam.")) } }
     Later { id: surpriseDialog; into: win; SurpriseDialog { onChosen: id => win.couch ? couchLoader.item.open(id) : gamePage.get().show(id) } }
     Later { id: savesDialog; into: win; SavesDialog {} }
     SavesQuestion { id: savesQuestion }
@@ -964,7 +983,7 @@ Window {
     }
     Binding { target: Library.recorder; property: "replayWanted"; value: Settings.replay && win.onNow !== "" }
     Binding { target: Input; property: "holdCapture"; value: Library.recorder.replaying }
-    Connections { target: Settings; function onChanged() { Library.recorder.follow() } }
+    Connections { target: Settings; function onChanged() { Library.recorder.follow(); Library.steamLines.follow() } }
     function toggleRecording() {
         const notice = noticeLoader.item
         if (Library.recorder.recording) Library.recorder.stop()
@@ -1014,6 +1033,12 @@ Window {
         target: Library
         // The first start has no games until the first scan is done
         function onScanningChanged() { if (Library.ready && !win.settled) { win.settled = true; if (win.inLibrary && !gameShown && Input.device === "mouse") library.focusGrid() } }
+        function onStumbled(id, text) {
+            if (overlayLoader.item && win.overlayOpen) overlayLoader.item.leave()
+            if (!win.visible && !win.aside) win.present()
+            if (win.couch) couchLoader.item?.landed() // or closing the dialog would go back to waiting for the game
+            troubleDialog.get().show(id, text) // in couch mode it may only be seen once that is back
+        }
         function onAchieved(what) { cardLoader.item?.show(what) }
         function onMessage(text) { snackbar.show(text) }
         function onFailed(text) { if (win.overlayOpen) { overlayLoader.item.shot(text); return } if (!win.visible && !win.aside) win.present(); snackbar.show(text, true) }

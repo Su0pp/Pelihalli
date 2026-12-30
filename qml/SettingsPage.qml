@@ -575,12 +575,24 @@ Item {
             visible: page.tab === "playing"
             Layout.fillWidth: true
             title: qsTr("Playing")
-            subtitle: qsTr("For all games but Steam's and the launchers'. A game's launch options can differ.")
+            subtitle: Library.steamLines.all ? qsTr("For all games but the launchers'. A game's launch options can differ.") : qsTr("For all games but Steam's and the launchers'. A game's launch options can differ.")
             icon: Icons.play
             accent: Theme.purple
             lobes: 9; hoverLobes: 7
 
             ExtrasRows { Layout.fillWidth: true }
+            SettingRow {
+                visible: Library.steamLines.works
+                title: qsTr("In Steam's games too")
+                description: Library.steamLines.waiting === 0 ? qsTr("Sets the switches as launch options in Steam, for every installed game. What you wrote there yourself stays.")
+                           : Library.steamLines.waiting === 1 ? qsTr("1 game's launch options are set once Steam is closed")
+                           : qsTr("The launch options of %1 games are set once Steam is closed").arg(Library.steamLines.waiting)
+                Row {
+                    spacing: 12
+                    Button { visible: Library.steamLines.waiting > 0 && Library.steamLines.open; anchors.verticalCenter: parent.verticalCenter; icon: Icons.restart; text: Library.steamLines.restarting ? qsTr("Restarting Steam…") : qsTr("Restart Steam now"); enabled: !Library.steamLines.restarting; onClicked: Library.steamLines.restartSteam() }
+                    Switch { anchors.verticalCenter: parent.verticalCenter; checked: Library.steamLines.all; onToggled: Library.steamLines.all = !Library.steamLines.all }
+                }
+            }
             SettingRow {
                 visible: Library.shellFound
                 title: qsTr("NewShell's game mode")
@@ -683,13 +695,13 @@ Item {
             SettingRow {
                 visible: Layer.works && Settings.overlay && Settings.overlayFps && Library.performance.canMeasure
                 title: qsTr("Frame rate while playing")
-                description: qsTr("Keeps the number in the corner of the game, without opening the overlay. From a game's next start on; Steam's games need the line below copied again.")
+                description: qsTr("Keeps the number in the corner of the game, without opening the overlay. From a game's next start on; Steam's games need their launch options set again.")
                 Switch { checked: Settings.overlayFpsShown; onToggled: Settings.overlayFpsShown = !Settings.overlayFpsShown }
             }
             SettingRow {
-                visible: Layer.works && Settings.overlay && Settings.overlayFps && Library.performance.canMeasure
+                visible: Layer.works && Settings.overlay && Settings.overlayFps && Library.performance.canMeasure && !Library.steamLines.all
                 title: qsTr("Frame rate in Steam's games")
-                description: qsTr("Steam starts those itself, so this has to go in a game's launch options there")
+                description: Library.steamLines.works ? qsTr("Steam starts those itself, so this has to go in a game's launch options there. “In Steam's games too”, under Playing, does that for all of them.") : qsTr("Steam starts those itself, so this has to go in a game's launch options there")
                 Button { icon: Icons.copy; text: qsTr("Copy"); onClicked: Library.copyText(Library.performance.forSteam) }
             }
         }

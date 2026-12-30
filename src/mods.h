@@ -101,6 +101,7 @@ public:
     // Libraries a game that Pelihalli starts with Proton has to be told about
     QStringList overrides(const QString &id) const;
     // What the mod loader has to be told when the game starts
+    bool active(const QString &id) const; // any is switched on
     QStringList arguments(const QString &id) const;
     // For the tests: { name, mods: [{ name, version, on }] } of a r2modman profile
     static QVariantMap readExport(const QString &yaml);

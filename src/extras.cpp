@@ -115,14 +115,79 @@ Extras::Wrap Extras::wrap(const QVariantMap &x, const QVariantMap &tools, const 
     return out;
 }
 
-QString Extras::forSteam(const QVariantMap &extras, const QVariantMap &tools, const QSize &screen)
+Extras::Wrap Extras::steamWrap(const QVariantMap &extras, const QVariantMap &tools, const QSize &screen)
 {
     // Steam doesn't say whether a game runs with Proton, and MangoHud's script does for both
-    const Wrap w = wrap(extras, tools, screen, !tools.value(u"mangohud"_s).toBool());
-    if (w.env.isEmpty() && w.before.isEmpty())
-        return {};
+    return wrap(extras, tools, screen, !tools.value(u"mangohud"_s).toBool());
+}
+
+// In words, with their quotes left on
+static QStringList words(const QString &line)
+{
     QStringList out;
-    for (const auto &[key, value] : w.env)
+    QString word;
+    QChar quote;
+    for (qsizetype i = 0; i < line.size(); ++i) {
+        const QChar c = line.at(i);
+        if (quote.isNull() && c.isSpace()) {
+            if (!word.isEmpty())
+                out << std::exchange(word, {});
+            continue;
+        }
+        word += c;
+        if (c == u'\\' && quote != u'\'' && i + 1 < line.size())
+            word += line.at(++i);
+        else if (quote.isNull() ? c == u'"' || c == u'\'' : c == quote)
+            quote = quote.isNull() ? c : QChar();
+    }
+    if (!word.isEmpty())
+        out << word;
+    return out;
+}
+
+QString Extras::without(const QString &own, const Wrap &ours)
+{
+    QStringList all = words(own);
+    const qsizetype command = all.indexOf("%command%"_L1);
+    if (command < 0) // only for the game itself
+        return own.trimmed();
+    QStringList out;
+    for (qsizetype i = 0; i < command; ++i) {
+        const QString &w = all.at(i);
+        const qsizetype is = w.indexOf(u'=');
+        const auto same = [&](const auto &variable) { return variable.first == w.left(is); };
+        if (is > 0 && std::any_of(ours.env.cbegin(), ours.env.cend(), same))
+            continue;
+        if (w == "gamescope"_L1 && ours.before.contains(w)) {
+            if (const qsizetype end = all.indexOf("--"_L1, i); end > i && end < command) {
+                i = end;
+                continue;
+            }
+        } else if ((w == "mangohud"_L1 || w == "gamemoderun"_L1) && ours.before.contains(w)) {
+            continue;
+        }
+        out << w;
+    }
+    out += all.mid(command);
+    return out.size() == 1 ? QString() : out.join(u' ');
+}
+
+QString Extras::combine(const Wrap &ours, const QString &own)
+{
+    if (ours.env.isEmpty() && ours.before.isEmpty())
+        return own.trimmed();
+    QStringList out;
+    for (const auto &[key, value] : ours.env)
         out << key + u'=' + (value.contains(u' ') || value.contains(u';') ? u'"' + value + u'"' : value);
-    return (out + w.before << u"%command%"_s).join(u' ');
+    QStringList rest = words(without(own, ours));
+    if (!rest.contains("%command%"_L1))
+        rest.prepend(u"%command%"_s);
+    // Variables have to come first, so the programs go right in front of the game
+    const qsizetype at = rest.indexOf("%command%"_L1);
+    return (out + rest.first(at) + ours.before + rest.sliced(at)).join(u' ');
+}
+
+QString Extras::forSteam(const QVariantMap &extras, const QVariantMap &tools, const QSize &screen)
+{
+    return combine(steamWrap(extras, tools, screen), {});
 }

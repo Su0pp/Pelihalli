@@ -31,6 +31,7 @@
 #include "storage.h"
 #include "saves.h"
 #include "steam.h"
+#include "steamlines.h"
 #include "stores.h"
 #include "volume.h"
 
@@ -192,6 +193,7 @@ class Library : public QObject
     // The switches of games that don't choose their own, and which programs for them are there;
     // see Extras
     Q_PROPERTY(QVariantMap extras READ extras NOTIFY extrasChanged)
+    Q_PROPERTY(SteamLines *steamLines READ steamLines CONSTANT)
     Q_PROPERTY(QVariantMap extraTools READ extraTools CONSTANT)
     // Whether NewShell is told about running games
     Q_PROPERTY(bool tellShell READ tellShell WRITE setTellShell NOTIFY tellShellChanged)
@@ -255,8 +257,16 @@ public:
     // Sets one switch, for a game or (without an id) as the default. An undefined value goes
     // back to the default.
     Q_INVOKABLE void setExtra(const QString &id, const QString &key, const QVariant &value);
-    // What to paste into a Steam game's launch options
-    Q_INVOKABLE QString steamOptions(const QString &id, int revision = 0) const;
+    SteamLines *steamLines() { return &m_steamLines; }
+    // Why a game may not start: { steam, windows, repairable, log: [lines], file, detailed: Proton's own log is
+    // among it, found: see Trouble::look(), switches: something is put around it that could be left out }
+    Q_INVOKABLE QVariantMap trouble(const QString &id) const;
+    // Once without switches and launch options, or with Proton writing down everything
+    Q_INVOKABLE QString playOnce(const QString &id, bool plain, bool detailed);
+    Q_INVOKABLE QString troubleText(const QString &id) const; // to show somebody: without the home folder's name
+    // Whether a game that closes right away opens the help, or only a message
+    Q_INVOKABLE bool helps(const QString &id) const;
+    Q_INVOKABLE void setHelps(const QString &id, bool on);
     Q_INVOKABLE void copyText(const QString &text) const;
     Q_INVOKABLE static QString picturesFolder(); // made when it isn't there
     // Where the user is with a game: "next", "playing", "finished", "dropped" or ""
@@ -363,6 +373,7 @@ signals:
     void scanningChanged();
     void steamChanged();
     void revisionChanged();
+    void stumbled(const QString &id, const QString &text); // a game closed right after starting
     void tellShellChanged();
     void extrasChanged();
     void achieved(const QVariantMap &what); // see Galaxy::unlocked
@@ -396,6 +407,12 @@ private:
     void flush();
     void watchSteam();
     QString logPath(const QString &id) const;
+    QString detailFolder(const QString &id) const; // for Proton's own log
+    void stumble(const QString &id, const QString &text);
+    struct Once { bool plain = false, detailed = false; };
+    Once m_next;                 // for the play() that follows
+    QHash<QString, Once> m_once; // for games on their way
+    QVariantMap steamSwitches(const Game &game) const;
     QString folderOf(const Game &game) const;
 
     Database m_db;
@@ -421,6 +438,7 @@ private:
     Notes m_notes{ &m_model };
     Recorder m_recorder;
     Performance m_performance;
+    SteamLines m_steamLines{ &m_model };
     Batteries m_batteries;
     Specs m_specs;
     Archive m_archive;

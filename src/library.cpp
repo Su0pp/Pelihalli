@@ -1,4 +1,5 @@
 #include "library.h"
+#include "trouble.h"
 #include "calibration.h"
 #include "chime.h"
 #include "secrets.h"
@@ -23,6 +24,7 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QThreadPool>
 #include <QUrlQuery>
 #include <QUuid>
@@ -541,6 +543,18 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
             update(next);
         }
     });
+    m_steamLines.switches = [this](const Game &g) { return Extras::steamWrap(steamSwitches(g), Extras::tools(), screenSize()); };
+    m_steamLines.playing = [this] {
+        for (const QString &id : m_sessions.keys() + m_starting.keys())
+            if (id.startsWith("steam:"_L1))
+                if (const Game *g = m_model.find(id))
+                    return m_model.nameOf(*g);
+        return QString();
+    };
+    connect(&m_steamLines, &SteamLines::message, this, &Library::message);
+    connect(&m_steamLines, &SteamLines::failed, this, &Library::failed);
+    connect(this, &Library::steamChanged, &m_steamLines, [this] { m_steamLines.setSteam(m_steam, m_user.accountId); });
+    connect(this, &Library::extrasChanged, &m_steamLines, &SteamLines::follow);
     connect(&m_collections, &Collections::message, this, &Library::message);
     connect(&m_collections, &Collections::failed, this, &Library::failed);
     connect(&m_stores, &Stores::message, this, &Library::message);
@@ -1222,6 +1236,79 @@ QString Library::logPath(const QString &id) const
     return dir + u'/' + QString(id).replace(u':', u'-') + ".log"_L1;
 }
 
+QString Library::detailFolder(const QString &id) const
+{
+    return logPath(id).chopped(4) + "-proton"_L1;
+}
+
+bool Library::helps(const QString &id) const { return !QSettings().value(u"quietGames"_s).toStringList().contains(id); }
+
+void Library::setHelps(const QString &id, bool on)
+{
+    QStringList quiet = QSettings().value(u"quietGames"_s).toStringList();
+    quiet.removeAll(id);
+    if (!on)
+        quiet << id;
+    QSettings().setValue(u"quietGames"_s, quiet);
+}
+
+void Library::stumble(const QString &id, const QString &text)
+{
+    if (helps(id))
+        emit stumbled(id, text);
+    else
+        emit failed(text);
+}
+
+QString Library::playOnce(const QString &id, bool plain, bool detailed)
+{
+    m_next = { plain, detailed };
+    const QString problem = play(id);
+    m_next = {}; // when it didn't get that far
+    return problem;
+}
+
+QVariantMap Library::trouble(const QString &id) const
+{
+    const Game *g = m_model.find(id);
+    if (!g)
+        return {};
+    const bool steam = g->source == "steam"_L1, launched = g->fromLauncher() && !g->isLauncher();
+    const QVariantMap extras = Extras::together(m_extras, Extras::parse(g->extras));
+    const QVariantMap compat = m_compat.info(id);
+    Trouble::Facts facts;
+    facts.windows = isWindowsGame(*g);
+    facts.steam = steam;
+    facts.gamescope = !steam && !launched && extras.value(u"gamescope"_s).toBool() && Extras::tools().value(u"gamescope"_s).toBool();
+    facts.mods = m_mods.active(id);
+    if (steam || facts.windows) {
+        facts.tier = compat.value(u"tier"_s).toString();
+        facts.antiCheat = compat.value(u"antiCheat"_s).toString();
+    }
+    facts.missing = Trouble::missing(steam ? m_steamLines.state(id).value(u"now"_s).toString() : g->options);
+    const QStorageInfo disk(steam || !facts.windows ? QDir::homePath() : QFileInfo::exists(prefixOf(*g)) ? prefixOf(*g) : dataDir());
+    if (disk.isValid())
+        facts.space = disk.bytesAvailable();
+
+    // Steam and the launchers keep what their games say to themselves
+    const QString file = steam || launched ? QString() : logPath(id);
+    const QByteArray log = file.isEmpty() ? QByteArray() : Trouble::read(file);
+    const QFileInfoList proton = file.isEmpty() ? QFileInfoList() : QDir(detailFolder(id)).entryInfoList({ u"*.log"_s }, QDir::Files, QDir::Time);
+    const QByteArray detail = proton.isEmpty() ? QByteArray() : Trouble::read(proton.first().filePath());
+    const Extras::Wrap w = Extras::wrap(extras, Extras::tools(), {}, facts.windows);
+    return { { u"steam"_s, steam }, { u"windows"_s, facts.windows }, { u"launched"_s, launched }, { u"repairable"_s, g->fromStore() },
+             { u"log"_s, Trouble::excerpt(log + '\n' + detail) }, { u"file"_s, detail.isEmpty() ? file : proton.first().filePath() },
+             { u"detailed"_s, !detail.isEmpty() }, { u"found"_s, Trouble::look(log + '\n' + detail, facts) },
+             { u"switches"_s, !steam && !launched && (!g->options.isEmpty() || !w.env.isEmpty() || !w.before.isEmpty()) } };
+}
+
+QString Library::troubleText(const QString &id) const
+{
+    const Game *g = m_model.find(id);
+    QString text = (g ? m_model.nameOf(*g) + u'\n' : QString()) + trouble(id).value(u"log"_s).toStringList().join(u'\n');
+    return text.replace(QDir::homePath(), "~"_L1);
+}
+
 QString Library::prefixOf(const Game &g)
 {
     if (!g.prefix.isEmpty())
@@ -1322,6 +1409,10 @@ QString Library::play(const QString &id)
     if (!found || !m_model.state(id).isEmpty() || m_stores.busy(id))
         return {};
     const Game g = *found;
+    const Once once = std::exchange(m_next, {});
+    m_once.remove(id);
+    if (once.plain || once.detailed)
+        m_once.insert(id, once);
     auto fail = [this](const QString &why) { emit failed(why); return u"error"_s; };
 
     if (m_storage.moves(id))
@@ -1341,6 +1432,7 @@ QString Library::play(const QString &id)
         p.setArguments(cmd.mid(1));
         // From here on, so an earlier start isn't mistaken for this one
         const Waiting waiting{ Steam::LogTail(m_steam.root + "/logs/gameprocess_log.txt"_L1), Steam::LogTail(m_steam.root + "/logs/console_log.txt"_L1) };
+        m_steamLines.apply(); // the last chance, if this opens Steam
         // Steam prints a lot, and may keep running after this
         p.setStandardOutputFile(QProcess::nullDevice());
         p.setStandardErrorFile(QProcess::nullDevice());
@@ -1612,13 +1704,15 @@ static bool measures()
 bool Library::start(const Game &g, const QString &token, const QStringList &command, const QString &workdir, const QProcessEnvironment &environment, bool flatpak)
 {
     const QString id = g.id;
-    QVariantMap defaults = m_extras;
+    const Once once = m_once.take(id);
+    QVariantMap defaults = once.plain ? QVariantMap() : m_extras;
     if (g.emulated()) // they keep the console's own speed, which a limit for all games would upset
         defaults.remove(u"fps"_s);
-    beginDisplay(g);
+    if (!once.plain)
+        beginDisplay(g);
     const QSize screen = m_display.size().isValid() ? m_display.size() : screenSize();
-    QVariantMap switches = Extras::together(defaults, Extras::parse(g.extras));
-    if (measures() && !flatpak) { // which couldn't write there
+    QVariantMap switches = Extras::together(defaults, once.plain ? QVariantMap() : Extras::parse(g.extras));
+    if (measures() && !flatpak && !once.plain) { // which couldn't write there
         QDir().mkpath(Performance::folder());
         Performance::clean();
         switches[u"measure"_s] = true;
@@ -1631,10 +1725,16 @@ bool Library::start(const Game &g, const QString &token, const QStringList &comm
     QProcessEnvironment env = environment;
     for (const auto &[key, value] : extras.env)
         env.insert(key, value);
+    QDir(detailFolder(id)).removeRecursively();
+    if (once.detailed && isWindowsGame(g)) {
+        QDir().mkpath(detailFolder(id));
+        env.insert(u"PROTON_LOG"_s, u"1"_s);
+        env.insert(u"PROTON_LOG_DIR"_s, detailFolder(id));
+    }
     QProcess p;
     p.setProgram(u"/bin/sh"_s);
     // The shell stays around a Flatpak: it can always be seen from here, whatever the sandbox hides
-    p.setArguments({ u"-c"_s, Processes::shellCommand(g.options, cmd) + (flatpak ? "\nexit $?"_L1 : ""_L1) });
+    p.setArguments({ u"-c"_s, Processes::shellCommand(once.plain ? QString() : g.options, cmd) + (flatpak ? "\nexit $?"_L1 : ""_L1) });
     p.setWorkingDirectory(workdir);
     p.setProcessEnvironment(env);
     p.setStandardInputFile(QProcess::nullDevice());
@@ -1837,7 +1937,7 @@ void Library::watchSteam(const QSet<QString> &up, const QSet<QString> &settingUp
         it = m_waiting.erase(it);
         ++m_revision;
         emit revisionChanged();
-        emit failed(p.failed ? tr("Steam couldn't start %1").arg(name) : tr("%1 closed right after starting").arg(name));
+        stumble(id, p.failed ? tr("Steam couldn't start %1").arg(name) : tr("%1 closed right after starting").arg(name));
     }
 }
 
@@ -1912,13 +2012,8 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
             m_achievements.afterPlay(id);
             m_captures.look();
             m_mods.afterPlay(id);
-            const bool gamescope = !g->isLauncher() && Extras::together(m_extras, Extras::parse(g->extras)).value(u"gamescope"_s).toBool();
-            if (shortLived && steam)
-                emit failed(tr("%1 closed right after starting").arg(g->name));
-            else if (shortLived && gamescope && Extras::tools().value(u"gamescope"_s).toBool())
-                emit failed(tr("%1 closed right after starting. It may be Gamescope: try another window for it, or none, in the launch options").arg(g->name));
-            else if (shortLived)
-                emit failed(tr("%1 closed right after starting. Its output is in %2").arg(g->name, logPath(id)));
+            if (shortLived)
+                stumble(id, tr("%1 closed right after starting").arg(g->name));
         }
         changed = true;
         if (id.endsWith(":launcher"_L1))
@@ -2105,21 +2200,19 @@ void Library::setExtra(const QString &id, const QString &key, const QVariant &va
         Game next = *g;
         next.extras = Extras::write(change(Extras::parse(g->extras)));
         update(next);
+        m_steamLines.follow();
     }
 }
 
-QString Library::steamOptions(const QString &id, int) const
+QVariantMap Library::steamSwitches(const Game &g) const
 {
-    const Game *g = m_model.find(id);
-    if (!g)
-        return {};
-    QVariantMap switches = Extras::together(m_extras, Extras::parse(g->extras));
+    QVariantMap switches = Extras::together(m_extras, Extras::parse(g.extras));
     if (measures()) {
         QDir().mkpath(Performance::folder());
         switches[u"measure"_s] = true;
         switches[u"number"_s] = Performance::wanted() == Performance::Number;
     }
-    return Extras::forSteam(switches, Extras::tools(), screenSize());
+    return switches;
 }
 
 QString Library::picturesFolder()

@@ -3,6 +3,8 @@
 #include <QFile>
 #include <QtEndian>
 
+using namespace Qt::StringLiterals;
+
 namespace {
 
 enum class Tok { End, Text, Open, Close };
@@ -12,6 +14,7 @@ struct Lexer
     const QByteArray &d;
     qsizetype i = 0;
     QString text = {};
+    qsizetype from = 0; // where the last one begins
 
     Tok next()
     {
@@ -34,6 +37,7 @@ struct Lexer
         if (i >= d.size())
             return Tok::End;
         const char c = d[i];
+        from = i;
         if (c == '{') { ++i; return Tok::Open; }
         if (c == '}') { ++i; return Tok::Close; }
         QByteArray out;
@@ -154,4 +158,70 @@ Vdf Vdf::loadBinary(const QString &path)
 {
     QFile f(path);
     return f.open(QIODevice::ReadOnly) ? parseBinary(f.readAll()) : Vdf();
+}
+
+bool Vdf::put(QByteArray &data, const QStringList &path, qsizetype known, const QString &value)
+{
+    const auto quoted = [](QString s) { return '"' + s.replace(u'\\', "\\\\"_L1).replace(u'"', "\\\""_L1).replace(u'\n', "\\n"_L1).toUtf8() + '"'; };
+    Lexer lex{data};
+    qsizetype depth = 0;
+    for (;;) {
+        const Tok t = lex.next();
+        if (t == Tok::Open)
+            return false; // not a file to touch
+        if (t == Tok::End && depth > 0)
+            return false; // cut off
+        if (t == Tok::End || t == Tok::Close) {
+            if (depth < known)
+                return false;
+            // It isn't in this section yet: it goes in front of the closing brace, on lines of its own
+            qsizetype at = lex.from;
+            while (at > 0 && (data[at - 1] == '\t' || data[at - 1] == ' '))
+                --at;
+            QByteArray add;
+            if (at > 0 && data[at - 1] != '\n')
+                add = "\n";
+            for (qsizetype d = depth; d < path.size(); ++d) {
+                add += QByteArray(d, '\t') + quoted(path.at(d));
+                add += d + 1 < path.size() ? "\n" + QByteArray(d, '\t') + "{\n" : "\t\t" + quoted(value) + '\n';
+            }
+            for (qsizetype d = path.size() - 2; d >= depth; --d)
+                add += QByteArray(d, '\t') + "}\n";
+            data.insert(at, add);
+            return true;
+        }
+        const bool here = lex.text.compare(path.at(depth), Qt::CaseInsensitive) == 0;
+        const Tok v = lex.next();
+        if (v == Tok::Open) {
+            if (here && depth + 1 < path.size()) {
+                ++depth;
+                continue;
+            }
+            for (int open = 1; open > 0;) { // past it
+                const Tok s = lex.next();
+                if (s == Tok::End)
+                    return false;
+                open += s == Tok::Open ? 1 : s == Tok::Close ? -1 : 0;
+            }
+        } else if (v == Tok::Text) {
+            if (here && depth + 1 == path.size()) {
+                data.replace(lex.from, lex.i - lex.from, quoted(value));
+                return true;
+            }
+        } else {
+            return false;
+        }
+    }
+}
+
+bool Vdf::whole(const QByteArray &data)
+{
+    Lexer lex{data};
+    int open = 0;
+    for (Tok t = lex.next(); t != Tok::End; t = lex.next()) {
+        open += t == Tok::Open ? 1 : t == Tok::Close ? -1 : 0;
+        if (open < 0)
+            return false;
+    }
+    return open == 0;
 }

@@ -2043,6 +2043,12 @@ QStringList Mods::overrides(const QString &id) const
     return ModFiles::overrides(ModFiles::placed(folderOf(id) + "/placed"_L1));
 }
 
+bool Mods::active(const QString &id) const
+{
+    const Shelf &s = *known(id);
+    return s.on && std::any_of(s.mods.cbegin(), s.mods.cend(), [](const Mod &m) { return m.on; });
+}
+
 QStringList Mods::arguments(const QString &id) const
 {
     const Game *g = m_games->find(id);

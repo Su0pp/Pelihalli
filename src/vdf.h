@@ -26,6 +26,10 @@ struct Vdf
     // The returned node holds the file's top-level entries. Broken input gives what could be read.
     static Vdf parse(const QByteArray &data);
     static Vdf load(const QString &path);
+    static bool whole(const QByteArray &data); // every section that's opened is closed as well
+    // Puts a value at `path` in the text form and leaves every other byte as it is. What's missing on the way is
+    // added, but only inside the first `known` sections, which have to be there. False when they aren't.
+    static bool put(QByteArray &data, const QStringList &path, qsizetype known, const QString &value);
     // The binary form, as in Steam's appcache/stats. Numbers become text.
     static Vdf parseBinary(const QByteArray &data);
     static Vdf loadBinary(const QString &path);

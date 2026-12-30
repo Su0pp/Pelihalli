@@ -6,7 +6,7 @@
 #include <QList>
 #include <QStringList>
 
-// Reads what Steam keeps on disk. Nothing here writes to Steam's folders.
+// Reads what Steam keeps on disk. Nothing here writes to Steam's folders; SteamLines does.
 namespace Steam {
 
 struct Install
@@ -72,6 +72,9 @@ QString installDir(const QString &folder, const QString &appId);
 QList<Game> parseOwned(const QByteArray &json, bool *ok);
 
 // The command that makes Steam run or install an app.
+QStringList program(const Install &install); // Steam itself
+// Whether it's open, also while it's still starting or closing
+bool isOpen(const QString &proc = QStringLiteral("/proc"));
 QStringList command(const Install &install, const QString &verb, const QString &appId);
 // Starts a game and tells it something. Without questions, unlike a steam: address with arguments.
 QStringList launch(const Install &install, const QString &appId, const QStringList &arguments);

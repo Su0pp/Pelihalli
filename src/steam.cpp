@@ -275,10 +275,24 @@ QList<Game> Steam::parseOwned(const QByteArray &json, bool *ok)
     return games;
 }
 
+QStringList Steam::program(const Install &install)
+{
+    return install.flatpak ? QStringList{ u"flatpak"_s, u"run"_s, u"com.valvesoftware.Steam"_s } : QStringList{ u"steam"_s };
+}
+
+bool Steam::isOpen(const QString &proc)
+{
+    for (const QString &pid : QDir(proc).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (pid.at(0).isDigit())
+            if (QFile f(proc + u'/' + pid + "/comm"_L1); f.open(QIODevice::ReadOnly))
+                if (const QByteArray name = f.readAll().trimmed(); name == "steam" || name == "steam.sh")
+                    return true;
+    return false;
+}
+
 QStringList Steam::launch(const Install &install, const QString &appId, const QStringList &arguments)
 {
-    const QStringList start = install.flatpak ? QStringList{ u"flatpak"_s, u"run"_s, u"com.valvesoftware.Steam"_s } : QStringList{ u"steam"_s };
-    return start + QStringList{ u"-applaunch"_s, appId } + arguments;
+    return program(install) + QStringList{ u"-applaunch"_s, appId } + arguments;
 }
 
 QStringList Steam::command(const Install &install, const QString &verb, const QString &appId)

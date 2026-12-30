@@ -146,9 +146,11 @@ bool Nav::first(QQuickItem *scope)
     return true;
 }
 
-bool Nav::closest(QQuickItem *scope)
+bool Nav::closest(QQuickItem *scope) { return closest(scope, m_last); }
+
+bool Nav::closest(QQuickItem *scope, const QRectF &from)
 {
-    if (m_last.isNull())
+    if (from.isNull())
         return first(scope);
     QList<QQuickItem *> items;
     if (scope)
@@ -157,7 +159,7 @@ bool Nav::closest(QQuickItem *scope)
     double least = std::numeric_limits<double>::max();
     for (QQuickItem *i : std::as_const(items)) {
         // The same row first: the next one moved up to where the deleted one was
-        const QPointF d = rectOf(i).center() - m_last.center();
+        const QPointF d = rectOf(i).center() - from.center();
         const double score = std::abs(d.x()) + 4 * std::abs(d.y());
         if (score < least) {
             least = score;
@@ -182,6 +184,9 @@ void Nav::watch(QQuickWindow *window)
         return;
     window->installEventFilter(this);
     connect(window, &QQuickWindow::activeFocusItemChanged, this, [this] {
+        disconnect(m_seen);
+        if (const QQuickItem *item = m_window->activeFocusItem())
+            m_seen = connect(item, &QQuickItem::visibleChanged, this, [this] { if (astray()) m_settle.start(); });
         if (astray())
             m_settle.start();
         else
@@ -189,11 +194,11 @@ void Nav::watch(QQuickWindow *window)
     });
 }
 
-QQuickItem *Nav::overlayOf(const QQuickItem *item)
+QQuickItem *Nav::popupOf(QQuickItem *item)
 {
-    for (QQuickItem *p = item->parentItem(); p; p = p->parentItem())
-        if (p->inherits("QQuickOverlay"))
-            return p;
+    for (; item; item = item->parentItem())
+        if (item->inherits("QQuickPopupItem"))
+            return item;
     return nullptr;
 }
 
@@ -210,8 +215,10 @@ void Nav::note()
     QQuickItem *item = m_window ? m_window->activeFocusItem() : nullptr;
     while (item && !item->property("navigable").toBool())
         item = item->parentItem();
-    if (item && !overlayOf(item))
-        m_last = rectOf(item);
+    if (!item)
+        return;
+    m_popup = popupOf(item);
+    (m_popup ? m_lastInner : m_last) = rectOf(item);
 }
 
 void Nav::recover()
@@ -223,7 +230,7 @@ void Nav::recover()
         QList<QQuickItem *> popups = layer->childItems();
         std::stable_sort(popups.begin(), popups.end(), [](const QQuickItem *a, const QQuickItem *b) { return a->z() > b->z(); });
         for (QQuickItem *p : std::as_const(popups))
-            if (p->inherits("QQuickPopupItem") && p->isVisible() && first(p))
+            if (p->inherits("QQuickPopupItem") && p->isVisible() && (p == m_popup ? closest(p, m_lastInner) : first(p)))
                 return;
     }
     emit lost();

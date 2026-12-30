@@ -16,6 +16,8 @@
 #include "../src/yaml.h"
 #include "../src/storage.h"
 #include "../src/nav.h"
+#include "../src/steamlines.h"
+#include "../src/trouble.h"
 #include <QQuickWindow>
 #include "../src/appinfo.h"
 #include "../src/calibration.h"
@@ -203,6 +205,147 @@ private slots:
         Vdf::parse("\"unterminated");
     }
 
+    // Steam's own file: only the asked lines may change
+    void steamLines()
+    {
+        const QByteArray file = "\"UserLocalConfigStore\"\n{\n\t\"Broadcast\"\n\t{\n\t\t\"Permissions\"\t\t\"1\"\n\t}\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n"
+            "\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"620\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"A=\\\"b c\\\" %command%\"\n\t\t\t\t\t\t\"Playtime\"\t\t\"90\"\n\t\t\t\t\t}\n"
+            "\t\t\t\t\t\"70\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"cloud\"\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\t\"LaunchOptions\"\t\t\"not this\"\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n";
+        QCOMPARE(SteamLines::read(file).value(u"620"_s), u"A=\"b c\" %command%"_s);
+        const QString line = u"X=\"1;2\" mangohud %command% -p C:\\x"_s;
+        const QByteArray one = SteamLines::written(file, { { u"620"_s, line } });
+        QCOMPARE(SteamLines::read(one).value(u"620"_s), line);
+        QCOMPARE(one, QByteArray(file).replace("A=\\\"b c\\\" %command%", "X=\\\"1;2\\\" mangohud %command% -p C:\\\\x"));
+        // One without the line, and one that isn't there at all
+        const QByteArray two = SteamLines::written(file, { { u"70"_s, u"a"_s }, { u"400"_s, u"b"_s } });
+        QCOMPARE(SteamLines::read(two), (QHash<QString, QString>{ { u"620"_s, u"A=\"b c\" %command%"_s }, { u"70"_s, u"a"_s }, { u"400"_s, u"b"_s } }));
+        QVERIFY(two.contains("\t\t\t\t\t\"400\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"b\"\n\t\t\t\t\t}\n\t\t\t\t}\n"));
+        QVERIFY(two.contains("not this"));
+        // Cut off, something else, nothing
+        QVERIFY(SteamLines::written(file.chopped(12), { { u"400"_s, u"b"_s } }).isEmpty());
+        QVERIFY(SteamLines::written("\"Other\" { }", { { u"620"_s, u"b"_s } }).isEmpty());
+        QVERIFY(SteamLines::written({}, { { u"620"_s, u"b"_s } }).isEmpty());
+        // On one line, as in the test's own
+        QCOMPARE(SteamLines::read(SteamLines::written("\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"Apps\" { \"620\" { \"Playtime\" \"9\" } } } } } }", { { u"620"_s, u"b"_s } })).value(u"620"_s), u"b"_s);
+    }
+    void combinesOptions()
+    {
+        const Extras::Wrap hud{ { u"mangohud"_s, u"gamemoderun"_s }, { { u"MANGOHUD_CONFIG"_s, u"read_cfg,no_display"_s } } };
+        QCOMPARE(Extras::combine(hud, {}), u"MANGOHUD_CONFIG=read_cfg,no_display mangohud gamemoderun %command%"_s);
+        QCOMPARE(Extras::combine(hud, u"-novid"_s), u"MANGOHUD_CONFIG=read_cfg,no_display mangohud gamemoderun %command% -novid"_s);
+        QCOMPARE(Extras::combine(hud, u"FOO=\"a b\" other -- %command% -x"_s), u"MANGOHUD_CONFIG=read_cfg,no_display FOO=\"a b\" other -- mangohud gamemoderun %command% -x"_s);
+        QCOMPARE(Extras::combine({}, u" FOO=1  %command% "_s), u"FOO=1  %command%"_s);
+        // What had been copied by hand isn't there twice
+        QCOMPARE(Extras::without(u"MANGOHUD_CONFIG=\"read_cfg,old\" FOO=1 mangohud %command% -x"_s, hud), u"FOO=1 %command% -x"_s);
+        QCOMPARE(Extras::without(Extras::combine(hud, {}), hud), QString());
+        QCOMPARE(Extras::without(u"mangohud %command%"_s, {}), u"mangohud %command%"_s);
+        const Extras::Wrap scope{ { u"gamescope"_s, u"-f"_s, u"--"_s }, {} };
+        QCOMPARE(Extras::without(u"A=1 gamescope -W 100 -- %command%"_s, scope), u"A=1 %command%"_s);
+    }
+    // From the switch to Steam's file and back out again
+    void setsSteamLines()
+    {
+        QTemporaryDir dir;
+        const QString root = dir.path() + "/Steam"_L1, path = root + "/userdata/7/config/localconfig.vdf"_L1;
+        const QByteArray file = "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"620\" { \"LaunchOptions\" \"-novid\" } \"70\" { \"Playtime\" \"1\" } } } } } }";
+        write(path, file);
+        GameModel games;
+        for (const QString &app : { u"620"_s, u"70"_s }) {
+            Game g;
+            g.id = "steam:"_L1 + app;
+            g.source = u"steam"_s;
+            g.sourceId = app;
+            g.installed = true;
+            games.put(g);
+        }
+        Extras::Wrap w{ { u"mangohud"_s }, {} };
+        SteamLines lines(&games);
+        lines.switches = [&](const Game &) { return w; };
+        lines.setSteam({ root, false }, u"7"_s);
+        const auto now = [&](const QString &app) { QFile f(path); return f.open(QIODevice::ReadOnly) ? SteamLines::read(f.readAll()).value(app) : QString(); };
+        QVERIFY(lines.works());
+        QCOMPARE(lines.state(u"steam:620"_s).value(u"own"_s).toString(), QString()); // not read before it's looked at
+        lines.look();
+        QCOMPARE(lines.state(u"steam:620"_s).value(u"own"_s).toString(), u"-novid"_s);
+        lines.set(u"steam:620"_s, true);
+        QCOMPARE(now(u"620"_s), u"mangohud %command% -novid"_s);
+        QCOMPARE(now(u"70"_s), QString());
+        const QStringList copies = QDir(SteamLines::copies()).entryList({ u"localconfig-7-*"_s });
+        QCOMPARE(copies.size(), 1);
+        QCOMPARE(QFile::permissions(SteamLines::copies() + u'/' + copies.first()) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+        QFile copy(SteamLines::copies() + u'/' + copies.first());
+        QVERIFY(copy.open(QIODevice::ReadOnly));
+        QCOMPARE(copy.readAll(), file);
+        // Another switch
+        w.before = { u"gamemoderun"_s };
+        lines.apply();
+        QCOMPARE(now(u"620"_s), u"gamemoderun %command% -novid"_s);
+        // Changed in Steam: that's the user's now
+        QTest::qWait(20);
+        write(path, QByteArray(file).replace("-novid", "gamemoderun %command% -high"));
+        lines.apply();
+        QCOMPARE(now(u"620"_s), u"gamemoderun %command% -high"_s);
+        QCOMPARE(lines.state(u"steam:620"_s).value(u"own"_s).toString(), u"%command% -high"_s);
+        // All of them, and back
+        lines.setAll(true);
+        QCOMPARE(now(u"70"_s), u"gamemoderun %command%"_s);
+        lines.setAll(false);
+        QCOMPARE(now(u"70"_s), QString());
+        QCOMPARE(now(u"620"_s), u"gamemoderun %command% -high"_s);
+        lines.set(u"steam:620"_s, false);
+        QCOMPARE(now(u"620"_s), u"%command% -high"_s);
+        // Known after a restart as well
+        lines.set(u"steam:620"_s, true);
+        SteamLines again(&games);
+        again.switches = lines.switches;
+        again.setSteam({ root, false }, u"7"_s);
+        again.look();
+        QCOMPARE(again.state(u"steam:620"_s).value(u"set"_s).toBool(), true);
+        QCOMPARE(again.state(u"steam:620"_s).value(u"own"_s).toString(), u"%command% -high"_s);
+        QVERIFY(!again.state(u"steam:620"_s).value(u"waiting"_s).toBool());
+        // Steam from Flathub, and one that isn't there
+        again.setSteam({ root, true }, u"7"_s);
+    }
+    void steamOpen()
+    {
+        QTemporaryDir proc;
+        write(proc.path() + "/12/comm"_L1, "steamwebhelper\n");
+        write(proc.path() + "/self/comm"_L1, "steam\n");
+        QVERIFY(!Steam::isOpen(proc.path()));
+        write(proc.path() + "/13/comm"_L1, "steam\n");
+        QVERIFY(Steam::isOpen(proc.path()));
+    }
+    void trouble()
+    {
+        const auto first = [](const char *log, Trouble::Facts f = {}) { const QVariantList l = Trouble::look(log, f); return l.isEmpty() ? QString() : l.first().toMap().value(u"action"_s).toString() + u'|' + l.first().toMap().value(u"value"_s).toString(); };
+        QCOMPARE(first("all is well\nbye"), QString());
+        QCOMPARE(first("0024:err:module:import_dll Library MSVCP140.dll (which is needed by L\"Z:\\\\game.exe\") not found\n0024:err:module:import_dll Library d3dx9_43.dll (which is needed by L\"Z:\\\\game.exe\") not found"), u"components|vcrun2022 d3dx9"_s);
+        QCOMPARE(first("0024:err:module:import_dll Library engine.dll (which is needed by L\"Z:\\\\game.exe\") not found"), u"check|"_s);
+        QCOMPARE(first("/bin/sh: line 1: mangohud: command not found"), u"options|"_s);
+        QCOMPARE(first("/bin/sh: 1: gamemoderun: not found"), u"options|"_s);
+        QCOMPARE(first("/bin/sh: 1: /home/me/game: Permission denied"), u"allow|"_s);
+        QCOMPARE(first("[S_API FAIL] SteamAPI_Init() failed; no appID found."), u"steam|"_s);
+        Trouble::Facts f;
+        f.steam = true;
+        QCOMPARE(first("[S_API FAIL] SteamAPI_Init() failed; no appID found.", f), QString());
+        QVERIFY(Trouble::look("./game: error while loading shared libraries: libfoo.so.1: cannot open shared object file", {}).first().toMap().value(u"text"_s).toString().contains("libfoo.so.1"_L1));
+        QVERIFY(!Trouble::look("err:   DXVK: No adapters found. Please check your device filter settings", {}).isEmpty());
+        f = {};
+        f.windows = true;
+        QCOMPARE(first("wine: Unhandled page fault on read access to 0000000000000000", f), u"proton|"_s);
+        f.space = 5;
+        QCOMPARE(first("", f), u"storage|"_s);
+        QCOMPARE(Trouble::excerpt("\x1b[31mone\x1b[0m\n\ntwo\n0024:fixme:ntdll:x\ntwo\nthree"), QStringList({ u"one"_s, u"two"_s, u"three"_s }));
+        QCOMPARE(Trouble::excerpt(QByteArray("a\nb\n").repeated(100), 4).size(), 4);
+        QCOMPARE(Trouble::missing(u"A=1 B=\"c d\" surely-not-there -f -- %command%"_s), QStringList{ u"surely-not-there"_s });
+        QCOMPARE(Trouble::missing(u"A=1 sh %command%"_s), QStringList());
+        QCOMPARE(Trouble::missing(u"-novid"_s), QStringList());
+        QTemporaryDir dir;
+        write(dir.path() + "/l"_L1, QByteArray(4000, 'a') + QByteArray(4000, 'b'));
+        const QByteArray some = Trouble::read(dir.path() + "/l"_L1, 400);
+        QVERIFY(some.size() == 401 && some.startsWith('a') && some.endsWith('b'));
+    }
+
     void steamScan()
     {
         const Steam::Install install = Steam::find(m_home.path());
@@ -246,7 +389,7 @@ private slots:
         const QByteArray path = qgetenv("PATH");
         qputenv("PATH", bin.toUtf8() + ':' + path);
         Library lib;
-        QSignalSpy failed(&lib, &Library::failed);
+        QSignalSpy failed(&lib, &Library::stumbled);
         QTRY_VERIFY(!lib.get(u"steam:620"_s).isEmpty());
         // What's in there from an earlier start doesn't count; another game's lines don't either
         write(games, "[t] AppID 620 adding PID 1 as a tracked process\n[t] Remove 620 from running list\n");
@@ -258,13 +401,13 @@ private slots:
         QCOMPARE(lib.get(u"steam:620"_s).value(u"state"_s).toString(), u"starting"_s);
         QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 8000);
         QVERIFY2(t.elapsed() >= 1900 && t.elapsed() < 5000, qPrintable(QString::number(t.elapsed())));
-        QVERIFY(failed.first().first().toString().contains(u"closed right after"_s));
+        QVERIFY(failed.first().last().toString().contains(u"closed right after"_s));
         QCOMPARE(lib.get(u"steam:620"_s).value(u"state"_s).toString(), QString());
         // Steam gives up itself
         write(bin + "/steam"_L1, "#!/bin/sh\necho '[t] GameAction [AppID 620, ActionID 2] : LaunchApp failed with AppError_53' >> " + console.toUtf8() + "\n");
         lib.play(u"steam:620"_s);
         QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 2, 5000);
-        QVERIFY(failed.last().first().toString().contains(u"couldn't start"_s));
+        QVERIFY(failed.last().last().toString().contains(u"couldn't start"_s));
         // Not waiting any longer
         write(bin + "/steam"_L1, "#!/bin/sh\n");
         lib.play(u"steam:620"_s);
@@ -852,6 +995,52 @@ last: 'wrapped
             QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(id), QString(), 12000);
             lib.removeOwn(id);
         }
+    }
+
+    // One that closes right away: what it left, and once more without what's around it or in detail
+    void helpsStarting()
+    {
+        QTemporaryDir dir;
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", (dir.path() + "/bin:"_L1).toUtf8() + path);
+        write(dir.path() + "/run.sh"_L1, "#!/bin/sh\necho \"args:$*:\"\necho \"$HOME/x\"\necho './run: error while loading shared libraries: libfoo.so.1: no'\n");
+        write(dir.path() + "/game.exe"_L1, "MZ");
+        write(dir.path() + "/bin/umu-run"_L1, "#!/bin/sh\n[ -n \"$PROTON_LOG\" ] && echo 'err:module:import_dll Library MSVCP140.dll (which is needed by L\"g\") not found' > \"$PROTON_LOG_DIR/steam-default.log\"\necho hello\n");
+        for (const QString &f : { dir.path() + "/run.sh"_L1, dir.path() + "/bin/umu-run"_L1 })
+            QFile::setPermissions(f, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        Library lib;
+        QSignalSpy stumbled(&lib, &Library::stumbled), failed(&lib, &Library::failed);
+        QString id = lib.saveOwn({}, { { u"path"_s, dir.path() + "/run.sh"_L1 }, { u"name"_s, u"Paper Boats"_s }, { u"options"_s, u"%command% -x"_s } });
+        QCOMPARE(lib.play(id), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(stumbled.size(), 1, 15000);
+        QCOMPARE(stumbled.first().first().toString(), id);
+        QVariantMap t = lib.trouble(id);
+        QVERIFY(t.value(u"log"_s).toStringList().contains(u"args:-x:"_s));
+        QVERIFY(t.value(u"found"_s).toList().first().toMap().value(u"text"_s).toString().contains("libfoo"_L1));
+        QCOMPARE(t.value(u"switches"_s).toBool(), true);
+        QVERIFY(lib.troubleText(id).contains("~/x"_L1) && !lib.troubleText(id).contains(QDir::homePath()));
+        QCOMPARE(lib.playOnce(id, true, false), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(stumbled.size(), 2, 15000);
+        QVERIFY(lib.trouble(id).value(u"log"_s).toStringList().contains(u"args::"_s));
+        // Only that once, and without the help from now on
+        lib.setHelps(id, false);
+        QCOMPARE(lib.play(id), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 15000);
+        QCOMPARE(stumbled.size(), 2);
+        QVERIFY(lib.trouble(id).value(u"log"_s).toStringList().contains(u"args:-x:"_s));
+        lib.removeOwn(id);
+
+        id = lib.saveOwn({}, { { u"path"_s, dir.path() + "/game.exe"_L1 }, { u"name"_s, u"Boats"_s } });
+        QCOMPARE(lib.playOnce(id, false, true), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(stumbled.size(), 3, 15000);
+        t = lib.trouble(id);
+        QCOMPARE(t.value(u"detailed"_s).toBool(), true);
+        QCOMPARE(t.value(u"found"_s).toList().first().toMap().value(u"value"_s).toString(), u"vcrun2022"_s);
+        QCOMPARE(lib.play(id), QString()); // the detailed log is gone with the next start
+        QTRY_COMPARE_WITH_TIMEOUT(stumbled.size(), 4, 15000);
+        QCOMPARE(lib.trouble(id).value(u"detailed"_s).toBool(), false);
+        lib.removeOwn(id);
+        qputenv("PATH", path);
     }
 
     void steamCommand()
@@ -3152,6 +3341,13 @@ last: 'wrapped
         QTest::keyClick(&w, Qt::Key_Return);
         QCOMPARE(lost, 2);
         QCOMPARE(w.activeFocusItem(), top);
+        // Hidden instead of deleted
+        QQuickItem *low = add(300);
+        low->forceActiveFocus();
+        low->setVisible(false);
+        QTRY_COMPARE(lost, 3);
+        QCOMPARE(w.activeFocusItem(), top);
+        lost = 2;
         // Nothing to do while something has it
         QTest::qWait(200);
         QCOMPARE(lost, 2);

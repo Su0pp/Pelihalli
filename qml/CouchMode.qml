@@ -72,6 +72,7 @@ FocusScope {
     GameFilter { id: favourites; sourceModel: Library.games; view: "favorites"; source: couch.from }
     GameFilter { id: installed; sourceModel: Library.games; view: "installed"; source: couch.from }
 
+    function landed() { curtain.lift() } // the game that was starting is gone again
     function refocus() {
         if (curtain.shown) curtain.forceActiveFocus()
         else if (details.shown || sheet.shown) { if (!Nav.closest(details.shown ? details : sheet)) couch.forceActiveFocus() }

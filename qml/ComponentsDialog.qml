@@ -6,7 +6,7 @@ Dialog {
     property string gameId
     title: qsTr("Install Windows components")
     initial: names
-    function ask(id) { gameId = id; names.text = ""; open() }
+    function ask(id, wanted) { gameId = id; names.text = wanted ?? ""; open() }
     function run() {
         if (names.text.trim() === "") return
         Library.runInPrefix(gameId, "winetricks " + names.text.trim())

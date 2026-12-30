@@ -31,6 +31,12 @@ QByteArray write(const QVariantMap &extras);
 struct Wrap { QStringList before; QList<std::pair<QString, QString>> env; };
 // What to put before the command and in its environment. Missing programs are left out.
 Wrap wrap(const QVariantMap &extras, const QVariantMap &tools, const QSize &screen, bool windows);
+// What goes around a game of Steam's
+Wrap steamWrap(const QVariantMap &extras, const QVariantMap &tools, const QSize &screen);
+// The user's own launch options without what `ours` already does: the same variables, and the same programs
+QString without(const QString &own, const Wrap &ours);
+// Both together, as launch options for Steam
+QString combine(const Wrap &ours, const QString &own);
 // The same as launch options for Steam; empty when there's nothing to add
 QString forSteam(const QVariantMap &extras, const QVariantMap &tools, const QSize &screen);
 

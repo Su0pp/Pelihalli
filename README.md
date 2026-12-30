@@ -138,6 +138,8 @@ controller, a keyboard or a mouse.
 - Steam games start through Steam, so its own settings, overlay and cloud saves apply
 - Switches for MangoHud, GameMode, Gamescope and a frame limit, for all games or one by one
 - Another resolution, refresh rate, variable refresh rate or HDR while a game runs, on Hyprland and niri, and everything back afterwards
+- The same launch options for Steam's games, set in Steam for you
+- Help when a game closes right after starting: what its output says, and what to try
 - Steam-style launch options for the others, such as `MANGOHUD=1 gamemoderun %command% -w`
 - Windows games run with Proton through umu-launcher, each with a prefix of its own
 - Run installers, Wine settings and winetricks components in a game's prefix
@@ -360,7 +362,7 @@ a game has the focus, and switching to another workspace or window closes the ov
   for those that don't say where they are in a song.
 - **The frame rate** comes from MangoHud, as the game itself doesn't tell. Switch it on in Settings, under *Overlay*, and Pelihalli
   starts games with a MangoHud that can't be seen. *Frame rate while playing* keeps the number in the corner of the game too. It writes the frame rate to `~/.cache/pelihalli/fps/` once a second, where old
-  files are cleared away. For Steam's games, *Copy* there gives a line for their launch options in Steam. It isn't there for games
+  files are cleared away. For Steam's games it has to be in their launch options: *In Steam's games too*, under *Playing*, sets it for all of them, and *Copy* gives the line. It isn't there for games
   in Gamescope and emulators from Flathub; the overlay says so when a game gives none. Many games slow down while the overlay has the keyboard; the average shows how it was before.
 - **The graphics card** is read from the drivers of NVIDIA and AMD. Intel's doesn't tell.
 - **Batteries** come from UPower. Some wireless headsets don't tell theirs to Linux.
@@ -573,8 +575,15 @@ until you choose, an installed one is played. In a game's menu, *Copies…* show
 The switches under *Playing* in Settings count for every game Pelihalli starts itself. *Launch options…* in
 a game's menu can differ from them, and takes options written as in Steam too.
 
-- **Steam's games** are started by Steam, so Pelihalli can't add anything to them. Their *Launch options…*
-  puts the switches together as text to copy into the game's properties in Steam.
+- **Steam's games** are started by Steam, so they need the switches in their launch options there. *Set in Steam*, under
+  *Launch options…*, does that for one game, and *In Steam's games too* in Settings for every installed one. They're
+  kept the same as the switches from then on. What you wrote in Steam yourself stays, and can be changed in either place.
+  - Steam only takes them while it's closed. With Steam open they're set once you close it, or with *Restart Steam now*, while Pelihalli is running.
+  - They go into Steam's `userdata/<account>/config/localconfig.vdf`, where nothing else is changed. The file as it was is
+    copied to `~/.local/state/pelihalli/steam/` each time, where the newest five are kept. If it looks different than
+    expected, it's left alone.
+  - *Take the switches out* leaves only what's yours.
+  - Steam from Flathub can't use MangoHud and the like from your system, so there the text is only for copying.
 - **Games in the EA app, Ubisoft Connect and Battle.net** run inside those programs, so the switches don't
   reach them.
 - **The frame limit** is done by Gamescope when that's on, and otherwise by MangoHud, also when its numbers
@@ -585,6 +594,21 @@ a game's menu can differ from them, and takes options written as in Steam too.
   other choices in *Launch options…*.
 - **Gamescope's Vulkan layer** is also turned off with NVIDIA's driver, as games may fail to open their
   picture through it. `DISABLE_GAMESCOPE_WSI= %command%` as a game's own option turns it on again.
+
+### When a game doesn't start
+
+A game that closes right after starting opens a window with what its output says about it, such as missing Windows
+components, a missing library, a graphics driver that can't be reached or a full disk, and a button for what can be done
+about it from here. *It doesn't start* under *Launch options…* opens it by hand.
+
+- **Another Proton version** can be chosen there, and the game started again.
+- **Once without switches and options** shows whether MangoHud, Gamescope or your own options are the reason.
+- **Once with a detailed log** has Proton write down everything it does (`PROTON_LOG=1`) for that one start. That's what shows
+  missing components. It's deleted at the game's next start.
+- **Copy it** copies the end of the output, with `~` instead of your home folder. Look through it before you share it.
+- **Steam's games and the launchers'** leave no output here. For Steam's you can check the files and open the game's
+  properties, where another Proton version is chosen.
+- The output is in `~/.local/state/pelihalli/logs/`. *Don't open this for this game* leaves it at a short message.
 
 ### The screen while a game runs
 
@@ -602,7 +626,7 @@ store, Steam's too, also when they're started outside Pelihalli while it's open 
 - **HDR** tells the game that it may use HDR, through Proton's own Wayland window. That needs an HDR screen and a recent
   GE-Proton or CachyOS' Proton, and the game's own HDR setting. *Let Hyprland switch* leaves the screen to Hyprland, which
   changes it for a game in full screen (0.55 or newer, `render:cm_auto_hdr`). *On for the whole screen* forces it, for when
-  that doesn't work. For Steam's games it's part of the text to copy. It doesn't reach games in the EA app, Ubisoft Connect and Battle.net.
+  that doesn't work. For Steam's games it's part of their launch options. It doesn't reach games in the EA app, Ubisoft Connect and Battle.net.
   With NVIDIA's driver this is still new. If a game closes right away or its colours are washed out, turn it off again.
 
 ### Backlog
@@ -913,6 +937,8 @@ Nothing else is sent anywhere.
 src/          C++
   library     the library: scanning, merging, starting games, playtime
   steam, vdf  reading Steam's files and Web API answers
+  steamlines  setting launch options in Steam
+  trouble     what a game that didn't start left behind
   appinfo     what each Steam app is, from Steam's binary app list
   proton      Proton versions: finding, downloading, removing
   online      info and artwork: Steam's store, SteamGridDB, IGDB
