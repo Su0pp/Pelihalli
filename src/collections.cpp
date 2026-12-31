@@ -68,6 +68,9 @@ bool Collections::matches(const Game &lead, const QStringList &copies, const QVa
     }
     const QString want = rule.value(u"played"_s).toString();
     const QString status = rule.value(u"status"_s).toString();
+    const QString length = rule.value(u"length"_s).toString();
+    if (!length.isEmpty() && Beats::length(m_games->beat(lead.id)) != length)
+        return false;
     return (status.isEmpty() || m_games->status(lead.id) == status) && (source.isEmpty() || sourced) && (tags.isEmpty() || tagged)
         && (want != "never"_L1 || (played == 0 && last == 0)) && (want != "little"_L1 || (played < 2 * 3600 && (played > 0 || last > 0)))
         && (want != "yes"_L1 || played > 0 || last > 0)

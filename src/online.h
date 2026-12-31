@@ -101,6 +101,9 @@ public:
     static QList<Place> parsePlaces(const QByteArray &json);
     // The app with that very name in Steam's store, or ""; after everything that's more urgent
     void findOnSteam(const QString &name, const std::function<void(bool reached, const QString &appId)> &done);
+    // Any question to IGDB; the answer is 401 without keys
+    void igdb(const QString &endpoint, const QByteArray &query, const Answer &done);
+    static QString searchName(const Game &game);
     QString steamIdOf(const QString &id) const; // the app a game is on Steam, or ""
 
     // Public for the tests
@@ -115,6 +118,7 @@ public:
     static int richness(const QJsonObject &info);
 
 signals:
+    void filling(); // what's missing is being looked up
     void keysChanged();
     void revisionChanged();
     void matchesChanged();
@@ -149,7 +153,6 @@ private:
 
     void store(const QUrl &url, const Answer &done); // spaced out, newest first
     void nextStore();
-    void igdb(const QString &endpoint, const QByteArray &query, const Answer &done);
     void igdbToken(const std::function<void(bool)> &done);
 
     void look(const QString &id, const QString &match);
@@ -180,7 +183,6 @@ private:
     void consoleCover(const QString &id);
     void boxCover(const QString &id);
     void boxNames(const QString &console, const std::function<void(const Boxes &)> &done);
-    static QString searchName(const Game &game);
     void firstFromGrid(const QString &id, const QString &kind);
     void download(const QString &id, const QString &kind, const QString &url, bool chosen, bool box = false);
     void nextDownload();

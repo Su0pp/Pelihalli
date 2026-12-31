@@ -34,7 +34,7 @@ public:
     ~Database();
     // Opens or creates the file; ":memory:" for tests. False with error() set when it can't.
     bool open(const QString &path);
-    static constexpr int newest = 8; // the version of the file
+    static constexpr int newest = 10; // the version of the file
     bool copyTo(const QString &path); // as it is now, while it stays open
     QString error() const { return m_error; }
 
@@ -56,6 +56,11 @@ public:
     // ProtonDB's ratings by Steam app: the JSON (empty when it has none) and when it was fetched
     QHash<QString, std::pair<QByteArray, qint64>> ratings() const;
     bool saveRating(const QString &app, const QByteArray &json, qint64 fetched);
+
+    // How long games take, as Beats keeps it: seconds, 0 when it isn't known
+    struct Beat { QString gameId; qint64 story = 0, extras = 0, all = 0; int count = 0; qint64 fetched = 0; };
+    QList<Beat> beats() const;
+    bool saveBeats(const QList<Beat> &beats);
 
     QList<Info> infos() const;
     bool saveInfo(const Info &i);

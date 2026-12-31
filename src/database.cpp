@@ -141,9 +141,30 @@ bool Database::migrate()
             m_db.rollback();
             return false;
         }
-        return m_db.commit();
+        if (!m_db.commit())
+            return false;
     }
+    if (version < 10)
+        return run(u"CREATE TABLE IF NOT EXISTS beats (game_id TEXT PRIMARY KEY, story INTEGER, extras INTEGER, complete INTEGER, count INTEGER, fetched INTEGER)"_s) && run(u"PRAGMA user_version=10"_s);
     return true;
+}
+
+QList<Database::Beat> Database::beats() const
+{
+    QList<Beat> out;
+    QSqlQuery q(m_db);
+    q.exec(u"SELECT game_id, story, extras, complete, count, fetched FROM beats"_s);
+    while (q.next())
+        out << Beat{ q.value(0).toString(), q.value(1).toLongLong(), q.value(2).toLongLong(), q.value(3).toLongLong(), q.value(4).toInt(), q.value(5).toLongLong() };
+    return out;
+}
+
+bool Database::saveBeats(const QList<Beat> &beats)
+{
+    m_db.transaction();
+    for (const Beat &b : beats)
+        run(u"INSERT OR REPLACE INTO beats VALUES (?,?,?,?,?,?)"_s, { b.gameId, b.story, b.extras, b.all, b.count, b.fetched });
+    return m_db.commit();
 }
 
 QHash<QString, std::pair<QByteArray, qint64>> Database::ratings() const
@@ -231,7 +252,7 @@ bool Database::saveInfo(const Info &i)
     return run(u"INSERT OR REPLACE INTO info VALUES (?,?,?,?,?)"_s, { i.gameId, i.match, i.json, i.fetched, int(i.chosen) });
 }
 
-bool Database::removeInfo(const QString &gameId) { return run(u"DELETE FROM info WHERE game_id=?"_s, { gameId }); }
+bool Database::removeInfo(const QString &gameId) { return run(u"DELETE FROM info WHERE game_id=?"_s, { gameId }) && run(u"DELETE FROM beats WHERE game_id=?"_s, { gameId }); }
 
 QList<Game> Database::games() const
 {

@@ -16,6 +16,7 @@ struct Game;
 //     source: "gog"           has a copy from there
 //     played: "never" | "little" | "yes"     never, under two hours, at all
 //     installed: true | false
+//     length: "short" | "medium" | "long" | "huge"     how long it takes, by Beats::length
 //     status: "next" | "playing" | "finished" | "dropped"   where the user is with it }
 //
 // Besides them there are four fixed ones for the backlog, with the ids "status:next" and so on.

@@ -2,7 +2,9 @@
 
 #include "achievements.h"
 #include "collections.h"
+#include "beats.h"
 #include "compat.h"
+#include "news.h"
 #include "database.h"
 #include "deals.h"
 #include "gamedisplay.h"
@@ -90,6 +92,9 @@ public:
     void setMerging(bool on);
     // What was set for any of the copies
     QString status(const QString &id) const;
+    // How long it takes, in seconds, by what's known of any copy; 0 when nothing is
+    qint64 beat(const QString &id) const;
+    void setBeats(const QHash<QString, qint64> &beats);
     // The picture to show: one chosen by hand for any of the copies counts for all
     QString art(const Game &game, QStringView kind) const;
 
@@ -108,6 +113,7 @@ private:
     QHash<QString, QStringList> m_groups; // key → ids
     bool m_merging = true;
     QHash<QString, QString> m_states;
+    QHash<QString, qint64> m_beats;
 };
 
 // What the library page shows: one view of the games, filtered and sorted.
@@ -122,7 +128,7 @@ class GameFilter : public QSortFilterProxyModel
     // "game", "soundtrack" or "tool"; "" for all
     Q_PROPERTY(QString kind MEMBER m_kind WRITE setKind NOTIFY changed)
     Q_PROPERTY(QString search MEMBER m_search WRITE setSearch NOTIFY changed)
-    // "recent", "name", "playtime" or "added"
+    // "recent", "name", "playtime", "added" or "length" (the shortest first)
     Q_PROPERTY(QString order MEMBER m_order WRITE setOrder NOTIFY changed)
     Q_PROPERTY(bool showHidden MEMBER m_showHidden WRITE setShowHidden NOTIFY changed)
     // With `limited`, only the games in `within`
@@ -193,6 +199,8 @@ class Library : public QObject
     // Whether copies of a game from different stores are shown as one
     Q_PROPERTY(bool merging READ merging WRITE setMerging NOTIFY revisionChanged)
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
+    Q_PROPERTY(Beats *beats READ beats CONSTANT)
+    Q_PROPERTY(News *news READ news CONSTANT)
     // The switches of games that don't choose their own, and which programs for them are there;
     // see Extras
     Q_PROPERTY(QVariantMap extras READ extras NOTIFY extrasChanged)
@@ -259,6 +267,8 @@ public:
     Q_INVOKABLE QString findGame(const QString &what) const;
     Collections *collections() { return &m_collections; }
     Compat *compat() { return &m_compat; }
+    Beats *beats() { return &m_beats; }
+    News *news() { return &m_news; }
     QVariantMap extras() const { return m_extras; }
     QVariantMap extraTools() const { return Extras::tools(); }
     // Sets one switch, for a game or (without an id) as the default. An undefined value goes
@@ -471,6 +481,8 @@ private:
     void followDisplay();
     Collections m_collections{ &m_db, &m_model, &m_online };
     Compat m_compat{ &m_db, &m_model, &m_online };
+    Beats m_beats{ &m_db, &m_model, &m_online };
+    News m_news{ &m_model, &m_online };
     GameMode m_gameMode;
     QVariantMap m_extras;
     qint64 m_launchersSeen = 0; // when their games were last looked for

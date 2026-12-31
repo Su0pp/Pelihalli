@@ -11,6 +11,7 @@ Dialog {
     property string source: ""
     property string played: ""
     property string installed: ""
+    property string length: ""
     property var known: []
     property bool allTags: false
     readonly property var rule: {
@@ -19,14 +20,17 @@ Dialog {
         if (source) r.source = source
         if (played) r.played = played
         if (installed) r.installed = installed === "yes"
+        if (length) r.length = length
         return r
     }
     readonly property bool ruled: Object.keys(rule).length > 0
     readonly property var playedOptions: [{ label: qsTr("Any"), value: "" }, { label: qsTr("Never"), value: "never" }, { label: qsTr("Under 2 hours"), value: "little" }, { label: qsTr("Played"), value: "yes" }]
+    readonly property var lengthOptions: [{ label: qsTr("Any"), value: "" }, { label: qsTr("Under 5 hours"), value: "short" }, { label: qsTr("5 to 20"), value: "medium" }, { label: qsTr("20 to 50"), value: "long" }, { label: qsTr("Over 50"), value: "huge" }]
     // What it could be called, when nothing is typed
     readonly property string suggestion: !auto ? "" : [
         played === "never" ? qsTr("Never played") : played === "little" ? qsTr("Barely played") : played === "yes" ? qsTr("Played") : "",
-        tags.slice(0, 3).join(", "), source ? Theme.sourceName(source) : "", installed === "yes" ? qsTr("Installed") : installed === "no" ? qsTr("Not installed") : ""].filter(t => t).join(" · ")
+        tags.slice(0, 3).join(", "), source ? Theme.sourceName(source) : "", installed === "yes" ? qsTr("Installed") : installed === "no" ? qsTr("Not installed") : "",
+        length === "short" ? qsTr("Under 5 hours") : length === "medium" ? qsTr("5 to 20 hours") : length === "long" ? qsTr("20 to 50 hours") : length === "huge" ? qsTr("Over 50 hours") : ""].filter(t => t).join(" · ")
     signal made(string id)
     width: 680
     title: collectionId === "" ? qsTr("New collection") : qsTr("Change the collection")
@@ -34,7 +38,7 @@ Dialog {
 
     function begin(gameId) {
         collectionId = ""; game = gameId ?? ""; auto = false; name.text = ""
-        tags = []; source = ""; played = ""; installed = ""; allTags = false
+        tags = []; source = ""; played = ""; installed = ""; length = ""; allTags = false
         known = collections.tags()
         open()
     }
@@ -43,7 +47,7 @@ Dialog {
         if (!c) return
         begin("")
         collectionId = id; auto = c.auto; name.text = c.name
-        tags = c.rule.tags ?? []; source = c.rule.source ?? ""; played = c.rule.played ?? ""
+        tags = c.rule.tags ?? []; source = c.rule.source ?? ""; played = c.rule.played ?? ""; length = c.rule.length ?? ""
         installed = c.rule.installed === undefined ? "" : c.rule.installed ? "yes" : "no"
     }
     function toggle(tag) { tags = tags.includes(tag) ? tags.filter(t => t !== tag) : tags.concat([tag]) }
@@ -106,6 +110,8 @@ Dialog {
             Segmented { options: root.playedOptions; current: root.played; onPicked: v => root.played = v }
             Label { topPadding: 6; text: qsTr("On this computer") }
             Segmented { options: [{ label: qsTr("Any"), value: "" }, { label: qsTr("Installed"), value: "yes" }, { label: qsTr("Not installed"), value: "no" }]; current: root.installed; onPicked: v => root.installed = v }
+            Label { visible: Library.beats.any || root.length !== ""; topPadding: 6; text: qsTr("How long it takes") }
+            Segmented { visible: Library.beats.any || root.length !== ""; options: root.lengthOptions; current: root.length; onPicked: v => root.length = v }
         }
     }
     Item {

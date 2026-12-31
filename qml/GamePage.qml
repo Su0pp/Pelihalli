@@ -38,9 +38,10 @@ Rectangle {
     signal openSaves(string id)
     signal achievements(string id)
     signal reports(string id)
+    signal news(string id, string key)
     signal screenshots(var list, int index)
 
-    function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
+    function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id); Library.beats.open(id); Library.news.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
     function toggleFavorite() { Library.setFavorite(gameId, !game.favorite) }
     function close() { const id = gameId; gameId = ""; closed(id) }
     // Which game it is on Steam may only be known now
@@ -251,7 +252,7 @@ Rectangle {
                     text: modelData.label || Theme.sourceName(modelData.source)
                     note: modelData.installed && !page.game.versions ? qsTr("installed") : ""
                     checked: modelData.id === page.gameId
-                    onClicked: if (!checked) { const id = modelData.id; playButton.forceActiveFocus(Qt.TabFocusReason); Library.prefer(page.gameId, id); page.gameId = id; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id) }
+                    onClicked: if (!checked) { const id = modelData.id; playButton.forceActiveFocus(Qt.TabFocusReason); Library.prefer(page.gameId, id); page.gameId = id; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id); Library.beats.open(id); Library.news.open(id) }
                 }
             }
         }
@@ -263,6 +264,8 @@ Rectangle {
         }
         AchievementsCard { visible: page.awards.total > 0; width: Math.min(parent.width, 900); awards: page.awards; onOpened: page.achievements(page.gameId) }
         ReportCard { width: Math.min(parent.width, 900); height: implicitHeight; gameId: page.gameId; onOpened: page.reports(page.gameId) }
+        BeatCard { width: Math.min(parent.width, 900); height: implicitHeight; gameId: page.gameId; played: page.game.playtime ?? 0 }
+        NewsCard { width: Math.min(parent.width, 900); height: implicitHeight; gameId: page.gameId; onOpened: key => page.news(page.gameId, key) }
         NoteBox { width: Math.min(parent.width, 900); height: implicitHeight; gameId: page.gameId; canOpen: true; limit: 340 }
         Text {
             width: Math.min(parent.width, 900)

@@ -95,6 +95,7 @@ QString Online::address(const QString &service, const QString &path)
         { u"cdn"_s, u"https://shared.steamstatic.com/store_item_assets/"_s }, { u"grid"_s, u"https://www.steamgriddb.com/api/v2"_s },
         { u"igdb"_s, u"https://api.igdb.com/v4"_s }, { u"twitch"_s, u"https://id.twitch.tv"_s },
         { u"saves"_s, u"https://raw.githubusercontent.com"_s },
+        { u"clan"_s, u"https://clan.akamai.steamstatic.com/images"_s }, // pictures in news
         { u"icons"_s, u"https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps"_s },
         { u"retro"_s, u"https://retroachievements.org"_s }, { u"badges"_s, u"https://media.retroachievements.org"_s },
         { u"boxes"_s, u"https://thumbnails.libretro.com"_s },
@@ -706,6 +707,7 @@ void Online::fillIn()
 {
     if (!enabled())
         return;
+    emit filling();
     fetchTags();
     QStringList apps, unknown;
     for (const Game &g : m_games->games()) {

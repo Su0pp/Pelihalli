@@ -124,7 +124,7 @@ Item {
     ContextMenu {
         id: sortMenu
         items: [{ header: qsTr("Sort by") }]
-            .concat([["recent", qsTr("Last played")], ["name", qsTr("Name")], ["playtime", qsTr("Most played")], ["added", qsTr("Newly added")]]
+            .concat([["recent", qsTr("Last played")], ["name", qsTr("Name")], ["playtime", qsTr("Most played")], ["added", qsTr("Newly added")]].concat(Library.beats.any ? [["length", qsTr("Shortest first")]] : [])
                     .map(o => ({ action: o[0], text: o[1], icon: Settings.order === o[0] ? Icons.check : "" })))
             .concat([{ separator: true }, { header: qsTr("Show") }])
             .concat([["", qsTr("Everything")]].concat(page.sources.filter(s => s !== "rom").map(s => [s, s === "own" ? qsTr("My own") : qsTr("From %1").arg(Theme.sourceName(s))]))

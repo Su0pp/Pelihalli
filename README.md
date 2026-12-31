@@ -135,6 +135,8 @@ controller, a keyboard or a mouse.
 - For games that aren't from Steam, the info comes from whichever knows most about the game: Steam's
   store, IGDB, or the store it was bought from
 - Minimum and recommended system requirements, next to what your computer has
+- How long a game takes to beat, next to how long you've played, with sorting and collections by it
+- News and patch notes from the makers of your games
 - Each game is looked up once and remembered. All of it can be turned off
 
 **Playing**
@@ -340,6 +342,29 @@ processor and graphics card, how busy both were, and the most memory in use, wit
 - **A graphics card that's switched off**, as in a laptop using its other one, isn't asked, since that would wake it up.
 - Sessions shorter than a minute have no report. The newest 50 of each game are kept, on this computer only.
 - *Session reports* in Settings, under *Playing and saves*, switches them off.
+
+### Time to beat
+
+A game's page shows how long the story takes, with extras, and with everything there is to do, next to your own playtime. The times
+come from players on [IGDB](https://www.igdb.com), so they need the [IGDB keys](#optional-keys), and some games have none.
+
+- With keys, the whole library is asked about in the background, a hundred games at a time. A game is asked about again after four
+  months, or after one if there was nothing.
+- *Shortest first*, under *Sort and filter*, puts games that nobody has timed last. Collections that fill themselves can go by the
+  length as well, for instance never played and under 5 hours. Both use the time with extras when there is one.
+- A game that's in Steam's or GOG's store is found by its number there, others only by the very same name.
+
+### News
+
+The *News* page has what the makers of your games post on Steam, newest first: for the 40 games played last out of those that are
+installed, favourites, or were played in the last 90 days. A game's own page shows its newest posts. In couch mode, *News* is in the
+menu behind the power button.
+
+- A blue dot marks what was posted since you last played the game. *Patch notes* shows only posts that list changes.
+- Games from other stores have news too, when Steam sells the same game and Pelihalli has found it there.
+- While reading with a controller, up and down scroll, and LT and RT go a page at a time. The menu button on the *News* page opens the game.
+- No key is needed. Posts are asked for when the page opens and at most every three hours, or with the button in the corner.
+  Videos aren't shown; *Open on Steam* has the whole post.
 
 ### Minecraft
 
@@ -838,7 +863,7 @@ All of them are free and are added in Settings.
 | --- | --- | --- |
 | Steam Web API | Listing games you own but haven't installed, and achievements of all of them | [steamcommunity.com/dev/apikey](https://steamcommunity.com/dev/apikey) |
 | SteamGridDB | Choosing artwork | [steamgriddb.com/profile/preferences/api](https://www.steamgriddb.com/profile/preferences/api) |
-| IGDB | More info for games that aren't from Steam | [dev.twitch.tv/console](https://dev.twitch.tv/console/apps/create): register an app with the type Confidential and `http://localhost` as the redirect address |
+| IGDB | More info for games that aren't from Steam, and how long games take | [dev.twitch.tv/console](https://dev.twitch.tv/console/apps/create): register an app with the type Confidential and `http://localhost` as the redirect address |
 | RetroAchievements | Achievements of emulated games | [retroachievements.org/settings](https://retroachievements.org/settings) |
 | GG.deals | Prices, lowest prices and bundles | [gg.deals/api](https://gg.deals/api/) |
 | mod.io | Mods from there | [mod.io/me/access](https://mod.io/me/access): the key, and the address shown with it, such as `https://u-12345.modapi.io/v1` |
@@ -875,6 +900,7 @@ All of them are free and are added in Settings.
 | `.pelihalli-files.json` in a game's folder | What was put there, for games from itch.io and Humble Bundle |
 | `~/.cache/pelihalli/sounds/` | The sounds for achievements |
 | `~/.cache/pelihalli/clips/` | Pictures of recordings |
+| `~/.cache/pelihalli/news/` | The last posts about each game |
 | `~/.cache/pelihalli/covers/` | Names of the covers RetroArch has for each console |
 | `~/.cache/pelihalli/save-places.tsv` | Where games keep their saves |
 | `~/.cache/pelihalli/installers/` | Installers of the EA app, Ubisoft Connect and Battle.net |
@@ -935,6 +961,10 @@ sends the names of your other games to Steam's store. With keys added, it asks S
 the same way. Games for consoles aren't looked up on Steam; their covers come from thumbnails.libretro.com
 when there's no SteamGridDB key. Steam's store is also asked which of your Steam entries are soundtracks. The Proton page asks GitHub (and dawn.wine if GitHub fails) for versions.
 
+With IGDB's keys, IGDB is asked how long the games in your library take, by their numbers in Steam or GOG or by their names. Steam is asked
+for news, by number, about a game when its page opens, and about the games you play when the *News* page does. Pictures in the posts
+come from Steam or from where the post's author put them.
+
 The list of save folders is downloaded whole from GitHub every two weeks, so it doesn't tell which games you
 have.
 
@@ -979,6 +1009,8 @@ src/          C++
   appinfo     what each Steam app is, from Steam's binary app list
   proton      Proton versions: finding, downloading, removing
   online      info and artwork: Steam's store, SteamGridDB, IGDB
+  beats       how long games take, from IGDB
+  news        posts by games' makers, from Steam
   stores      Epic Games and GOG, through Legendary and gogdl
   layer       windows on top of a game in full screen
   hotkey      the overlay's key, set in Hyprland while a game has the focus

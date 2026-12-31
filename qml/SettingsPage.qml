@@ -271,7 +271,7 @@ Item {
             }
             SettingRow {
                 title: "IGDB"
-                description: qsTr("Info for games Steam doesn't sell. Free; register an app with Twitch, with the type Confidential and http://localhost as the address.")
+                description: qsTr("Info for games Steam doesn't sell, and how long games take. Free; register an app with Twitch, with the type Confidential and http://localhost as the address.")
                 Row {
                     Button { visible: !Library.online.hasIgdbKeys; icon: Icons.open; text: qsTr("Get keys"); onClicked: Qt.openUrlExternally("https://dev.twitch.tv/console/apps/create") }
                     Button { visible: Library.online.hasIgdbKeys; kind: "text"; text: qsTr("Remove keys"); onClicked: Library.online.setIgdbKeys("", "") }

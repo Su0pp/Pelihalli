@@ -10,6 +10,7 @@ Item {
     property real sourceHeight: 0 // as well, for one that has to fill a square however wide it is
     property real radius: Theme.radiusLarge
     readonly property bool ready: image.status === Image.Ready
+    signal failed()
 
     Rectangle {
         anchors.fill: parent
@@ -20,6 +21,7 @@ Item {
     }
     Image {
         id: image
+        onStatusChanged: if (status === Image.Error) root.failed()
         anchors.fill: parent
         asynchronous: true
         fillMode: Image.PreserveAspectCrop

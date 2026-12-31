@@ -10,6 +10,7 @@ FocusScope {
     signal menu(string id, Item item, real x, real y)
     signal achievements(string id)
     signal reports(string id)
+    signal news(string id, string key)
     signal screenshots(var list, int index)
     signal discard(string id)
     signal settingsMade(var page)
@@ -372,7 +373,7 @@ FocusScope {
             }
             // Where it was, on pages that know
             function settle() {
-                if (!(page === "collections" ? list.focusCurrent() : ["collection", "captures", "deals"].includes(page) && list.refocus()) && !Nav.first(list)) forceActiveFocus()
+                if (!(page === "collections" ? list.focusCurrent() : ["collection", "captures", "deals", "news"].includes(page) && list.refocus()) && !Nav.first(list)) forceActiveFocus()
             }
             function close() {
                 if (page === "collection") { show("collections"); return }
@@ -392,7 +393,7 @@ FocusScope {
                 id: loader
                 readonly property real edge: ["settings", "proton", "storage", "year"].includes(sheet.page) ? Math.max(couch.side, (sheet.width - 1100) / 2) : couch.side // these are a column
                 anchors { fill: parent; leftMargin: edge - 6; rightMargin: edge - Theme.edge }
-                sourceComponent: ({ collections: collectionsPage, collection: collectionPage, downloads: downloadsPage, proton: protonPage, settings: settingsPage, storage: storagePage, captures: capturesPage, deals: dealsPage, year: yearPage })[sheet.page] ?? null
+                sourceComponent: ({ collections: collectionsPage, collection: collectionPage, downloads: downloadsPage, proton: protonPage, settings: settingsPage, storage: storagePage, captures: capturesPage, deals: dealsPage, news: newsPage, year: yearPage })[sheet.page] ?? null
             }
             Component {
                 id: collectionsPage
@@ -416,6 +417,7 @@ FocusScope {
                 }
             }
             Component { id: dealsPage; DealsPage { Component.onCompleted: couch.dealsMade(this) } }
+            Component { id: newsPage; NewsPage { onOpenPost: (id, key) => couch.news(id, key); onOpenGame: id => couch.open(id) } }
             Component { id: capturesPage; CapturesPage { onShow: (list, i) => couch.screenshots(list, i); onShotMenu: (shot, item) => couch.shotMenu(shot, item) } }
             Component { id: storagePage; StoragePage { Component.onCompleted: couch.storageMade(this) } }
             Component { id: yearPage; YearPage { backButton: false; onOpenGame: id => couch.open(id); onPicture: data => couch.picture(data) } }
@@ -439,8 +441,8 @@ FocusScope {
             readonly property var saves: shown ? Library.saves.state(gameId, Library.saves.revision) : ({})
             readonly property string state_: game.state ?? ""
             readonly property bool steam: game.source === "steam"
-            function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
-            function choose(id) { Library.prefer(gameId, id); gameId = id; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id) }
+            function show(id) { gameId = id; scroller.contentY = 0; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id); Library.beats.open(id); Library.news.open(id); playButton.forceActiveFocus(Qt.TabFocusReason) }
+            function choose(id) { Library.prefer(gameId, id); gameId = id; Library.online.open(id); Library.compat.open(id); Library.achievements.open(id); Library.beats.open(id); Library.news.open(id) }
             function close() { gameId = ""; if (sheet.shown) sheet.settle(); else shelfList.forceActiveFocus() }
             readonly property real scrolled: scroller.contentY
             onGameChanged: if (shown && game.id === undefined) close()
@@ -596,6 +598,8 @@ FocusScope {
                     }
                     AchievementsCard { visible: details.awards.total > 0; width: Math.min(parent.width, 900); awards: details.awards; onOpened: couch.achievements(details.gameId) }
                     ReportCard { width: Math.min(parent.width, 900); height: implicitHeight; gameId: details.gameId; onOpened: couch.reports(details.gameId) }
+                    BeatCard { width: Math.min(parent.width, 900); height: implicitHeight; gameId: details.gameId; played: details.game.playtime ?? 0 }
+                    NewsCard { width: Math.min(parent.width, 900); height: implicitHeight; gameId: details.gameId; onOpened: key => couch.news(details.gameId, key) }
                     NoteBox { width: Math.min(parent.width, 900); height: implicitHeight; gameId: details.gameId; limit: 340; textSize: Theme.textTitle }
                     Grid {
                         columns: 2
@@ -657,7 +661,7 @@ FocusScope {
     ContextMenu {
         id: sortMenu
         width: 280
-        items: [{ header: qsTr("Sort by") }].concat([["", qsTr("Automatic")], ["recent", qsTr("Last played")], ["name", qsTr("Name")], ["playtime", qsTr("Most played")], ["added", qsTr("Newly added")]]
+        items: [{ header: qsTr("Sort by") }].concat([["", qsTr("Automatic")], ["recent", qsTr("Last played")], ["name", qsTr("Name")], ["playtime", qsTr("Most played")], ["added", qsTr("Newly added")]].concat(Library.beats.any ? [["length", qsTr("Shortest first")]] : [])
             .map(o => ({ action: "by:" + o[0], text: o[1], icon: Settings.couchOrder === o[0] ? Icons.check : "" })))
             .concat([{ separator: true }, { header: qsTr("Show") }],
                     [["", qsTr("Everything")]].concat(couch.sources.map(s => [s, s === "own" ? qsTr("My own") : qsTr("From %1").arg(Theme.sourceName(s))]))

@@ -27,6 +27,7 @@ Window {
         { icon: Icons.collections, label: qsTr("Collections"), page: 3 },
         { icon: Icons.pictures, label: qsTr("Screenshots"), page: 9 },
         { icon: Icons.deals, label: qsTr("Deals"), page: 10 },
+        { icon: Icons.news, label: qsTr("News"), page: 11 },
         { icon: Icons.downloads, label: qsTr("Downloads"), page: 4 },
         { icon: Icons.chart, label: qsTr("Stats"), page: 5 },
         { icon: Icons.proton, label: qsTr("Proton"), page: 6 },
@@ -35,7 +36,7 @@ Window {
     ]
     readonly property bool gameShown: gamePage.item?.shown ?? false
     // The page that's open, when it isn't the library
-    function other() { return (page === 3 ? collections : page === 4 ? downloads : page === 5 ? (reviewing ? review : stats) : page === 6 ? proton : page === 7 ? storage : page === 9 ? captures : page === 10 ? deals : settings).get() }
+    function other() { return (page === 3 ? collections : page === 4 ? downloads : page === 5 ? (reviewing ? review : stats) : page === 6 ? proton : page === 7 ? storage : page === 9 ? captures : page === 10 ? deals : page === 11 ? news : settings).get() }
     property int page: 0
     property bool reviewing: false // the year in review, on the stats' page
     property bool settled: false
@@ -50,7 +51,7 @@ Window {
         reviewing = false
         page = i
         if (inLibrary) library.focusGrid()
-        else { other().reset(); if (!(page === 3 && collections.get().focusCurrent() || page === 9 && captures.get().refocus() || page === 10 && deals.get().refocus()) && !Nav.first(other())) rail.focusCurrent() }
+        else { other().reset(); if (!(page === 3 && collections.get().focusCurrent() || page === 9 && captures.get().refocus() || page === 10 && deals.get().refocus() || page === 11 && news.get().refocus()) && !Nav.first(other())) rail.focusCurrent() }
     }
     function openReview(on) { reviewing = on; other().reset(); if (!Nav.first(other())) rail.focusCurrent() }
     function openShot(shot, item) { shotMenu.shot = shot; shotMenu.openAt(item, Math.max(0, item.width - shotMenu.width - 8), Math.min(item.height, 48)) }
@@ -538,6 +539,16 @@ Window {
                 }
             }
             Later {
+                id: news
+                into: pages
+                NewsPage {
+                    anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
+                    visible: win.page === 11
+                    onOpenPost: (id, key) => newsDialog.get().show(id, key)
+                    onOpenGame: id => { win.page = 0; gamePage.get().show(id) }
+                }
+            }
+            Later {
                 id: storage
                 into: pages
                 StoragePage {
@@ -569,6 +580,7 @@ Window {
                 onMatch: id => matchDialog.get().ask(id)
                 onAchievements: id => achievementsDialog.get().show(id)
             onReports: id => reportsDialog.get().show(id)
+                onNews: (id, key) => newsDialog.get().show(id, key)
                 onScreenshots: (list, i) => viewer.get().show(list, i)
                 onMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
                 onStatusMenu: (id, item, x, y) => win.openStatus(id, item, x, y)
@@ -625,6 +637,7 @@ Window {
             onMenu: (id, item, x, y) => win.openMenu(id, item, x, y)
             onAchievements: id => achievementsDialog.get().show(id)
             onReports: id => reportsDialog.get().show(id)
+                onNews: (id, key) => newsDialog.get().show(id, key)
             onScreenshots: (list, i) => viewer.get().show(list, i)
             onDiscard: id => win.askUninstall(id)
             onSettingsMade: page => { page.picker = files; win.connectSettings(page) }
@@ -710,12 +723,12 @@ Window {
     ContextMenu {
         id: powerMenu
         width: 260
-        items: [{ text: qsTr("Settings"), icon: Icons.cog, action: "settings" }, { text: qsTr("Proton versions"), icon: Icons.proton, action: "proton" }, { text: qsTr("Storage"), icon: Icons.storage, action: "storage" }, { text: qsTr("Screenshots"), icon: Icons.pictures, action: "captures" }, { text: qsTr("Deals"), icon: Icons.deals, action: "deals" }, { text: qsTr("Year in review"), icon: Icons.yearReview, action: "year" }, { separator: true }, { text: qsTr("Leave couch mode"), icon: Icons.fullscreenExit, action: "leave" }, { text: qsTr("Exit Pelihalli"), icon: Icons.exit, action: "exit" }]
+        items: [{ text: qsTr("Settings"), icon: Icons.cog, action: "settings" }, { text: qsTr("Proton versions"), icon: Icons.proton, action: "proton" }, { text: qsTr("Storage"), icon: Icons.storage, action: "storage" }, { text: qsTr("Screenshots"), icon: Icons.pictures, action: "captures" }, { text: qsTr("Deals"), icon: Icons.deals, action: "deals" }, { text: qsTr("News"), icon: Icons.news, action: "news" }, { text: qsTr("Year in review"), icon: Icons.yearReview, action: "year" }, { separator: true }, { text: qsTr("Leave couch mode"), icon: Icons.fullscreenExit, action: "leave" }, { text: qsTr("Exit Pelihalli"), icon: Icons.exit, action: "exit" }]
             .concat(power.can.length ? [{ separator: true }] : [],
                     [["Suspend", qsTr("Sleep"), Icons.powerSleep], ["Reboot", qsTr("Restart the computer"), Icons.restart], ["PowerOff", qsTr("Shut down"), Icons.power]]
                         .filter(p => power.can.includes(p[0])).map(p => ({ text: p[1], icon: p[2], action: p[0] })))
         onTriggered: action => {
-            if (["settings", "proton", "storage", "captures", "deals", "year"].includes(action)) couchLoader.item.openPage(action)
+            if (["settings", "proton", "storage", "captures", "deals", "news", "year"].includes(action)) couchLoader.item.openPage(action)
             else if (action === "leave") win.couch = false
             else if (action === "exit") Qt.exit(0)
             else if (action === "Suspend") power.ask(action)
@@ -939,6 +952,7 @@ Window {
     Later { id: matchDialog; into: win; MatchDialog {} }
     Later { id: achievementsDialog; into: win; AchievementsDialog {} }
     Later { id: reportsDialog; into: win; ReportsDialog {} }
+    Later { id: newsDialog; into: win; NewsDialog {} }
     Later { id: viewer; into: win; ScreenshotViewer { onMenu: (shot, item) => win.openShot(shot, item) } }
     ContextMenu {
         id: shotMenu

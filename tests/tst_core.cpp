@@ -158,6 +158,9 @@ class TestCore : public QObject
     static const Game *game(Library &l, const QString &id) { return l.games()->find(id); }
 
 private slots:
+    void timesToBeat();
+    void newsPosts();
+    void newsMarkup();
     void initTestCase()
     {
         const QString home = m_home.path();
@@ -4947,6 +4950,114 @@ void TestCore::keepsVolume()
         QVERIFY(!log().contains("volume 9"_L1));
     }
     qputenv("PATH", path);
+}
+
+void TestCore::timesToBeat()
+{
+    const auto t = Beats::parse(R"([{"id":1,"game_id":7,"hastily":18000,"normally":36000,"completely":90000,"count":12},
+        {"id":2,"game_id":8,"completely":3600,"count":1},{"id":3,"game_id":7,"hastily":1,"count":2},{"id":4,"hastily":5}])");
+    QCOMPARE(t.size(), 2);
+    QCOMPARE(t.value(7).story, 18000); // the entry more players stand behind
+    QCOMPARE(t.value(7).typical(), 36000);
+    QCOMPARE(t.value(8).typical(), 3600);
+    QVERIFY(Beats::parse("{").isEmpty());
+    QCOMPARE(Beats::length(0), QString());
+    QCOMPARE(Beats::length(4 * 3600), u"short"_s);
+    QCOMPARE(Beats::length(5 * 3600), u"medium"_s);
+    QCOMPARE(Beats::length(20 * 3600), u"long"_s);
+    QCOMPARE(Beats::length(50 * 3600), u"huge"_s);
+
+    QTemporaryDir dir;
+    Database db;
+    QVERIFY(db.open(dir.filePath(u"b.db"_s)));
+    {
+        QSqlDatabase raw = QSqlDatabase::addDatabase(u"QSQLITE"_s, u"look"_s);
+        raw.setDatabaseName(dir.filePath(u"b.db"_s));
+        QVERIFY(raw.open());
+        QSqlQuery q(raw);
+        QVERIFY(q.exec(u"PRAGMA user_version"_s) && q.next());
+        QCOMPARE(q.value(0).toInt(), Database::newest); // backups go by it
+    }
+    QSqlDatabase::removeDatabase(u"look"_s);
+    GameModel model;
+    const auto add = [&](const QString &id, const QString &source, const QString &name) {
+        Game g;
+        g.id = id;
+        g.source = source;
+        g.sourceId = id.section(u':', 1);
+        g.name = name;
+        g.installed = true;
+        db.save(g);
+        model.put(g);
+    };
+    add(u"steam:1"_s, u"steam"_s, u"Long One"_s);
+    add(u"steam:2"_s, u"steam"_s, u"Short One"_s);
+    add(u"steam:3"_s, u"steam"_s, u"A Mystery"_s);
+    add(u"gog:9"_s, u"gog"_s, u"Short One"_s);
+    QVERIFY(db.saveBeats({ { u"steam:1"_s, 90000, 100000, 0, 5, 1 }, { u"steam:2"_s, 7200, 0, 0, 3, 1 }, { u"steam:3"_s, 0, 0, 0, 0, 1 } }));
+    Online online(&db, &model);
+    Beats beats(&db, &model, &online);
+    beats.load();
+    QVERIFY(beats.any());
+    QCOMPARE(beats.of(u"steam:1"_s).value(u"extras"_s).toInt(), 100000);
+    QVERIFY(!beats.of(u"steam:1"_s).contains(u"all"_s));
+    QVERIFY(beats.of(u"steam:3"_s).isEmpty());
+    QCOMPARE(beats.of(u"gog:9"_s).value(u"story"_s).toInt(), 7200); // by the copy from Steam
+    GameFilter filter;
+    filter.setSourceModel(&model);
+    filter.setOrder(u"length"_s);
+    QCOMPARE(filter.idAt(filter.count() - 1), u"steam:3"_s); // nobody knows, so it comes last
+    QCOMPARE(filter.idAt(filter.count() - 2), u"steam:1"_s);
+    Collections c(&db, &model, &online);
+    c.load();
+    QCOMPARE(c.countFor({ { u"length"_s, u"short"_s } }), 1);
+    QCOMPARE(c.countFor({ { u"length"_s, u"long"_s } }), 1);
+    QCOMPARE(c.countFor({ { u"length"_s, u"huge"_s } }), 0);
+    db.removeInfo(u"steam:2"_s);
+    QCOMPARE(db.beats().size(), 2);
+}
+
+void TestCore::newsPosts()
+{
+    const auto posts = News::parse(R"j({"appnews":{"appid":1,"newsitems":[
+        {"gid":"1","title":"An old  one","url":"javascript:alert(1)","contents":"x","date":100},
+        {"gid":"2","title":"Version 2","url":"https://a.b/c","contents":"y","date":300,"tags":["patchnotes"]},
+        {"gid":"3","title":"Hotfix 1.2","url":"","contents":"z","date":200},{"gid":"","title":"none"},{"gid":"5"}]}})j");
+    QCOMPARE(posts.size(), 3);
+    QCOMPARE(posts.at(0).key, u"2"_s);
+    QVERIFY(posts.at(0).patch && posts.at(1).patch && !posts.at(2).patch);
+    QCOMPARE(posts.at(2).title, u"An old one"_s);
+    QVERIFY(posts.at(2).url.isEmpty()); // only web addresses are opened
+    QVERIFY(News::parse("[]").isEmpty());
+}
+
+void TestCore::newsMarkup()
+{
+    const auto html = [](const QString &text) {
+        QString all;
+        for (const QVariant &v : News::blocks(text))
+            all += v.toMap().contains(u"image"_s) ? "{"_L1 + v.toMap().value(u"image"_s).toString() + "}"_L1 : v.toMap().value(u"html"_s).toString();
+        return all;
+    };
+    QCOMPARE(html(u"[b]Bold[/b] & <i>"_s), u"<b>Bold</b> &amp; &lt;i&gt;"_s);
+    QCOMPARE(html(u"[list]\n[*]One\n[*]Two[b]x[/b]\n[/list]"_s), u"<ul><li>One</li><li>Two<b>x</b></li></ul>"_s);
+    QCOMPARE(html(u"\n[p]One[/p]\n\n[h2]Two[/h2]\n\nThree\nFour\n"_s), u"<p>One</p><h3>Two</h3>Three<br>Four"_s);
+    QCOMPARE(html(u"[list][*]A[list][*]B[/list][*]C[/list]"_s), u"<ul><li>A<ul><li>B</li></ul></li><li>C</li></ul>"_s);
+    QCOMPARE(html(u"[list][*]A[/*][*]B[/*][/list]"_s), u"<ul><li>A</li><li>B</li></ul>"_s);
+    QCOMPARE(html(u"[url=https://a.b/?x=1&y=2]go[/url]"_s), u"<a href=\"https://a.b/?x=1&amp;y=2\">go</a>"_s);
+    QCOMPARE(html(u"[url=\"https://a.b/\" style=\"button\"]go[/url]"_s), u"<a href=\"https://a.b/\">go</a>"_s);
+    QCOMPARE(html(u"[url]https://a.b[/url]"_s), u"<a href=\"https://a.b\">https://a.b</a>"_s);
+    QCOMPARE(html(u"[url=file:///etc/passwd]go[/url]"_s), u"<span>go</span>"_s);
+    QCOMPARE(html(u"[b]a[img]{STEAM_CLAN_IMAGE}/1/b.png[/img]c[/b]"_s), "<b>a</b>{"_L1 + Online::address(u"clan"_s, u"/1/b.png"_s) + "}<b>c</b>"_L1);
+    QCOMPARE(html(u"[img src=\"{STEAM_CLAN_IMAGE}/1/b.png\"][/img]"_s), "{"_L1 + Online::address(u"clan"_s, u"/1/b.png"_s) + "}"_L1);
+    QCOMPARE(html(u"[img]file:///home/x.png[/img]"_s), QString());
+    QCOMPARE(html(u"[previewyoutube=dQw4w9WgXcQ;full][/previewyoutube]"_s), u"<a href=\"https://www.youtube.com/watch?v=dQw4w9WgXcQ\">YouTube</a>"_s);
+    QCOMPARE(html(u"[Linux] works, [unknown thing] and [b]left open"_s), u"[Linux] works, [unknown thing] and <b>left open</b>"_s);
+    QCOMPARE(html(u"[/b][/list]odd[*"_s), u"odd[*"_s);
+    QCOMPARE(html(u"<p>Old <b>post</b></p><script>x</script>"_s), u"Old post<br>x"_s);
+    QCOMPARE(News::plain(u"[img]a[/img][h2]Head[/h2][p]The first [b]words[/b] of a longer post[/p]"_s, 180), u"The first words of a longer post"_s);
+    QCOMPARE(News::plain(u"[list][*]First thing here[*]Sec[b]ond[/b] thing[/list]"_s, 180), u"First thing here Second thing"_s);
+    QCOMPARE(News::plain(u"one two three four five six"_s, 14), u"one two three…"_s);
 }
 #endif
 

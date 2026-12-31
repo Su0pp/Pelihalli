@@ -186,6 +186,26 @@ QString GameModel::lead(const QString &id) const
     return best->id;
 }
 
+qint64 GameModel::beat(const QString &id) const
+{
+    if (const qint64 own = m_beats.value(id))
+        return own;
+    if (const QStringList *all = group(id))
+        for (const QString &copy : *all)
+            if (const qint64 its = m_beats.value(copy))
+                return its;
+    return 0;
+}
+
+void GameModel::setBeats(const QHash<QString, qint64> &beats)
+{
+    if (m_beats == beats)
+        return;
+    m_beats = beats;
+    if (!m_games.isEmpty())
+        emit dataChanged(index(0), index(int(m_games.size()) - 1)); // sorted anew
+}
+
 QString GameModel::status(const QString &id) const
 {
     const Game *g = find(id);
@@ -423,6 +443,10 @@ bool GameFilter::lessThan(const QModelIndex &a, const QModelIndex &b) const
 {
     const auto *model = static_cast<const GameModel *>(sourceModel());
     const Game &x = model->games().at(a.row()), &y = model->games().at(b.row());
+    if (m_order == "length"_L1) { // the shortest first, and those nobody timed last
+        if (const qint64 p = model->beat(x.id), q = model->beat(y.id); p != q)
+            return p && (!q || p < q);
+    }
     const int role = m_order == "recent"_L1 ? GameModel::LastPlayedRole
                    : m_order == "playtime"_L1 ? GameModel::PlaytimeRole
                    : m_order == "added"_L1 ? GameModel::AddedRole : 0;
@@ -511,6 +535,11 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     m_online.load();
     m_collections.load();
     m_compat.load();
+    m_beats.load();
+    connect(&m_beats, &Beats::changed, this, [this] {
+        ++m_revision; // collections may go by it
+        emit revisionChanged();
+    });
     m_extras = Extras::parse(QSettings().value(u"extras"_s).toByteArray());
     m_steamKey = Secrets::read(steamKeyName);
     connect(&m_online, &Online::message, this, &Library::message);
@@ -2708,6 +2737,7 @@ void Library::removeOwn(const QString &id)
     m_db.remove(id);
     m_model.remove(id);
     m_online.forget(id);
+    m_beats.forget(id);
     ++m_revision;
     emit revisionChanged();
 }
