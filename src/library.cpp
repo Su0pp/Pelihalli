@@ -4,6 +4,7 @@
 #include "calibration.h"
 #include "chime.h"
 #include "secrets.h"
+#include "host.h"
 
 #include <QClipboard>
 #include <QCollator>
@@ -1941,8 +1942,8 @@ bool Library::run(const Game &g, const QStringList &command, const QString &work
     // The launchers are left alone: the switches are for games
     const Extras::Wrap extras = g.isLauncher() ? Extras::Wrap()
         : Extras::wrap(switches, Extras::tools(), screen, isWindowsGame(g) || flatpak);
-    const QStringList cmd = extras.before + command;
     QProcessEnvironment env = environment;
+    const QStringList cmd = extras.before + Host::fit(command, env);
     for (const auto &[key, value] : extras.env)
         env.insert(key, value);
     QDir(detailFolder(id)).removeRecursively();

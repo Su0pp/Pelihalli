@@ -1,6 +1,7 @@
 #include "specs.h"
 
 #include "performance.h"
+#include "host.h"
 
 #include <QDir>
 #include <QFile>
@@ -108,8 +109,8 @@ double gigabytes(const QString &text)
 // What a graphics card is called, from the list of all of them that every distribution has
 QString cardName(const QString &root, const QByteArray &vendor, const QByteArray &device)
 {
-    for (const char *path : { "/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids" }) {
-        QFile f(root + QLatin1String(path));
+    for (const QString &path : { root + "/usr/share/hwdata/pci.ids"_L1, root + "/usr/share/misc/pci.ids"_L1, root + "/usr/share/pci.ids"_L1, Host::named("PELIHALLI_PCI_IDS") }) {
+        QFile f(path);
         if (!f.open(QIODevice::ReadOnly))
             continue;
         bool there = false;

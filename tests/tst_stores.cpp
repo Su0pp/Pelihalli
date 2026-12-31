@@ -1161,7 +1161,7 @@ private slots:
 
         // EA's installer leaves its program in a folder named after the version. Told to start a game, it
         // stays open and the game runs beside it, under its Windows name.
-        write(home("/bin/umu-run"), R"(#!/bin/bash
+        write(home("/bin/umu-run"), "#!" + QStandardPaths::findExecutable(u"bash"_s).toUtf8() + R"(
 echo "$PROTON_VERB|$PROTONPATH|$WINEPREFIX|$*" >> "$HOME/umu.log"
 case "$*" in
 *EAappInstaller.exe*) d="$WINEPREFIX/drive_c/Program Files/Electronic Arts/EA Desktop/13.5/EA Desktop"; mkdir -p "$d"; touch "$d/EALauncher.exe"; exit;;

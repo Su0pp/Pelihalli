@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.34.0 LANGUAGES CXX)
+project(pelihalli VERSION 0.35.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,6 +30,7 @@ set(core_sources
     src/beats.h src/beats.cpp
     src/pace.h src/pace.cpp
     src/relay.h src/relay.cpp
+    src/host.h src/host.cpp
     src/news.h src/news.cpp
     src/galaxy.h src/galaxy.cpp
     src/chime.h src/chime.cpp

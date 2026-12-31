@@ -34,6 +34,8 @@ struct Nvidia
     Nvidia()
     {
         void *lib = ::dlopen("libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (!lib) // where NixOS has the driver's libraries
+            lib = ::dlopen("/run/opengl-driver/lib/libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
         if (!lib)
             return;
         const auto init = reinterpret_cast<int (*)()>(::dlsym(lib, "nvmlInit_v2"));

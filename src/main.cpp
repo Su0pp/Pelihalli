@@ -1,3 +1,6 @@
+
+#include "host.h"
+
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QIcon>
@@ -84,7 +87,7 @@ int main(int argc, char *argv[])
     // Closing the window may leave it in the tray; Main.qml decides
     app.setQuitOnLastWindowClosed(false);
     // After a backup was put back, once everything here is gone
-    struct Again { ~Again() { if (Archive::again) { Instance::leave(); QProcess::startDetached(QCoreApplication::applicationFilePath(), {}); } } } startAgain;
+    struct Again { ~Again() { if (Archive::again) { Instance::leave(); QProcess::startDetached(Host::file(), {}); } } } startAgain;
     Instance instance;
     const QString game = args.value(u"play"_s);
     if (!instance.begin(game, args.isSet(u"couch"_s)))
@@ -104,6 +107,7 @@ int main(int argc, char *argv[])
     engine.load(QUrl(u"qrc:/Pelihalli/qml/Main.qml"_s));
     if (engine.rootObjects().isEmpty())
         return 1;
+    Host::tidy();
     TimedApplication::mark("loaded");
     // In the tray, or out of the way of a game, its pictures don't take the graphics card's memory.
     // They're still here, so they only have to be handed over again.

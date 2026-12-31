@@ -222,6 +222,53 @@ This installs the program, its desktop entry and its icon under `/usr/local` (ch
 `-DCMAKE_INSTALL_PREFIX=/usr` when configuring). To uninstall, remove the files listed in
 `build/install_manifest.txt`.
 
+### NixOS
+
+Add Pelihalli to your system's flake. The address is that of the archive, since Nix can't read this repository's SHA-256 git
+history, so `github:Su0pp/Pelihalli` doesn't work:
+
+```nix
+{
+  inputs.pelihalli.url = "https://github.com/Su0pp/Pelihalli/archive/refs/heads/main.tar.gz";
+
+  # in your system's modules, with specialArgs = { inherit inputs; }:
+  imports = [ inputs.pelihalli.nixosModules.default ];
+  programs.pelihalli.enable = true;
+  programs.pelihalli.recording = true; # optional: GPU Screen Recorder
+
+  # as you like:
+  programs.steam.enable = true;
+  programs.gamemode.enable = true;
+  programs.gamescope.enable = true;
+}
+```
+
+`nix flake update pelihalli` brings a newer one. Run it too if Nix says the hash of the archive doesn't match, which happens after
+the repository has changed. To try it without installing:
+
+```sh
+nix run https://github.com/Su0pp/Pelihalli/archive/refs/heads/main.tar.gz
+```
+
+In a folder you cloned, use `nix build path:.` and `nix develop path:.`.
+
+What's different there:
+
+- Legendary, gogdl and Comet come from nixpkgs with the package instead of being downloaded, and so do `umu-launcher`, MangoHud
+  and the other programs in the table above. What your system has goes first.
+- Linux games from the stores, your own programs and AppImages are made for other distributions, so they're started in an
+  environment that has the usual folders and libraries, 32-bit ones included. `nix-ld` isn't needed. If a game lacks a library:
+
+  ```nix
+  programs.pelihalli.package = inputs.pelihalli.packages.x86_64-linux.default.override {
+    extraLibraries = pkgs: [ pkgs.libsodium ];
+  };
+  ```
+
+- Emulators are found as nixpkgs' packages, RetroArch with its cores included (`retroarch.withCores`), or as Flatpaks.
+- The module also turns on 32-bit graphics, access to controllers and `upower`, and gives Steam MangoHud and GameMode. Each can be turned off
+  again as any option of NixOS. Without the module, the package alone can go in `environment.systemPackages`.
+
 ## Usage
 
 `pelihalli --fullscreen` starts in full screen, and `pelihalli --couch` in couch mode.
@@ -1032,6 +1079,7 @@ src/          C++
   news        posts by games' makers, from Steam
   pace        when downloads may run and how fast
   relay       the proxy that keeps them at a speed limit
+  host        what's different on NixOS
   stores      Epic Games and GOG, through Legendary and gogdl
   layer       windows on top of a game in full screen
   hotkey      the overlay's key, set in Hyprland while a game has the focus

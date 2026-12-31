@@ -23,6 +23,7 @@
 #include "../src/appinfo.h"
 #include "../src/calibration.h"
 #include "../src/proton.h"
+#include "../src/host.h"
 #include "../src/pace.h"
 #include "../src/relay.h"
 #include "../src/vdf.h"
@@ -162,6 +163,7 @@ class TestCore : public QObject
     static const Game *game(Library &l, const QString &id) { return l.games()->find(id); }
 
 private slots:
+    void otherSystems();
     void downloadRules();
     void speedLimit();
     void timesToBeat();
@@ -1266,7 +1268,7 @@ last: 'wrapped
     {
         QFETCH(QString, options);
         QProcess p;
-        p.start(u"/bin/sh"_s, { u"-c"_s, Processes::shellCommand(options, { u"/usr/bin/printf"_s, u"%s|"_s, u"it's here"_s }) });
+        p.start(u"/bin/sh"_s, { u"-c"_s, Processes::shellCommand(options, { QStandardPaths::findExecutable(u"printf"_s), u"%s|"_s, u"it's here"_s }) });
         QVERIFY(p.waitForFinished());
         QTEST(QString::fromUtf8(p.readAllStandardOutput()), "output");
     }
@@ -5177,6 +5179,50 @@ void TestCore::speedLimit()
     relay.setUsed(false);
     relay.fit(net);
     QCOMPARE(net.proxy().type(), QNetworkProxy::DefaultProxy);
+}
+
+void TestCore::otherSystems()
+{
+    QTemporaryDir dir;
+    const QString store = dir.filePath(u"store/"_s), run = store + "run"_L1, own = store + "emulator"_L1, game = dir.filePath(u"game/start.sh"_s), image = dir.filePath(u"game/It.AppImage"_s);
+    QVERIFY(QDir().mkpath(store) && QDir().mkpath(dir.filePath(u"game"_s)) && QDir().mkpath(dir.filePath(u"bin"_s)));
+    for (const QString &f : { run, own, game, image })
+        QVERIFY(QFile::copy(QFileInfo(u"/bin/sh"_s).canonicalFilePath(), f));
+    const QString link = dir.filePath(u"bin/emulator"_s);
+    QVERIFY(QFile::link(own, link));
+    const auto fit = [&](const QStringList &command) { return Host::fit(command, run, store); };
+    QCOMPARE(fit({ game, u"-x"_s }), QStringList({ run, game, u"-x"_s }));
+    QCOMPARE(fit({ own, game }), QStringList({ own, game })); // made for this system, and so is what it opens
+    QCOMPARE(fit({ link }), QStringList{ link });
+    QCOMPARE(fit({ store + "nothing"_L1 }), QStringList{ store + "nothing"_L1 });
+    QCOMPARE(fit({ u"no-such-program"_s, game }), QStringList({ u"no-such-program"_s, game }));
+    QVERIFY(QFile::copy(own, store + "bash"_L1));
+    QCOMPARE(fit({ store + "bash"_L1, u"-e"_s, game }), QStringList({ run, store + "bash"_L1, u"-e"_s, game }));
+    QCOMPARE(fit({ store + "bash"_L1, u"-c"_s, u"true"_s }), QStringList({ store + "bash"_L1, u"-c"_s, u"true"_s }));
+    QCOMPARE(Host::fit(QStringList{ game }, QString(), store), QStringList{ game }); // everywhere else
+
+    QProcessEnvironment env;
+    QCOMPARE(Host::fit(QStringList{ image }, env), QStringList{ image });
+    QVERIFY(env.isEmpty());
+    qputenv("PELIHALLI_RUN", run.toUtf8());
+    QCOMPARE(Host::fit(QStringList{ image }, env), QStringList({ run, image }));
+    QCOMPARE(env.value(u"APPIMAGE_EXTRACT_AND_RUN"_s), u"1"_s);
+    qputenv("PELIHALLI_RUN", "/nothing/there");
+    QCOMPARE(Host::fit(QStringList{ image }, env), QStringList{ image });
+    qunsetenv("PELIHALLI_RUN");
+
+    QCOMPARE(Host::without(u"/nix/store/a/plugins:/run/current-system/sw/lib/qt-6/plugins::/nix/store/b"_s, u"/nix/store/"_s), u"/run/current-system/sw/lib/qt-6/plugins"_s);
+    // Shortcuts go on working after an update
+    QCOMPARE(Host::program(), QCoreApplication::applicationFilePath());
+    qputenv("PELIHALLI_PROGRAM", run.toUtf8());
+    QCOMPARE(Host::file(), run);
+    const QByteArray path = qgetenv("PATH");
+    QVERIFY(QFile::link(run, dir.filePath(u"bin/pelihalli"_s)));
+    qputenv("PATH", dir.filePath(u"bin"_s).toUtf8() + ':' + path);
+    QCOMPARE(Host::program(), u"pelihalli"_s);
+    qputenv("PATH", path);
+    qunsetenv("PELIHALLI_PROGRAM");
+    QCOMPARE(Trouble::look("NixOS cannot run dynamically linked executables intended for generic", {}).size(), 1);
 }
 #endif
 

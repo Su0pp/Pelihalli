@@ -1,4 +1,5 @@
 #include "hotkey.h"
+#include "host.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -35,7 +36,8 @@ static QStringList parts(const QString &keys)
 bool Hotkey::works() { return !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE") && !QStandardPaths::findExecutable(u"hyprctl"_s).isEmpty(); }
 bool Hotkey::niri() { return !qEnvironmentVariableIsEmpty("NIRI_SOCKET") && !QStandardPaths::findExecutable(u"niri"_s).isEmpty(); }
 QString Hotkey::file() { return QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + "/pelihalli/hotkey"_L1; }
-QString Hotkey::command() { return u'\'' + QCoreApplication::applicationFilePath().replace(u'\'', "'\\''"_L1) + "' --overlay"_L1; }
+// Hyprland may look for programs elsewhere than Pelihalli does, so it gets the whole path where that lasts
+QString Hotkey::command() { return u'\'' + QString(Host::named("PELIHALLI_PROGRAM").isEmpty() ? QCoreApplication::applicationFilePath() : Host::program()).replace(u'\'', "'\\''"_L1) + "' --overlay"_L1; }
 
 Hotkey::Hotkey(QObject *parent) : QObject(parent)
 {

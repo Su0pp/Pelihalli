@@ -106,6 +106,8 @@ QList<Proton::Build> Proton::findBuilds(const QString &steamRoot, const QString 
     look(home + "/.local/share/umu/compatibilitytools"_L1, false);
     look(u"/usr/share/steam/compatibilitytools.d"_s, false);
     look(u"/usr/local/share/steam/compatibilitytools.d"_s, false);
+    for (const QString &dir : qEnvironmentVariable("STEAM_EXTRA_COMPAT_TOOLS_PATHS").split(u':', Qt::SkipEmptyParts))
+        look(dir, false);
 
     const QCollator c = natural();
     std::stable_sort(out.begin(), out.end(), [&](const Build &a, const Build &b) { return c.compare(a.name, b.name) > 0; });

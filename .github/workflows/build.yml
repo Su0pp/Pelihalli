@@ -40,3 +40,32 @@ jobs:
           timeout 60 ./build/pelihalli 2>&1 | tee start.log
           test -s window.png
           ! grep -E "TypeError|ReferenceError|SyntaxError|is not a type|Unable to assign" start.log
+
+  nix:
+    name: Nix package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$PWD"
+          git clone --quiet --no-checkout --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || git fetch --quiet origin "$GITHUB_REF"
+          git checkout --quiet --detach "$GITHUB_SHA"
+      - name: Install Nix
+        run: curl -fsSL https://nixos.org/nix/install | sh -s -- --daemon --yes
+      # path: because Nix can't read SHA-256 git repositories
+      - name: Build and test
+        shell: bash
+        run: |
+          . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+          export NIX_CONFIG="experimental-features = nix-command flakes"
+          nix build -L "path:$PWD"
+          nix build -L --no-link "path:$PWD#checks.x86_64-linux.tests"
+      - name: Start it
+        shell: bash
+        run: |
+          export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PELIHALLI_KEYS="Down F16 F16 F16 wait:500 shot:window.png"
+          timeout 60 ./result/bin/pelihalli 2>&1 | tee start.log
+          test -s window.png
+          ! grep -E "TypeError|ReferenceError|SyntaxError|is not a type|Unable to assign" start.log

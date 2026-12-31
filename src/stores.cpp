@@ -1,6 +1,7 @@
 #include "stores.h"
 #include "library.h"
 #include "relay.h"
+#include "host.h"
 
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -346,6 +347,10 @@ void Stores::tool(const QString &store, const std::function<void(const QString &
     // PELIHALLI_TOOLS is a folder with stand-ins, for testing
     if (const QString test = qEnvironmentVariable("PELIHALLI_TOOLS"); !test.isEmpty()) {
         done(test + u'/' + name);
+        return;
+    }
+    if (const QString own = Host::named(store == "epic"_L1 ? "PELIHALLI_LEGENDARY" : "PELIHALLI_GOGDL"); !own.isEmpty()) {
+        done(own);
         return;
     }
     if (QStandardPaths::findExecutable(u"python3"_s).isEmpty()) {

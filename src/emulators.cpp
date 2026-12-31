@@ -1,6 +1,7 @@
 #include "emulators.h"
 #include "importer.h"
 #include "online.h"
+#include "host.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -264,6 +265,9 @@ static QStringList coreFolders(bool sandboxed)
     out << config + "/cores"_L1;
     if (!sandboxed)
         out << u"/usr/lib/libretro"_s << u"/usr/lib64/libretro"_s << u"/usr/lib/x86_64-linux-gnu/libretro"_s << u"/usr/local/lib/libretro"_s;
+    // NixOS has them next to the RetroArch they were put together with
+    if (const QString own = sandboxed ? QString() : QStandardPaths::findExecutable(u"retroarch"_s); !own.isEmpty())
+        out << QDir::cleanPath(QFileInfo(own).canonicalPath() + "/../lib/retroarch/cores"_L1);
     out.removeDuplicates();
     return out;
 }
@@ -318,7 +322,7 @@ static CoreInfo coreInfo(const QString &core, bool sandboxed)
         for (const QString &root : flatpakRoots())
             dirs << root + "/app/org.libretro.RetroArch/current/active/files/share/libretro/info"_L1;
     else
-        dirs << u"/usr/share/libretro/info"_s << u"/usr/local/share/libretro/info"_s;
+        dirs << u"/usr/share/libretro/info"_s << u"/usr/local/share/libretro/info"_s << Host::named("PELIHALLI_CORE_INFO");
     dirs << coreFolders(sandboxed);
     CoreInfo out;
     for (const QString &dir : std::as_const(dirs)) {
@@ -533,6 +537,9 @@ QString Emulators::open(const QString &id) const
         return tr("That emulator wasn't found.");
     QStringList command = way == "flatpak"_L1 ? QStringList{ u"flatpak"_s, u"run"_s, p->flatpak } : QStringList{ way == "native"_L1 ? nativeProgram(p->names) : way };
     QProcess run;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    command = Host::fit(command, env);
+    run.setProcessEnvironment(env);
     run.setProgram(command.takeFirst());
     run.setArguments(command);
     run.setWorkingDirectory(QDir::homePath());

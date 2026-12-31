@@ -1,5 +1,6 @@
 #include "shortcuts.h"
 #include "library.h"
+#include "host.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -38,12 +39,7 @@ bool Shortcuts::isAutomatic(const QString &file)
     return f.open(QIODevice::ReadOnly) && f.readAll().contains("\nX-Pelihalli-Automatic=true\n");
 }
 
-// By its name when that leads here, so the entries go on working after an update
-QString Shortcuts::program()
-{
-    const QString own = QCoreApplication::applicationFilePath(), found = QStandardPaths::findExecutable(u"pelihalli"_s);
-    return !found.isEmpty() && QFileInfo(found).canonicalFilePath() == QFileInfo(own).canonicalFilePath() ? u"pelihalli"_s : own;
-}
+QString Shortcuts::program() { return Host::program(); }
 
 QByteArray Shortcuts::entry(const Game &g, const QString &program, const QString &icon, bool automatic)
 {

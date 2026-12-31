@@ -1,6 +1,7 @@
 #include "galaxy.h"
 #include "chime.h"
 #include "library.h"
+#include "host.h"
 
 #include <QCryptographicHash>
 #include <QDBusConnection>
@@ -87,7 +88,10 @@ Galaxy::Galaxy(const GameModel *games, Stores *stores, Achievements *achievement
 QString Galaxy::program()
 {
     const QString test = qEnvironmentVariable("PELIHALLI_TOOLS");
-    return test.isEmpty() ? Stores::dataFolder(u"tools/comet-"_s) + QLatin1String(version) : test + "/comet"_L1;
+    if (!test.isEmpty())
+        return test + "/comet"_L1;
+    const QString own = Host::named("PELIHALLI_COMET");
+    return own.isEmpty() ? Stores::dataFolder(u"tools/comet-"_s) + QLatin1String(version) : own;
 }
 
 QString Galaxy::service()

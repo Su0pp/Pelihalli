@@ -74,6 +74,8 @@ QVariantList Trouble::look(const QByteArray &data, const Facts &facts)
         say(tr("“%1” wasn't found").arg(m.captured(1).section(u'/', -1)), tr("Something in its launch options, or the game's own file, isn't there."), u"options"_s);
     if (has(u"^\\S*sh: .*Permission denied|^env: .*Permission denied"_s))
         say(tr("Its file isn't allowed to run"), tr("Files from archives and other drives can lose that. A drive that's mounted with “noexec” or NTFS may not have it at all."), u"allow"_s);
+    if (has(u"Could not start dynamically linked executable|NixOS cannot run dynamically linked|cannot execute: required file not found"_s))
+        say(tr("It's made for other distributions"), tr("It asks for files where this system doesn't have them. On NixOS, use Pelihalli's own package, which brings what such games need."));
     if (has(u"Exec format error"_s))
         say(tr("Its file isn't for this computer"), tr("It may be for another kind of processor or system, or be damaged."), u"check"_s);
     if (has(u"No space left on device|Disk quota exceeded"_s) || (facts.space >= 0 && facts.space < 200 * 1024 * 1024))
