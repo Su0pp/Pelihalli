@@ -63,6 +63,12 @@ class Settings : public QObject
     Q_PROPERTY(bool wishNotices READ wishNotices WRITE setWishNotices NOTIFY changed)
     Q_PROPERTY(bool keyshops READ keyshops WRITE setKeyshops NOTIFY changed)
     Q_PROPERTY(QString dealsRegion READ dealsRegion WRITE setDealsRegion NOTIFY changed)
+    // Downloads: KiB a second, 0 for no limit; while playing 0 for no difference and -1 to pause
+    Q_PROPERTY(int downloadLimit READ downloadLimit WRITE setDownloadLimit NOTIFY changed)
+    Q_PROPERTY(int downloadPlaying READ downloadPlaying WRITE setDownloadPlaying NOTIFY changed)
+    Q_PROPERTY(bool downloadHours READ downloadHours WRITE setDownloadHours NOTIFY changed)
+    Q_PROPERTY(int downloadFrom READ downloadFrom WRITE setDownloadFrom NOTIFY changed) // full hours
+    Q_PROPERTY(int downloadTo READ downloadTo WRITE setDownloadTo NOTIFY changed)
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString qtVersion READ qtVersion CONSTANT)
 public:
@@ -136,6 +142,16 @@ public:
     void setPadCapture(bool v) { set("padCapture", v); }
     bool couchPictures() const { return get("couchPictures", true).toBool(); }
     void setCouchPictures(bool v) { set("couchPictures", v); }
+    int downloadLimit() const { return qBound(0, get("downloadLimit", 0).toInt(), 10 * 1024 * 1024); }
+    void setDownloadLimit(int v) { set("downloadLimit", v); }
+    int downloadPlaying() const { return qBound(-1, get("downloadPlaying", 0).toInt(), 10 * 1024 * 1024); }
+    void setDownloadPlaying(int v) { set("downloadPlaying", v); }
+    bool downloadHours() const { return get("downloadHours", false).toBool(); }
+    void setDownloadHours(bool v) { set("downloadHours", v); }
+    int downloadFrom() const { return qBound(0, get("downloadFrom", 1).toInt(), 23); }
+    void setDownloadFrom(int v) { set("downloadFrom", v); }
+    int downloadTo() const { return qBound(0, get("downloadTo", 7).toInt(), 23); }
+    void setDownloadTo(int v) { set("downloadTo", v); }
     int couchSaver() const { return qBound(0, get("couchSaver", 5).toInt(), 60); }
     void setCouchSaver(int v) { set("couchSaver", v); }
     bool freeDlc() const { return get("freeDlc", false).toBool(); }

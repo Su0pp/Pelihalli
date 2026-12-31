@@ -23,6 +23,8 @@
 #include "../src/appinfo.h"
 #include "../src/calibration.h"
 #include "../src/proton.h"
+#include "../src/pace.h"
+#include "../src/relay.h"
 #include "../src/vdf.h"
 
 #include <QtEndian>
@@ -46,6 +48,8 @@
 #include <QDBusMessage>
 #include <QDBusObjectPath>
 #include <QLocalServer>
+#include <QNetworkProxy>
+#include <QNetworkReply>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -158,6 +162,8 @@ class TestCore : public QObject
     static const Game *game(Library &l, const QString &id) { return l.games()->find(id); }
 
 private slots:
+    void downloadRules();
+    void speedLimit();
     void timesToBeat();
     void newsPosts();
     void newsMarkup();
@@ -5058,6 +5064,119 @@ void TestCore::newsMarkup()
     QCOMPARE(News::plain(u"[img]a[/img][h2]Head[/h2][p]The first [b]words[/b] of a longer post[/p]"_s, 180), u"The first words of a longer post"_s);
     QCOMPARE(News::plain(u"[list][*]First thing here[*]Sec[b]ond[/b] thing[/list]"_s, 180), u"First thing here Second thing"_s);
     QCOMPARE(News::plain(u"one two three four five six"_s, 14), u"one two three…"_s);
+}
+
+void TestCore::downloadRules()
+{
+    QVERIFY(Pace::within(3, 1, 7) && Pace::within(1, 1, 7) && !Pace::within(7, 1, 7) && !Pace::within(0, 1, 7));
+    QVERIFY(Pace::within(23, 22, 6) && Pace::within(0, 22, 6) && !Pace::within(6, 22, 6) && !Pace::within(12, 22, 6));
+    QVERIFY(Pace::within(12, 5, 5));
+
+    const QDateTime noon(QDate(2026, 12, 31), QTime(12, 30));
+    Pace::Rules r;
+    QVERIFY(Pace::work(r, u"a"_s, noon, false, {}).held.isEmpty());
+    QCOMPARE(Pace::work(r, {}, noon, true, {}).held, u"paused"_s);
+    r.limit = 2048;
+    r.play = 512;
+    QCOMPARE(Pace::work(r, {}, noon, false, {}).limit, 2048 * 1024);
+    QCOMPARE(Pace::work(r, u"a"_s, noon, false, {}).limit, 512 * 1024);
+    QVERIFY(Pace::work(r, u"a"_s, noon, false, {}).slowed);
+    r.play = 4096; // the lower one counts
+    QCOMPARE(Pace::work(r, u"a"_s, noon, false, {}).limit, 2048 * 1024);
+    r.play = -1;
+    QCOMPARE(Pace::work(r, u"a"_s, noon, false, {}).held, u"playing"_s);
+    QVERIFY(Pace::work(r, u"a"_s, noon, false, u"playing:a"_s).held.isEmpty());
+    QCOMPARE(Pace::work(r, u"b"_s, noon, false, u"playing:a"_s).held, u"playing"_s);
+    r.hours = true;
+    r.from = 22;
+    r.to = 6;
+    const auto now = Pace::work(r, {}, noon, false, {});
+    QCOMPARE(now.held, u"hours"_s);
+    QCOMPARE(now.begins, QDateTime(noon.date(), QTime(22, 0)).toSecsSinceEpoch());
+    QVERIFY(Pace::work(r, {}, noon, false, u"hours"_s).held.isEmpty());
+    r.from = 1;
+    QCOMPARE(Pace::work(r, {}, noon, false, {}).begins, QDateTime(QDate(2027, 1, 1), QTime(1, 0)).toSecsSinceEpoch());
+    QVERIFY(Pace::work(r, {}, noon.addSecs(-9 * 3600), false, {}).held.isEmpty());
+}
+
+void TestCore::speedLimit()
+{
+    QByteArray data(3 * 1024 * 1024, 'x');
+    for (qsizetype i = 0; i < data.size(); i += 7)
+        data[i] = char(i / 7);
+    QList<QByteArray> asked;
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    connect(&server, &QTcpServer::newConnection, &server, [&] {
+        QTcpSocket *s = server.nextPendingConnection();
+        connect(s, &QTcpSocket::readyRead, s, [&, s] {
+            asked << s->readAll();
+            s->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " + QByteArray::number(data.size()) + "\r\n\r\n" + data);
+            s->disconnectFromHost();
+        });
+    });
+    const QString address = u"http://127.0.0.1:%1/file?a=b"_s.arg(server.serverPort());
+    Relay &relay = Relay::self();
+    QNetworkAccessManager net;
+    relay.fit(net);
+    QCOMPARE(net.proxy().type(), QNetworkProxy::DefaultProxy); // nothing changes without a limit
+
+    relay.setLimit(2 * 1024 * 1024);
+    relay.setUsed(true);
+    QVERIFY(relay.used());
+    relay.fit(net);
+    // Two at once share it: 6 MiB at 2 a second
+    QElapsedTimer clock;
+    clock.start();
+    QNetworkReply *one = net.get(QNetworkRequest(QUrl(address))), *two = net.get(QNetworkRequest(QUrl(address)));
+    QTest::qWait(1000);
+    QVERIFY(one->bytesAvailable() > 300000 && two->bytesAvailable() > 300000);
+    QTRY_VERIFY_WITH_TIMEOUT(one->isFinished() && two->isFinished(), 10000);
+    QVERIFY2(clock.elapsed() > 2300 && clock.elapsed() < 4500, qPrintable(QString::number(clock.elapsed())));
+    QVERIFY(one->readAll() == data && two->readAll() == data);
+    // Lifting it counts at once
+    clock.start();
+    relay.setLimit(200 * 1024);
+    QNetworkReply *three = net.get(QNetworkRequest(QUrl(address)));
+    QTest::qWait(700);
+    QVERIFY(!three->isFinished());
+    relay.setLimit(0);
+    QTRY_VERIFY_WITH_TIMEOUT(three->isFinished(), 3000);
+    QVERIFY(three->readAll() == data);
+    QNetworkReply *four = net.get(QNetworkRequest(QUrl(u"http://127.0.0.1:1/"_s))); // nobody there
+    QTRY_VERIFY_WITH_TIMEOUT(four->isFinished(), 5000);
+    QVERIFY(four->error() != QNetworkReply::NoError);
+
+    // As a program asks: with the whole address, and the password from its environment
+    QProcessEnvironment env;
+    env.insert(u"no_proxy"_s, u"*"_s);
+    relay.fit(env);
+    QVERIFY(!env.contains(u"no_proxy"_s));
+    const QUrl proxy(env.value(u"http_proxy"_s));
+    QCOMPARE(env.value(u"HTTPS_PROXY"_s), proxy.toString());
+    const auto ask = [&](const QByteArray &head) {
+        QTcpSocket s;
+        s.connectToHost(proxy.host(), quint16(proxy.port()));
+        s.write(head);
+        QByteArray got;
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 5000 && s.state() != QAbstractSocket::UnconnectedState && !got.contains("407")) {
+            QTest::qWait(10);
+            got += s.readAll();
+        }
+        return got + s.readAll();
+    };
+    asked.clear();
+    QVERIFY(ask("GET " + address.toUtf8() + " HTTP/1.1\r\nHost: x\r\n\r\n").startsWith("HTTP/1.1 407"));
+    QVERIFY(asked.isEmpty()); // nobody else may use it
+    const QByteArray known = "Proxy-Authorization: Basic " + (proxy.userName() + u':' + proxy.password()).toUtf8().toBase64() + "\r\n";
+    QVERIFY(ask("GET " + address.toUtf8() + " HTTP/1.1\r\nHost: x\r\nProxy-Connection: keep-alive\r\nConnection: keep-alive\r\n" + known + "\r\n").endsWith(data));
+    QCOMPARE(asked.value(0), "GET /file?a=b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    QVERIFY(ask("nonsense\r\n" + known + "\r\n").startsWith("HTTP/1.1 400"));
+    relay.setUsed(false);
+    relay.fit(net);
+    QCOMPARE(net.proxy().type(), QNetworkProxy::DefaultProxy);
 }
 #endif
 

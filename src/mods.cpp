@@ -5,6 +5,7 @@
 #include "stores.h"
 #include "vdf.h"
 #include "yaml.h"
+#include "relay.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -1223,6 +1224,7 @@ void Mods::next(const TaskPtr &t)
     QNetworkRequest r(f.url);
     r.setHeader(QNetworkRequest::UserAgentHeader, u"Pelihalli"_s);
     r.setTransferTimeout(60000); // without anything arriving
+    Relay::self().fit(m_net);
     QNetworkReply *reply = m_net.get(r);
     t->reply = reply;
     connect(reply, &QNetworkReply::readyRead, this, [reply, file] { file->write(reply->readAll()); });

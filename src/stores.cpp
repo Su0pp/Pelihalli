@@ -1,5 +1,6 @@
 #include "stores.h"
 #include "library.h"
+#include "relay.h"
 
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -427,6 +428,8 @@ void Stores::run(const QString &store, const QStringList &arguments, const Done 
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert(store == "epic"_L1 ? u"LEGENDARY_CONFIG_PATH"_s : u"GOGDL_CONFIG_PATH"_s, config);
         env.insert(u"PYTHONUNBUFFERED"_s, u"1"_s);
+        if (process) // a job of the queue
+            Relay::self().fit(env);
         env.insert(u"PYTHONIOENCODING"_s, u"utf-8"_s);
         p->setProcessEnvironment(env);
         p->setProgram(path);
@@ -1189,7 +1192,7 @@ void Stores::add(const QString &id, const QString &action, const QStringList &ar
             + (detailsOf(*m_games->find(id)).value("dlc"_L1).toBool() ? m_offer.value(u"dlcDownload"_s).toDouble() : 0)) / 1048576;
     m_jobs << job;
     emit jobsChanged();
-    if (m_jobs.size() == 1)
+    if (m_jobs.first()->resting())
         next();
 }
 
@@ -1292,6 +1295,18 @@ void Stores::next()
 {
     if (m_jobs.isEmpty())
         return;
+    if (waits && waits() && m_jobs.first()->downloads()) {
+        const auto other = std::find_if(m_jobs.cbegin(), m_jobs.cend(), [](const auto &j) { return !j->downloads(); });
+        if (other == m_jobs.cend()) {
+            if (m_jobs.first()->step != "paused"_L1) {
+                m_jobs.first()->step = u"paused"_s;
+                emit jobsChanged();
+            }
+            return;
+        }
+        m_jobs.first()->step = m_jobs.first()->progress > 0 ? u"paused"_s : u"waiting"_s;
+        m_jobs.move(other - m_jobs.cbegin(), 0);
+    }
     const auto job = m_jobs.first();
     const Game *g = m_games->find(job->id);
     if (!g) {
@@ -1318,10 +1333,19 @@ void Stores::next()
         finish(job, {});
         return;
     }
+    if (job->downloads() && waits && waits()) {
+        next();
+        return;
+    }
+    job->relayed = Relay::self().used();
     run(store, job->arguments, [this, job](const Result &r) {
         const Game *game = m_games->find(job->id);
         if (job->cancelled || !game) {
             finish(job, {});
+            return;
+        }
+        if (job->pausing) {
+            suspended(job);
             return;
         }
         // Problems don't always show in the exit code, so finish() looks at the result as well
@@ -1341,17 +1365,24 @@ void Stores::next()
             finish(job, {});
     }, [this, job](const QString &line) {
         const Progress p = parseProgress(line);
-        if (job->cancelled)
+        if (job->cancelled || job->pausing)
             return;
         if (p.disk >= 0)
             job->disk = p.disk;
         const bool game = job->step != "finishing"_L1; // what's fetched after it has numbers of its own
-        if (game && p.done >= 0)
+        if (game && p.done >= 0) {
             job->done = p.done;
+            if (const double had = std::exchange(job->carried, 0); had > 0 && p.done >= had) { // it goes on counting
+                job->before -= had;
+                if (!job->told)
+                    job->total += had;
+            }
+        }
         if (game && p.total >= 0) { // DLC comes as a download of its own
             job->before += job->done;
             job->done = 0;
             job->total = p.total;
+            job->told = true;
         }
         if (p.part < 0 && p.speed < 0)
             return;
@@ -1377,6 +1408,7 @@ void Stores::next()
 void Stores::installDirect(const std::shared_ptr<Job> &job, const Game &game)
 {
     QDir().mkpath(game.path);
+    job->relayed = Relay::self().used();
     m_direct.install(game, [this, job](const Direct::Progress &p) {
         constexpr double unit = 1048576;
         job->step = p.step;
@@ -1521,13 +1553,66 @@ void Stores::finish(const std::shared_ptr<Job> &job, const QString &error)
         repair(id);
 }
 
+void Stores::look()
+{
+    if (m_jobs.isEmpty())
+        return;
+    const auto job = m_jobs.first();
+    if (job->resting()) {
+        next();
+        return;
+    }
+    if (!job->downloads() || job->cancelled || job->pausing)
+        return;
+    // A connection that's open already can't be led somewhere else, so for a new limit it begins again
+    if ((waits && waits()) || (Relay::self().used() && !job->relayed))
+        suspend(job);
+}
+
+// Stops it the way it can go on from. What's nearly done, or only a moment, isn't stopped.
+void Stores::suspend(const std::shared_ptr<Job> &job)
+{
+    if (isDirect(job->id.section(u':', 0, 0))) {
+        if (job->step != "downloading"_L1 && job->step != "preparing"_L1)
+            return;
+        m_direct.stop();
+        suspended(job);
+        return;
+    }
+    if (job->step == "finishing"_L1 || !job->process || job->process->state() == QProcess::NotRunning)
+        return; // while its program is being fetched, next() looks again after it
+    job->pausing = true;
+    job->step = u"pausing"_s;
+    emit jobsChanged();
+    QPointer<QProcess> p = job->process;
+    interrupt(p, job->id.section(u':', 0, 0));
+    QTimer::singleShot(25000, this, [p] { killAll(p); });
+}
+
+void Stores::suspended(const std::shared_ptr<Job> &job)
+{
+    if (!isDirect(job->id.section(u':', 0, 0))) { // the next run counts from nothing
+        job->before += job->done;
+        job->total = std::max(0.0, job->total - job->done);
+        job->carried = job->done;
+        job->told = false;
+        job->done = 0;
+    }
+    job->pausing = false;
+    job->speed = job->disk = 0;
+    job->left = -1;
+    job->step = u"paused"_s;
+    emit jobsChanged();
+    next();
+}
+
 void Stores::cancel(const QString &id)
 {
     for (const auto &j : std::as_const(m_jobs)) {
         if (j->id != id || j->cancelled || (j->action == "uninstall"_L1 && j->step != "waiting"_L1))
             continue;
         const auto job = j;
-        if (isDirect(id.section(u':', 0, 0)) && job->step != "waiting"_L1) {
+        if (isDirect(id.section(u':', 0, 0)) && !job->resting()) {
             if (m_direct.placing()) // only a moment, and half a game is worse
                 return;
             job->cancelled = true;
@@ -1538,7 +1623,7 @@ void Stores::cancel(const QString &id)
         job->cancelled = true;
         if (!job->process || job->process->state() == QProcess::NotRunning) {
             const bool first = m_jobs.first() == job;
-            if (first && job->step != "waiting"_L1) // its program is still being fetched
+            if (first && !job->resting()) // its program is still being fetched
                 return;
             finish(job, {});
             return;

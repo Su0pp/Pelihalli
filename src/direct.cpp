@@ -1,6 +1,7 @@
 #include "direct.h"
 #include "online.h"
 #include "stores.h"
+#include "relay.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -1046,6 +1047,7 @@ void Direct::download(const RunPtr &run, const QUrl &url, bool signedUrl)
     r.setRawHeader("Accept-Encoding", "identity");
     if (have > 0)
         r.setRawHeader("Range", "bytes=" + QByteArray::number(have) + '-');
+    Relay::self().fit(m_net);
     QNetworkReply *reply = m_net.get(r);
     reply->setReadBufferSize(16 * 1048576);
     run->reply = reply;

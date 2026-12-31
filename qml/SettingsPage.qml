@@ -17,7 +17,8 @@ Item {
 
     property string tab: "steam"
     readonly property bool wide: width >= 860
-    readonly property var tabs: [{ key: "steam", name: qsTr("Steam"), icon: Icons.steam }, { key: "stores", name: qsTr("Other stores"), icon: Icons.deals }, { key: "emulators", name: qsTr("Emulators"), icon: Icons.controller },
+    readonly property var hours: Array.from({ length: 24 }, (_, h) => ({ label: Theme.hourText(h), value: h }))
+    readonly property var tabs: [{ key: "steam", name: qsTr("Steam"), icon: Icons.steam }, { key: "stores", name: qsTr("Other stores"), icon: Icons.deals }, { key: "downloads", name: qsTr("Downloads"), icon: Icons.downloads }, { key: "emulators", name: qsTr("Emulators"), icon: Icons.controller },
         { key: "info", name: qsTr("Info and artwork"), icon: Icons.image }, { key: "deals", name: qsTr("Deals"), icon: Icons.gift }, { key: "look", name: qsTr("Look and library"), icon: Icons.palette },
         { key: "playing", name: qsTr("Playing and saves"), icon: Icons.play }, { key: "overlay", name: qsTr("Overlay and recording"), icon: Icons.overlay }, { key: "controller", name: qsTr("Controller"), icon: Icons.tune }]
     onTabChanged: body.contentY = 0
@@ -214,6 +215,47 @@ Item {
                     onRemove: page.removeLauncher(launcher)
                     onListGames: page.listGames(launcher)
                 }
+            }
+        }
+
+        Card {
+            visible: page.tab === "downloads"
+            Layout.fillWidth: true
+            title: qsTr("Downloads")
+            subtitle: qsTr("From Epic Games, GOG, itch.io and Humble Bundle. Steam has settings of its own.")
+            icon: Icons.downloads
+            accent: Theme.blue
+            lobes: 8; hoverLobes: 10
+
+            SettingRow {
+                title: qsTr("Speed limit")
+                description: qsTr("For all of Pelihalli's downloads together, mods and Proton included.")
+                Picker { options: [{ label: qsTr("None"), value: 0 }].concat(Theme.speeds); current: Settings.downloadLimit; onPicked: v => { Settings.downloadLimit = v; Library.pace.look() } }
+            }
+            SettingRow {
+                title: qsTr("While you play")
+                description: Settings.downloadPlaying < 0 ? qsTr("Games stop downloading, and go on when you close the game.") : Settings.downloadPlaying > 0 ? qsTr("Slower while a game runs.") : qsTr("Downloads go on as usual.")
+                Picker {
+                    options: [{ label: qsTr("Go on"), value: 0 }, { label: qsTr("Pause"), value: -1 }].concat(Theme.speeds.map(s => ({ label: qsTr("At most %1").arg(s.label), value: s.value })))
+                    current: Settings.downloadPlaying
+                    onPicked: v => { Settings.downloadPlaying = v; Library.pace.look() }
+                }
+            }
+            SettingRow {
+                title: qsTr("Only at set hours")
+                description: qsTr("For cheaper or quieter times. Pelihalli has to be running then, which it can be in the tray.")
+                Switch { checked: Settings.downloadHours; onToggled: { Settings.downloadHours = !Settings.downloadHours; Library.pace.look() } }
+            }
+            SettingRow {
+                visible: Settings.downloadHours
+                title: qsTr("From")
+                Picker { options: page.hours; current: Settings.downloadFrom; onPicked: v => { Settings.downloadFrom = v; Library.pace.look() } }
+            }
+            SettingRow {
+                visible: Settings.downloadHours
+                title: qsTr("Until")
+                description: Settings.downloadFrom === Settings.downloadTo ? qsTr("The same as the start, so any time is fine") : Settings.downloadTo < Settings.downloadFrom ? qsTr("The next day") : ""
+                Picker { options: page.hours; current: Settings.downloadTo; onPicked: v => { Settings.downloadTo = v; Library.pace.look() } }
             }
         }
 

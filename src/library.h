@@ -5,6 +5,7 @@
 #include "beats.h"
 #include "compat.h"
 #include "news.h"
+#include "pace.h"
 #include "database.h"
 #include "deals.h"
 #include "gamedisplay.h"
@@ -201,6 +202,7 @@ class Library : public QObject
     Q_PROPERTY(Compat *compat READ compat CONSTANT)
     Q_PROPERTY(Beats *beats READ beats CONSTANT)
     Q_PROPERTY(News *news READ news CONSTANT)
+    Q_PROPERTY(Pace *pace READ pace CONSTANT)
     // The switches of games that don't choose their own, and which programs for them are there;
     // see Extras
     Q_PROPERTY(QVariantMap extras READ extras NOTIFY extrasChanged)
@@ -269,6 +271,7 @@ public:
     Compat *compat() { return &m_compat; }
     Beats *beats() { return &m_beats; }
     News *news() { return &m_news; }
+    Pace *pace() { return &m_pace; }
     QVariantMap extras() const { return m_extras; }
     QVariantMap extraTools() const { return Extras::tools(); }
     // Sets one switch, for a game or (without an id) as the default. An undefined value goes
@@ -449,6 +452,7 @@ private:
     Database m_db;
     GameModel m_model;
     Online m_online{ &m_db, &m_model };
+    Pace m_pace;
     Stores m_stores{ &m_model };
     Saves m_saves{ &m_model, &m_stores };
     Launchers m_launchers;

@@ -13,6 +13,18 @@ Flickable {
 
     readonly property var stores: Library.stores
     readonly property var queue: stores.queue
+    readonly property var pace: Library.pace
+    // What's holding downloads up or slowing them down
+    readonly property string pacing: {
+        const name = pace.game !== "" ? Library.get(pace.game, 0).name ?? "" : ""
+        if (pace.held === "paused") return qsTr("Paused")
+        if (pace.held === "playing") return qsTr("Paused while you play %1").arg(name)
+        if (pace.held === "hours") return qsTr("Waiting until %1").arg(Theme.hourText(new Date(pace.begins * 1000).getHours()))
+        if (pace.slowed) return qsTr("At most %1/s while you play %2").arg(size(pace.limit)).arg(name)
+        return ""
+    }
+    onVisibleChanged: if (visible) pace.look()
+    Component.onCompleted: pace.look()
     readonly property string current: queue[0] ?? ""
     readonly property var job: stores.jobs[current]
     readonly property var game: Library.get(current, Library.revision)
@@ -109,12 +121,35 @@ Flickable {
         width: page.width - Theme.edge - 6
         spacing: 12
 
-        Text {
+        RowLayout {
+            Layout.fillWidth: true
             Layout.topMargin: Theme.edge
             Layout.bottomMargin: 4
-            text: qsTr("Downloads")
-            color: Theme.text
-            font { family: Theme.font; pixelSize: Theme.textHeadline; weight: Font.Medium }
+            spacing: 8
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Text { Layout.fillWidth: true; elide: Text.ElideRight; text: qsTr("Downloads"); color: Theme.text; font { family: Theme.font; pixelSize: Theme.textHeadline; weight: Font.Medium } }
+                Text {
+                    Layout.fillWidth: true
+                    visible: text !== ""
+                    text: page.pacing
+                    color: page.pace.held !== "" ? Theme.yellow : Theme.textMuted
+                    elide: Text.ElideRight
+                    font { family: Theme.font; pixelSize: Theme.textSmall }
+                }
+            }
+            Picker {
+                options: [{ label: qsTr("No speed limit"), value: 0 }].concat(Theme.speeds)
+                current: Settings.downloadLimit
+                onPicked: v => { Settings.downloadLimit = v; page.pace.look() }
+            }
+            Button {
+                icon: page.pace.held !== "" ? Icons.play : Icons.pause
+                kind: page.pace.held !== "" ? "filled" : "tonal"
+                text: page.pace.held === "" ? qsTr("Pause") : page.pace.held === "paused" ? qsTr("Go on") : qsTr("Go on anyway")
+                onClicked: page.pace.held !== "" ? page.pace.goOn() : page.pace.pause()
+            }
         }
 
         // What's being downloaded
@@ -214,7 +249,7 @@ Flickable {
                         }
                     }
                     Button { kind: "text"; text: qsTr("Show"); onClicked: page.openGame(page.current) }
-                    Button { icon: Icons.stop; text: qsTr("Stop"); enabled: !!page.job && page.job.step !== "stopping" && page.job.action !== "uninstall"; onClicked: page.stores.cancel(page.current) }
+                    Button { icon: Icons.stop; text: qsTr("Stop"); enabled: !!page.job && page.job.step !== "stopping" && page.job.step !== "pausing" && page.job.action !== "uninstall"; onClicked: page.stores.cancel(page.current) }
                 }
                 Bar { value: page.job ? page.job.progress : 0 }
                 RowLayout {

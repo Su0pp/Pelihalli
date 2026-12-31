@@ -36,7 +36,7 @@ class Stores : public QObject
     // store → { state: "out" | "working" | "in", name, listing }
     Q_PROPERTY(QVariantMap accounts READ accounts NOTIFY accountsChanged)
     // game id → { action: "install" | "update" | "repair" | "import" | "uninstall", step: "waiting" | "preparing" |
-    //             "downloading" | "checking" | "finishing" | "stopping", progress: 0–1, left,
+    //             "pausing" | "paused" | "downloading" | "checking" | "finishing" | "stopping", progress: 0–1, left,
     //             speed, peak, disk (bytes a second), done, total (bytes to download, 0 unknown) }
     Q_PROPERTY(QVariantMap jobs READ jobs NOTIFY jobsChanged)
     // The same jobs in order, the one being worked on first
@@ -103,6 +103,9 @@ public:
     // Called before a game's folder goes, for the saves that may be in it
     std::function<void(const QString &id)> beforeRemoving;
     bool busy(const QString &id) const;
+    // Whether downloads have to wait now. Uninstalling and looking at files don't.
+    std::function<bool()> waits;
+    void look(); // pauses what's running, or goes on, whichever it says now
     Q_INVOKABLE static double freeSpace(const QString &folder);
     Q_INVOKABLE static QString defaultFolder();
 
@@ -170,6 +173,12 @@ private:
         int left = -1;
         QPointer<QProcess> process;
         bool cancelled = false;
+        bool pausing = false; // its program is being stopped, to go on later
+        double carried = 0;   // of `before`: from before the last pause, unless the program counts it as well
+        bool told = false;    // it said how much there is since then
+        bool relayed = false; // its connections can be slowed down
+        bool downloads() const { return action != QLatin1String("uninstall") && action != QLatin1String("import"); }
+        bool resting() const { return step == QLatin1String("waiting") || step == QLatin1String("paused"); }
         Direct::File file; // what was installed
     };
     using Lines = std::function<void(const QString &)>;
@@ -212,6 +221,8 @@ private:
 
     void add(const QString &id, const QString &action, const QStringList &arguments);
     void next();
+    void suspend(const std::shared_ptr<Job> &job);
+    void suspended(const std::shared_ptr<Job> &job);
     void finish(const std::shared_ptr<Job> &job, const QString &error);
     void gogExtras(const std::shared_ptr<Job> &job); // what a Windows game needs besides itself
     void removeFolder(const QString &path);

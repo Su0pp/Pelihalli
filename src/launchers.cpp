@@ -1,6 +1,7 @@
 #include "launchers.h"
 #include "library.h"
 #include "stores.h"
+#include "relay.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -764,6 +765,7 @@ void Launchers::setUp(const QString &launcher)
     QNetworkRequest request{ QUrl(test.isEmpty() ? l->installer : test + u'/' + launcher) };
     request.setTransferTimeout(30000);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    Relay::self().fit(m_net);
     QNetworkReply *reply = job->reply = m_net.get(request);
     connect(reply, &QNetworkReply::downloadProgress, this, [this, job](qint64 got, qint64 total) {
         const double p = total > 0 ? double(got) / double(total) : 0;

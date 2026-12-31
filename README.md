@@ -40,6 +40,7 @@ controller, a keyboard or a mouse.
 - Separate views for games, soundtracks and tools, going by what Steam and its store say each
   one is. Anything can be moved by hand
 - Notices when Steam installs or removes a game
+- Downloads with a speed limit, pausing while a game runs, and set hours
 - A game you have from several stores is one entry with its playtime added up, and you choose which
   copy to play
 
@@ -329,6 +330,24 @@ at the end of the replay; the others leave it out.
   begins. A replay waits up to a minute for the game's first sound. If neither is known, everything is heard.
 - The Flatpak of GPU Screen Recorder has to be installed for the whole system on AMD and Intel, and asks for your password
   when it begins to record.
+
+### Downloads
+
+The *Downloads* page has the queue, a speed limit and a button that pauses everything. *Settings* → *Downloads* has the same limit and
+two more ways to keep downloads out of the way. All of it is for what Pelihalli downloads itself; Steam has settings of its own.
+
+- **Speed limit:** for all downloads together: games, mods, Proton and other launchers. It can be changed at any time. When there
+  was none before, the game that's downloading stops for a moment and goes on through the limit.
+- **While you play:** games go on downloading, are slowed down, or are paused until you close the game. That's any game that
+  Pelihalli sees running, Steam's included.
+- **Only at set hours:** for instance from 1 to 7 at night. Pelihalli has to be running then, which it can be in the tray.
+- *Go on anyway* lets the queue run until the game is closed, or until the next time the hours begin.
+- A paused game goes on where it was. Uninstalling isn't held up. The queue isn't kept when Pelihalli is closed; games
+  that had begun are under *Unfinished*.
+
+Legendary and gogdl have no speed limit of their own. With one set, their connections go through a small proxy inside Pelihalli, which
+only this computer can reach, with a password made anew at every start. They stay encrypted all the way to the store. A proxy that's
+set in `https_proxy` is still used.
 
 ### Session reports
 
@@ -1011,6 +1030,8 @@ src/          C++
   online      info and artwork: Steam's store, SteamGridDB, IGDB
   beats       how long games take, from IGDB
   news        posts by games' makers, from Steam
+  pace        when downloads may run and how fast
+  relay       the proxy that keeps them at a speed limit
   stores      Epic Games and GOG, through Legendary and gogdl
   layer       windows on top of a game in full screen
   hotkey      the overlay's key, set in Hyprland while a game has the focus

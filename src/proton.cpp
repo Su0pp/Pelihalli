@@ -1,6 +1,7 @@
 #include "proton.h"
 #include "appinfo.h"
 #include "vdf.h"
+#include "relay.h"
 
 #include <QCollator>
 #include <QCoreApplication>
@@ -369,6 +370,7 @@ void Proton::download(const std::shared_ptr<Job> &job)
 
     QNetworkRequest request{ QUrl(job->release.url) };
     request.setTransferTimeout(30000); // of silence, not in all
+    Relay::self().fit(m_net);
     request.setHeader(QNetworkRequest::UserAgentHeader, u"Pelihalli"_s);
     job->reply = m_net.get(request);
     QNetworkReply *reply = job->reply;

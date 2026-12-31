@@ -288,6 +288,34 @@ private slots:
         QVERIFY(!game(lib, "epic:Fern")->installed);
         QVERIFY(lib.get(u"epic:Fern"_s)[u"partial"_s].toBool());
         QVERIFY(read(config + "/tmp/Fern.resume"_L1).toInt() > 3);
+        // Paused, which isn't stopped: it stays in the queue, and what isn't a download still gets its turn
+        s->resume(u"epic:Fern"_s);
+        QTRY_COMPARE(step(lib, "epic:Fern"), u"downloading"_s);
+        lib.pace()->pause();
+        QCOMPARE(step(lib, "epic:Fern"), u"pausing"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(step(lib, "epic:Fern"), u"paused"_s, 10000);
+        QTest::qWait(300);
+        QCOMPARE(step(lib, "epic:Fern"), u"paused"_s);
+        QVERIFY(!game(lib, "epic:Fern")->installed);
+        QCOMPARE(failed.count(), 0);
+        // A limit that's set while it runs starts it anew, through the relay
+        lib.pace()->goOn();
+        QTRY_COMPARE(step(lib, "epic:Fern"), u"downloading"_s);
+        QTRY_VERIFY(s->jobs()[u"epic:Fern"_s].toMap()[u"speed"_s].toDouble() > 0);
+        QTest::qWait(200);
+        QVERIFY(s->jobs()[u"epic:Fern"_s].toMap()[u"done"_s].toDouble() < s->jobs()[u"epic:Fern"_s].toMap()[u"total"_s].toDouble());
+        QCOMPARE(s->jobs()[u"epic:Fern"_s].toMap()[u"total"_s].toDouble(), 1536.0 * 1048576); // nothing counted twice
+        const qsizetype before = read(config + "/calls.log"_L1).count("install Fern");
+        QSettings().setValue(u"downloadLimit"_s, 5120);
+        lib.pace()->look();
+        QTRY_COMPARE_WITH_TIMEOUT(read(config + "/calls.log"_L1).count("install Fern"), before + 1, 10000);
+        QSettings().remove(u"downloadLimit"_s);
+        // Stopped while it's paused
+        lib.pace()->pause();
+        QTRY_COMPARE_WITH_TIMEOUT(step(lib, "epic:Fern"), u"paused"_s, 10000);
+        s->cancel(u"epic:Fern"_s);
+        QVERIFY(s->jobs().isEmpty());
+        lib.pace()->goOn();
         qputenv("STAND_IN_STEP", "0.01");
         s->resume(u"epic:Fern"_s);
         QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
@@ -309,6 +337,23 @@ private slots:
         QCOMPARE(ran[2], "umu-default|egs|" + prefix + "|" + at + "/Binaries|" + at + "/Binaries/Fern.exe -nosplash -AUTH_LOGIN=unused -AUTH_PASSWORD=one-time -epicapp=Fern");
         failed.clear();
         s->uninstall(u"epic:Fern"_s); // it's running
+        QCOMPARE(failed.count(), 1);
+
+        // Downloads can wait for that, or be let through
+        QSettings().setValue(u"downloadPlaying"_s, -1);
+        s->install(u"epic:0a1b2c"_s, home("/Games"), u"windows"_s, {}, false);
+        QCOMPARE(step(lib, "epic:0a1b2c"), u"paused"_s);
+        QCOMPARE(lib.pace()->held(), u"playing"_s);
+        QCOMPARE(lib.pace()->game(), u"epic:Fern"_s);
+        lib.pace()->goOn();
+        QVERIFY(step(lib, "epic:0a1b2c") != u"paused"_s);
+        s->cancel(u"epic:0a1b2c"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+        s->uninstall(u"epic:0a1b2c"_s); // what's there of it
+        QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+        QSettings().remove(u"downloadPlaying"_s);
+        failed.clear();
+        s->uninstall(u"epic:Fern"_s);
         QCOMPARE(failed.count(), 1);
         QTRY_VERIFY_WITH_TIMEOUT(game(lib, "epic:Fern")->playtime >= 2, 9000);
         lib.stop(u"epic:Fern"_s);
@@ -1501,6 +1546,20 @@ void TestStores::itch()
     QCOMPARE(step(lib, "itch:11"), u"preparing"_s);
     s->cancel(u"itch:11"_s);
     QVERIFY(s->jobs().isEmpty() && game(lib, "itch:11")->path.isEmpty() && !QFile::exists(folder));
+
+    // Paused before it begins, and from then on
+    lib.pace()->pause();
+    s->install(u"itch:11"_s, home("/Games"), u"linux"_s, {}, false);
+    QCOMPARE(step(lib, "itch:11"), u"paused"_s);
+    m_pages["/itch/games/11/uploads?download_key_id=900"] = uploads(md5(one), one.size());
+    QSettings().setValue(u"downloadLimit"_s, 5120); // through the relay
+    lib.pace()->goOn();
+    QTRY_VERIFY_WITH_TIMEOUT(s->jobs().isEmpty(), 10000);
+    QSettings().remove(u"downloadLimit"_s);
+    lib.pace()->look();
+    QVERIFY(game(lib, "itch:11")->installed);
+    s->uninstall(u"itch:11"_s);
+    QTRY_VERIFY(s->jobs().isEmpty());
 
     // A folder that's there already
     write(home("/Games/frog/FreeFrog.exe"), "MZ");

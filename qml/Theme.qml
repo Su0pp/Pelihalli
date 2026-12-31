@@ -134,6 +134,8 @@ QtObject {
     function jobText(job, long) {
         const percent = Math.floor(job.progress * 100)
         if (job.step === "waiting") return qsTr("Waiting for its turn")
+        if (job.step === "paused") return job.progress > 0 ? qsTr("Paused, %1 %").arg(percent) : qsTr("Paused")
+        if (job.step === "pausing") return qsTr("Pausing…")
         if (job.step === "stopping") return qsTr("Stopping…")
         if (job.action === "uninstall") return qsTr("Uninstalling…")
         if (job.action === "import") return qsTr("Looking at its files…")
@@ -143,6 +145,11 @@ QtObject {
         if (!long) return qsTr("Downloading, %1 %").arg(percent)
         return [qsTr("Downloading, %1 %").arg(percent), job.speed > 0 ? qsTr("%1/s").arg(Qt.locale().formattedDataSize(job.speed, 1)) : "", timeLeft(job.left)].filter(t => t).join("  ·  ")
     }
+
+    // Limits for downloads: KiB a second, for a Picker
+    readonly property var speeds: [512, 1024, 2048, 5120, 10240, 20480, 51200, 102400].map(k => ({ label: speedText(k), value: k }))
+    function speedText(kib) { return qsTr("%1/s (%2 Mbit/s)").arg(Qt.locale().formattedDataSize(kib * 1024, kib % 1024 ? 1 : 0)).arg(Math.round(kib * 1024 * 8 / 1e6)) }
+    function hourText(h) { return new Date(2000, 0, 1, h, 0).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) }
 
     // "Not played", "35 min", "12.4 h", "1 204 h"
     function duration(secs) {

@@ -624,6 +624,11 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(&m_achievements, &Achievements::failed, this, &Library::failed);
     m_captures.sessions = [this] { return m_db.played(); };
     m_captures.playing = [this] { return playing(); };
+    m_pace.playing = [this] { return playing(); };
+    m_stores.waits = [this] { return !m_pace.held().isEmpty(); };
+    connect(&m_pace, &Pace::changed, &m_stores, &Stores::look);
+    connect(&m_stores, &Stores::jobsChanged, &m_pace, [this] { m_pace.watch(!m_stores.queue().isEmpty()); });
+    QTimer::singleShot(0, &m_pace, &Pace::look);
     connect(&m_captures, &Captures::message, this, &Library::message);
     connect(&m_captures, &Captures::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_captures, [this] { m_captures.setSteam(m_steam.root, m_user.accountId); });
