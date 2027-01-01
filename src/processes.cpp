@@ -9,6 +9,7 @@
 
 #include <dirent.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -174,6 +175,23 @@ QPair<qint64, QStringList> Processes::boxed(qint64 pid, const QString &proc)
         return { numbers.last().toLongLong(), names };
     }
     return {};
+}
+
+qint64 Processes::began(qint64 pid, const QString &proc)
+{
+    QFile f(proc + u'/' + QString::number(pid) + "/stat"_L1);
+    if (!f.open(QIODevice::ReadOnly))
+        return 0;
+    // "12 (name) S 1 …", where the name may hold anything, brackets too. The 22nd is when it began.
+    const QByteArray line = f.readAll();
+    return line.mid(line.lastIndexOf(')') + 2).split(' ').value(19).toLongLong() * 1000 / ::sysconf(_SC_CLK_TCK);
+}
+
+qint64 Processes::sinceBoot()
+{
+    timespec t{};
+    ::clock_gettime(CLOCK_BOOTTIME, &t);
+    return qint64(t.tv_sec) * 1000 + t.tv_nsec / 1000000;
 }
 
 QString Processes::shellCommand(const QString &options, const QStringList &command)

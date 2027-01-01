@@ -2073,6 +2073,30 @@ last: 'wrapped
         QVERIFY(!game(lib, id));
     }
 
+    // One that was just beginning when the rest was told to close is easily missed
+    void stopMissed()
+    {
+        const QString at = m_home.path() + "/Missed"_L1, script = at + "/start.sh"_L1;
+        // Not seen as the game's until after the others were told. What only begins then is saving, and is left alone.
+        write(script, R"(#!/bin/sh
+(T=$PELIHALLI_SESSION; exec env -u PELIHALLI_SESSION T=$T sh -c 'touch hidden; until [ -e told ]; do sleep 0.02; done; exec env PELIHALLI_SESSION=$T sleep 60') &
+trap 'touch told; sleep 1.5; touch saved; exit' TERM
+while :; do sleep 0.05; done
+)");
+        Library lib;
+        QTRY_VERIFY(lib.ready());
+        const QString id = lib.saveOwn({}, { { u"path"_s, script } });
+        QVERIFY(lib.makeExecutable(id));
+        QCOMPARE(lib.play(id), QString());
+        QTRY_VERIFY(QFile::exists(at + "/hidden"_L1));
+        QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(id), u"running"_s, 9000);
+        QTest::qWait(300);
+        lib.stop(id);
+        QTRY_COMPARE_WITH_TIMEOUT(lib.games()->state(id), QString(), 9000);
+        QVERIFY(QFile::exists(at + "/saved"_L1));
+        lib.removeOwn(id);
+    }
+
     void webApi()
     {
         QTcpServer server;

@@ -449,6 +449,7 @@ private:
     void scanMinecraft();
     void mergeMinecraft(const QList<Minecraft::Launcher> &launchers, const QList<Game> &games);
     const Minecraft::Launcher *launcherOf(const Game &game) const;
+    void stopMissed(const QString &id, const QString &token, const QList<qint64> &told, qint64 when, int after);
     static QList<qint64> pidsOf(const Game &game, const Processes::Running &running, const QString &token);
     QList<Minecraft::Launcher> m_minecraft;
     bool m_minecraftOn = QSettings().value(QStringLiteral("minecraft"), true).toBool(), m_minecraftBusy = false;

@@ -43,6 +43,10 @@ QList<qint64> descendants(const QList<qint64> &pids, const QString &proc = QStri
 // The number a process has inside its box, such as a Flatpak's, and what it's called. 0 without one.
 QPair<qint64, QStringList> boxed(qint64 pid, const QString &proc = QStringLiteral("/proc"));
 
+// When a process began, in milliseconds since the computer started, and that time now. 0 when it's gone.
+qint64 began(qint64 pid, const QString &proc = QStringLiteral("/proc"));
+qint64 sinceBoot();
+
 // Puts Steam-style launch options around a command: "%command%" stands for the command
 // itself, and options without it are added at the end. The result is for /bin/sh.
 QString shellCommand(const QString &options, const QStringList &command);

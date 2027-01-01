@@ -2118,10 +2118,38 @@ void Library::stop(const QString &id)
     }
     for (qint64 pid : pids)
         ::kill(pid_t(pid), again ? SIGKILL : SIGTERM);
+    if (!(g && g->emulated()))
+        stopMissed(id, m_sessions.value(id).token, pids, Processes::sinceBoot(), 300);
     m_model.setState(id, u"stopping"_s);
     ++m_revision;
     emit revisionChanged();
     m_pollTimer.start(500);
+}
+
+// A process that was just beginning when the others were told to close isn't among them, and would keep
+// the game going. What only began afterwards is left alone: it may be saving something.
+void Library::stopMissed(const QString &id, const QString &token, const QList<qint64> &told, qint64 when, int after)
+{
+    QTimer::singleShot(after, this, [=, this] {
+        if (m_sessions.value(id).token != token || m_model.state(id) != "stopping"_L1)
+            return;
+        const Game *g = m_model.find(id);
+        if (!g)
+            return;
+        const Processes::Running running = Processes::scan();
+        QList<qint64> all = told;
+        const QList<qint64> now = id.startsWith("steam:"_L1) ? Processes::descendants(running.steam.value(id.mid(6))) : pidsOf(*g, running, token);
+        for (qint64 pid : now) {
+            if (told.contains(pid))
+                continue;
+            if (const qint64 began = Processes::began(pid); began && began <= when) {
+                ::kill(pid_t(pid), SIGTERM);
+                all << pid;
+            }
+        }
+        if (after < 3000)
+            stopMissed(id, token, all, when, after * 4);
+    });
 }
 
 void Library::poll()
