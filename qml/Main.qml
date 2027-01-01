@@ -485,7 +485,7 @@ Window {
                 SettingsPage {
                     anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom }
                     visible: win.page === 8
-                    picker: files
+                    picker: filePicker
                     Component.onCompleted: win.connectSettings(this)
                 }
             }
@@ -641,7 +641,7 @@ Window {
                 onNews: (id, key) => newsDialog.get().show(id, key)
             onScreenshots: (list, i) => viewer.get().show(list, i)
             onDiscard: id => win.askUninstall(id)
-            onSettingsMade: page => { page.picker = files; win.connectSettings(page) }
+            onSettingsMade: page => { page.picker = filePicker; win.connectSettings(page) }
             onStorageMade: page => { page.gameMenu.connect((id, item) => win.openSpace(id, item)); page.clean.connect((paths, size, saves, title) => win.askClean(paths, size, saves, title)) }
             onDealsMade: page => win.connectDeals(page)
             onPicture: data => yearPicture.get().show(data)
@@ -715,7 +715,7 @@ Window {
             const id = gameId
             if (action === "page") { if (win.couch) couchLoader.item.open(id); else { win.page = 0; gamePage.get().show(id) } }
             else if (action === "folder") Library.openFolder(id)
-            else if (action === "move") files.pickFolder(qsTr("Where to move %1").arg(Library.get(id).name), "", p => Library.storage.move(id, p))
+            else if (action === "move") filePicker.pickFolder(qsTr("Where to move %1").arg(Library.get(id).name), "", p => Library.storage.move(id, p))
             else if (action === "stop") Library.storage.stopMove(id)
             else if (action === "uninstall") win.askUninstall(id)
             else if (action === "steam") Qt.openUrlExternally("steam://uninstall/" + Library.get(id).sourceId)
@@ -862,7 +862,7 @@ Window {
                 const e = Library.emulators.open(action.slice(13))
                 if (e) snackbar.show(e)
             } else if (action.startsWith("proton:")) Library.setProton(id, action.slice(7))
-            else if (action === "run") files.pick(qsTr("Choose a program to run"), [], Library.get(id).path, p => Library.runInPrefix(id, p))
+            else if (action === "run") filePicker.pick(qsTr("Choose a program to run"), [], Library.get(id).path, p => Library.runInPrefix(id, p))
             else if (action === "components") components.get().ask(id)
             else if (action === "winecfg") Library.runInPrefix(id, "winecfg")
             else if (action === "prefix") Library.openPrefix(id)
@@ -896,12 +896,12 @@ Window {
     }
     Later { id: pickGames; into: win; PickGamesDialog { onMerged: id => { if (win.couch) couchLoader.item.follow(id); else if (gameShown) gamePage.get().gameId = Library.leadOf(id); else { library.select(id); library.focusGrid() } } } }
     Later { id: components; into: win; ComponentsDialog {} }
-    Later { id: artDialog; into: win; ArtDialog { picker: files; onChooseGame: id => gridGames.get().ask(id) } }
+    Later { id: artDialog; into: win; ArtDialog { picker: filePicker; onChooseGame: id => gridGames.get().ask(id) } }
     Later { id: gridGames; into: win; GridGameDialog { onChosen: artDialog.get().reload() } }
     Later { id: signIn; into: win; SignInDialog {} }
-    Later { id: installDialog; into: win; InstallDialog { picker: files } }
-    Later { id: importDialog; into: win; ImportDialog { picker: files } }
-    Later { id: consoleFolders; into: win; ConsoleFoldersDialog { picker: files; onAdded: n => snackbar.show(n === 1 ? qsTr("1 game is being added") : qsTr("%1 games are being added").arg(n)) } }
+    Later { id: installDialog; into: win; InstallDialog { picker: filePicker } }
+    Later { id: importDialog; into: win; ImportDialog { picker: filePicker } }
+    Later { id: consoleFolders; into: win; ConsoleFoldersDialog { picker: filePicker; onAdded: n => snackbar.show(n === 1 ? qsTr("1 game is being added") : qsTr("%1 games are being added").arg(n)) } }
     ContextMenu {
         id: addMenu
         width: 280
@@ -934,9 +934,9 @@ Window {
     Later { id: surpriseDialog; into: win; SurpriseDialog { onChosen: id => win.couch ? couchLoader.item.open(id) : gamePage.get().show(id) } }
     Later { id: savesDialog; into: win; SavesDialog {} }
     SavesQuestion { id: savesQuestion }
-    Later { id: backupsDialog; into: win; BackupsDialog { picker: files } }
+    Later { id: backupsDialog; into: win; BackupsDialog { picker: filePicker } }
     Later { id: yearPicture; into: win; YearPicture { onSaved: path => snackbar.show(qsTr("Saved as %1").arg(path)); onFailed: snackbar.show(qsTr("The picture couldn't be saved.")) } }
-    Later { id: modsDialog; into: win; ModsDialog { picker: files; onSettings: if (win.couch) couchLoader.item.openPage("settings"); else win.go(8) } }
+    Later { id: modsDialog; into: win; ModsDialog { picker: filePicker; onSettings: if (win.couch) couchLoader.item.openPage("settings"); else win.go(8) } }
     Connections {
         target: Library.archive
         function onChecked(a) {
@@ -977,12 +977,12 @@ Window {
     }
     Later { id: padSetup; into: win; PadSetup {} }
     ConfirmDialog { id: confirm }
-    FilePicker { id: files; builtIn: win.couch }
+    FilePicker { id: filePicker; builtIn: win.couch }
     Later {
         id: gameDialog
         into: win
         GameDialog {
-            picker: files
+            picker: filePicker
             onSaved: (id, added) => {
                 if (!added) return
                 snackbar.show(qsTr("%1 is in your library").arg(Library.get(id).name))
@@ -1033,9 +1033,12 @@ Window {
     }
     Loader {
         id: overlayLoader
-        property bool keep: false // until it has faded out
+        property bool keep: false // until it has faded out, and a moment later: it can't go while it's telling that
         active: win.overlaid || keep
-        onItemChanged: if (item) keep = Qt.binding(() => overlayLoader.item?.visible ?? false)
+        Connections {
+            target: overlayLoader.item
+            function onVisibleChanged() { if (overlayLoader.item.visible) overlayLoader.keep = true; else Qt.callLater(() => overlayLoader.keep = overlayLoader.item?.visible ?? false) }
+        }
         sourceComponent: Overlay { onCloseGame: id => Library.stop(id); onRecord: { if (!Library.recorder.recording) leave(); win.toggleRecording() } onReplay: win.saveReplay() }
     }
     Binding { target: Library.hotkey; property: "keys"; value: Settings.overlayKeys }

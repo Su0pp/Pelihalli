@@ -8,7 +8,7 @@ Dialog {
     property var picked: ({}) // key → true
     readonly property int count: list.filter(g => picked[g.key]).length
     readonly property int possible: list.filter(g => !g.problem).length
-    width: 680
+    width: Math.min(680, maxWidth)
     title: qsTr("Games from other launchers")
     initial: list.length ? null : closeButton
 

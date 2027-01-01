@@ -9,6 +9,8 @@
 #include <cmath>
 #include <limits>
 
+using namespace Qt::StringLiterals;
+
 Nav::Nav(QObject *parent) : QObject(parent)
 {
     // Between a dialog closing and the next thing having the focus there's a moment without
@@ -126,6 +128,41 @@ bool Nav::move(QQuickItem *scope, int key)
         return false;
     focus(items.at(i), key);
     return true;
+}
+
+QStringList Nav::cutOff(QQuickItem *scope, QQuickItem *start, int *reached)
+{
+    QList<QQuickItem *> items;
+    collect(scope, items);
+    QList<QRectF> rects;
+    for (const QQuickItem *i : std::as_const(items))
+        rects << rectOf(i);
+    QSet<qsizetype> seen;
+    QList<qsizetype> next;
+    while (start && !items.contains(start))
+        start = start->parentItem();
+    if (start)
+        next << items.indexOf(start);
+    while (!next.isEmpty()) {
+        const qsizetype at = next.takeLast();
+        if (seen.contains(at))
+            continue;
+        seen << at;
+        QList<QRectF> others = rects;
+        others.removeAt(at);
+        for (int key = Qt::Key_Left; key <= Qt::Key_Down; ++key)
+            if (const int to = nearest(rects.at(at), others, key); to >= 0)
+                next << (to >= at ? to + 1 : to);
+    }
+    *reached = int(seen.size());
+    QStringList out;
+    for (qsizetype i = 0; i < items.size(); ++i)
+        if (!seen.contains(i)) {
+            const QRectF &r = rects.at(i);
+            out << u"%1 \"%2\" at %3,%4 %5×%6"_s.arg(QString::fromLatin1(items.at(i)->metaObject()->className()).section(u'_', 0, 0), items.at(i)->property("text").toString())
+                       .arg(r.x(), 0, 'f', 0).arg(r.y(), 0, 'f', 0).arg(r.width(), 0, 'f', 0).arg(r.height(), 0, 'f', 0);
+        }
+    return out;
 }
 
 bool Nav::first(QQuickItem *scope)

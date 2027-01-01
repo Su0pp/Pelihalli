@@ -338,7 +338,7 @@ FocusScope {
                         onChosen: { shelfList.currentIndex = shelf.index; covers.currentIndex = index; shelfList.forceActiveFocus(); couch.open(gameId) }
                         onMenu: { shelfList.currentIndex = shelf.index; covers.currentIndex = index; shelfList.forceActiveFocus(); couch.askMenu(gameId, this) }
                     }
-                    Text { anchors { left: parent.left; leftMargin: couch.side; top: parent.top; topMargin: 24 } visible: covers.count === 0; text: qsTr("Nothing here has that name."); color: Theme.textMuted; font { family: Theme.font; pixelSize: 16 } }
+                    Text { anchors { left: parent.left; leftMargin: couch.side; top: parent.top; topMargin: 24 } visible: covers.count === 0; text: couch.typed.trim() !== "" ? qsTr("Nothing here has that name.") : qsTr("No games here yet"); color: Theme.textMuted; font { family: Theme.font; pixelSize: 16 } }
                 }
             }
             // Wheel: from shelf to shelf, or along one with Shift

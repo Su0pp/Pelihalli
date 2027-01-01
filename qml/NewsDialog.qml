@@ -9,7 +9,7 @@ Dialog {
     readonly property int at: Math.max(0, all.findIndex(p => p.key === key))
     readonly property var post: all[at] ?? ({ title: "" })
     readonly property var article: gameId === "" || !post.key ? [] : Library.news.article(gameId, post.key)
-    width: 1040
+    width: Math.min(1040, maxWidth)
     title: gameId === "" ? "" : qsTr("News about %1").arg(Library.get(gameId, Library.revision).name ?? "")
     initial: scroller
     function show(id, which) {

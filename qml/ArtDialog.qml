@@ -12,7 +12,7 @@ Dialog {
     readonly property var found: online.pictures
     readonly property var list: found.kind === kind ? found.list ?? [] : []
     readonly property var shape: ({ cover: [150, 225], hero: [390, 126], logo: [260, 120] })[kind]
-    width: Math.min(parent ? parent.width - 80 : 900, 900)
+    width: Math.min(900, maxWidth)
     title: qsTr("Artwork for %1").arg(game.name ?? "")
 
     function choose(id) { gameId = id; show("cover"); open() }

@@ -1,10 +1,10 @@
-
 #include "host.h"
 
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QProcess>
+#include <QQmlExpression>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QQuickItem>
@@ -16,6 +16,7 @@
 #include "desktop.h"
 #include "emulators.h"
 #include "library.h"
+#include "nav.h"
 #include "timing.h"
 
 #include <cstring>
@@ -169,6 +170,38 @@ int main(int argc, char *argv[])
             else if (step == "focus"_L1) { // says what has it
                 const QQuickItem *f = win->activeFocusItem();
                 qInfo("FOCUS %s%s", f ? f->metaObject()->className() : "nothing", f && f == win->contentItem() ? " (the window itself)" : f && !f->isVisible() ? " (can't be seen)" : "");
+#ifdef PELIHALLI_TRYING // cmake -DPELIHALLI_TRYING=ON
+            } else if (step.startsWith("do:"_L1)) { // something in Main.qml's words, with ~ for spaces
+                QQmlExpression e(qmlContext(win), win, step.mid(3).replace(u'~', u' '));
+                e.evaluate();
+                if (e.hasError())
+                    qInfo("DO %s", qPrintable(e.error().toString()));
+            } else if (step.startsWith("reach:"_L1)) { // what the arrow keys can't get to from here
+                QQmlExpression page(qmlContext(win), win, u"couch ? couchLoader.item : gameShown ? gamePage.get() : inLibrary ? library : other()"_s);
+                QQuickItem *at = win->activeFocusItem(), *scope = page.evaluate().value<QQuickItem *>();
+                for (QQuickItem *i = at; i; i = i->parentItem())
+                    if (i->inherits("QQuickPopupItem"))
+                        scope = i;
+                int reached = 0;
+                const QStringList missing = Nav::cutOff(scope, at, &reached);
+                qInfo("REACH %s: %d of %d from %s", qPrintable(step.mid(6)), reached, int(reached + missing.size()), at ? at->metaObject()->className() : "nothing");
+                // And what only the mouse can press
+                QList<std::pair<QQuickItem *, bool>> look { { scope, false } };
+                while (!look.isEmpty()) {
+                    auto [item, inside] = look.takeLast();
+                    if (!item || !item->isVisible() || !item->isEnabled())
+                        continue;
+                    if (item->inherits("QQuickMouseArea") && item->property("acceptedButtons").toInt() && item->width() > 0) {
+                        const QRectF r = item->mapRectToScene(item->boundingRect());
+                        if (!inside)
+                            qInfo("REACH   mouse only: %s in %s at %.0f,%.0f %.0fx%.0f", qPrintable(item->parentItem()->property("text").toString()), item->parentItem()->metaObject()->className(), r.x(), r.y(), r.width(), r.height());
+                    }
+                    for (QQuickItem *c : item->childItems())
+                        look << std::pair(c, inside || item->property("navigable").toBool());
+                }
+                for (const QString &m : missing)
+                    qInfo("REACH   not %s", qPrintable(m));
+#endif
             } else if (step == "hide"_L1)
                 win->hide();
             else if (step == "show"_L1)

@@ -582,11 +582,12 @@ void Mods::chooseSite(const QString &id, const QString &site, const QString &the
             save(id);
     }
     SiteState st{ u"ready"_s, {}, {} };
-    if (site == "thunderstore"_L1)
+    if (site == "thunderstore"_L1) {
         if (const Community *c = communityOf(id); c && c->loader.isEmpty())
             st = { u"other"_s, tr("Thunderstore doesn't say how mods for %1 are put together. Their pages may, and Installed can add a file.").arg(c->name), {} };
         else if (c && !ModFiles::knows(c->loader))
             st = { u"other"_s, tr("Mods for %1 use a mod loader that Pelihalli can't set up. r2modman can.").arg(c->name), {} };
+    }
     m_sites.insert(at, st);
     touch();
 }

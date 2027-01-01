@@ -10,7 +10,7 @@ Dialog {
     readonly property int games: chosen.reduce((n, f) => n + f.count, 0)
     readonly property var consoles: [{ label: qsTr("Several consoles"), value: "several" }].concat(Library.emulators.consoleList().map(c => ({ label: c.name, value: c.id })))
     signal added(int games)
-    width: 760
+    width: Math.min(760, maxWidth)
     title: qsTr("Games for emulators")
     initial: browse
 

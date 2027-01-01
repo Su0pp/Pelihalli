@@ -227,9 +227,10 @@ Flickable {
             }
         }
 
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
-            spacing: Theme.pad
+            columns: col.width < 900 ? 2 : 4
+            rowSpacing: Theme.pad; columnSpacing: Theme.pad
             Tile { icon: Icons.games; accent: Theme.purple; lobes: 6; value: page.stats.games ?? 0; label: page.stats.games === 1 ? qsTr("game played") : qsTr("games played") }
             Tile { visible: page.day; icon: Icons.playing; accent: Theme.green; lobes: 10; value: page.stats.sessions.length; label: page.stats.sessions.length === 1 ? qsTr("time a game was started") : qsTr("times a game was started") }
             Tile { visible: page.day; icon: Icons.clock; accent: Theme.orange; lobes: 7; value: page.stats.sessions.length ? page.clock(page.stats.sessions[0].from) : "–"; label: page.stats.sessions.length ? qsTr("first start, until %1").arg(page.clock(Math.max(...page.stats.sessions.map(s => s.to)))) : qsTr("first start") }

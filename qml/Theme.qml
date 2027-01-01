@@ -37,7 +37,6 @@ QtObject {
     readonly property color orange: pal.orange ?? "#ff9e64"
     readonly property color red: pal.red ?? "#f7768e"
 
-    readonly property color primary: blue
     readonly property color primaryText: pal.primaryText ?? "#16161e"
     readonly property color primaryContainer: pal.primaryContainer ?? "#2f3f6b"
     readonly property color primaryContainerText: pal.primaryContainerText ?? "#c8d8ff"
@@ -57,7 +56,6 @@ QtObject {
     readonly property int radiusMedium: 12
     readonly property int radiusLarge: 16
     readonly property int radiusXL: 28
-    readonly property int radiusXXL: 48
 
     // Spacing
     readonly property int gap: 8
@@ -70,7 +68,6 @@ QtObject {
     readonly property int slow: 500
     readonly property var springFast: [0.42, 1.67, 0.21, 0.9, 1, 1]      // spatial, small items
     readonly property var springDefault: [0.38, 1.21, 0.22, 1.0, 1, 1]   // spatial, panels
-    readonly property var emphasized: [0.2, 0.0, 0.0, 1.0, 1, 1]         // effects (opacity, colour)
 
     // A steady accent for a name, for fallback icons.
     function nameColor(s) {

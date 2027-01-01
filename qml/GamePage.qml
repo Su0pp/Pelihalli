@@ -18,7 +18,6 @@ Rectangle {
     }
     readonly property var own: shown ? Library.captures.of(gameId, Library.captures.revision).slice(0, 30) : []
     readonly property bool steam: game.source === "steam"
-    readonly property bool fromStore: Theme.isStore(game.source)
     // The same game from other stores, with this one among them
     readonly property var copies: game.copies ?? []
     readonly property var compat: gameId === "" ? ({}) : Library.compat.info(gameId, Library.compat.revision + Library.online.revision)
@@ -35,7 +34,6 @@ Rectangle {
     signal menu(string id, Item item, real x, real y)
     signal statusMenu(string id, Item item, real x, real y)
     signal match(string id)
-    signal openSaves(string id)
     signal achievements(string id)
     signal reports(string id)
     signal news(string id, string key)

@@ -46,7 +46,6 @@ public:
     // Downloads the launcher's installer from its maker and runs it.
     Q_INVOKABLE void setUp(const QString &launcher);
     Q_INVOKABLE void cancel(const QString &launcher);
-    Q_INVOKABLE static QString nameFor(const QString &launcher) { return nameOf(launcher); }
 
     // The games you own, for EA and Battle.net. Their sites show them to a browser that's signed in: for
     // Battle.net the list itself, for EA a pass that lasts a few hours, which is used once and not kept.

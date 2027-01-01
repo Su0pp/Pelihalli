@@ -12,7 +12,7 @@ Dialog {
     readonly property bool can: !steam && !emulated && !Theme.isLauncher(game.source ?? "")
     readonly property bool sony: Input.padStyle === "playstation"
     signal copied()
-    width: 760
+    width: Math.min(760, maxWidth)
     title: qsTr("Controller layout")
     function edit(id) { gameId = id; layouts.look(); scroller.contentY = 0; open() }
     function change(what) { layouts.set(gameId, Object.assign({}, now, { on: true }, what)) }

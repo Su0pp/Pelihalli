@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.38.0 LANGUAGES CXX)
+project(pelihalli VERSION 0.39.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -98,6 +98,10 @@ qt_add_resources(pelihalli "pelihalli_arcade" PREFIX "/" FILES data/arcade.txt)
 qt_add_resources(pelihalli "pelihalli_sounds" PREFIX "/" FILES data/sounds/unlocked.flac data/sounds/rare.flac)
 
 target_compile_definitions(pelihalli PRIVATE PROJECT_VERSION_STRING="${PROJECT_VERSION}")
+option(PELIHALLI_TRYING "For development: more steps in PELIHALLI_KEYS" OFF)
+if(PELIHALLI_TRYING)
+    target_compile_definitions(pelihalli PRIVATE PELIHALLI_TRYING)
+endif()
 target_link_libraries(pelihalli PRIVATE ${CMAKE_DL_LIBS}
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Sql Qt6::Network Qt6::DBus SDL3::SDL3)
 

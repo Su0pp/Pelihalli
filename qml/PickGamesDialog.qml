@@ -12,7 +12,7 @@ Dialog {
     readonly property var added: Object.keys(picked).filter(id => picked[id] && !before.includes(id))
     readonly property var dropped: before.filter(id => !picked[id])
     signal merged(string id)
-    width: 680
+    width: Math.min(680, maxWidth)
     title: one ? qsTr("Which one is the same game?") : (Library.collections.list.find(c => c.id === collectionId) ?? {}).name ?? ""
     initial: search
 

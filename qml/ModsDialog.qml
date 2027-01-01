@@ -28,7 +28,7 @@ Dialog {
     readonly property string siteName: ({ thunderstore: "Thunderstore", gamebanana: "GameBanana", modio: "mod.io" })[tab] ?? ""
     signal settings()
 
-    width: 880
+    width: Math.min(880, maxWidth)
     title: qsTr("Mods for %1").arg(Library.get(gameId).name ?? "")
 
     function show(id) {

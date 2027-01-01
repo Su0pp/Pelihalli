@@ -32,7 +32,7 @@ Dialog {
         tags.slice(0, 3).join(", "), source ? Theme.sourceName(source) : "", installed === "yes" ? qsTr("Installed") : installed === "no" ? qsTr("Not installed") : "",
         length === "short" ? qsTr("Under 5 hours") : length === "medium" ? qsTr("5 to 20 hours") : length === "long" ? qsTr("20 to 50 hours") : length === "huge" ? qsTr("Over 50 hours") : ""].filter(t => t).join(" · ")
     signal made(string id)
-    width: 680
+    width: Math.min(680, maxWidth)
     title: collectionId === "" ? qsTr("New collection") : qsTr("Change the collection")
     initial: name
 

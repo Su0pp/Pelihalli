@@ -10,7 +10,6 @@ C.Popup {
     property string title
     property string body
     property string confirmText: qsTr("OK")
-    property string confirmIcon: ""
     property var onConfirm: null
 
     function ask(t, b, confirm, fn) {

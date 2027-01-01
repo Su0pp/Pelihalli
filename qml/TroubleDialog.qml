@@ -15,7 +15,7 @@ Dialog {
     signal play(bool plain, bool detailed)
     signal act(string action, string value)
     signal copied()
-    width: 720
+    width: Math.min(720, maxWidth)
     title: asked ? qsTr("When %1 doesn't start").arg(game.name ?? "") : what
     initial: again.visible ? again : done
 

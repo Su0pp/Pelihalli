@@ -9,6 +9,7 @@ C.Popup {
     property string title
     property real maxHeight: T.Overlay.overlay ? T.Overlay.overlay.height / Theme.zoom - 64 : 600
     default property alias content: body.data
+    property real maxWidth: T.Overlay.overlay ? T.Overlay.overlay.width / Theme.zoom - 48 : 2000
     // What gets the focus when it opens; the first control when not set
     property Item initial: null
 

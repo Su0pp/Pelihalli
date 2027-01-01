@@ -6,7 +6,7 @@ Dialog {
     property string gameId
     property var shownKeys: ({}) // hidden ones that were looked at
     readonly property var data_: opened || visible ? Library.achievements.of(gameId, Library.achievements.revision) : ({ items: [] })
-    width: 760
+    width: Math.min(760, maxWidth)
     title: qsTr("Achievements")
     initial: list
     function show(id) { gameId = id; shownKeys = ({}); Library.achievements.open(id); list.currentIndex = 0; list.positionViewAtBeginning(); open() }

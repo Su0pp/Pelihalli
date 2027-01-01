@@ -38,6 +38,8 @@ public:
 
     // The best of `to` from `from` in the direction of `key`, or -1.
     static int nearest(const QRectF &from, const QList<QRectF> &to, int key);
+    // For development: what of `scope` can't be reached from `start` with the arrow keys, and how many can.
+    static QStringList cutOff(QQuickItem *scope, QQuickItem *start, int *reached);
 
 signals:
     void lost();

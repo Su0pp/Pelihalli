@@ -13,7 +13,7 @@ Dialog {
     property var programs: []
     signal copied()
     signal troubled(string id)
-    width: 720
+    width: Math.min(720, maxWidth)
     title: qsTr("Launch options")
     function edit(id) { gameId = id; programs = Library.stores.programs(id); if (steam) lines.look(); options.text = (steam ? there.own : Library.get(id).options) ?? ""; scroller.contentY = 0; open() }
     function keep() {

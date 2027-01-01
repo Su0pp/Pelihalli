@@ -10,7 +10,7 @@ Dialog {
     readonly property int at: Math.max(0, all.findIndex(r => r.token === token))
     readonly property var report: all[at] ?? ({})
     readonly property var points: report.points ?? ({})
-    width: 920
+    width: Math.min(920, maxWidth)
     title: qsTr("Sessions of %1").arg(gameId === "" ? "" : Library.get(gameId, Library.revision).name ?? "")
     property string view: "sessions"
     readonly property var versus: gameId === "" ? ({ setups: [], common: [], verdict: "" }) : Library.reports.compare(gameId, Library.reports.revision)

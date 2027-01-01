@@ -3,7 +3,7 @@ import QtQuick
 // Setting up a controller: every button is asked for in turn, then tried before it's kept.
 Dialog {
     id: root
-    width: 700
+    width: Math.min(700, maxWidth)
     closePolicy: Dialog.NoAutoClose
     title: Input.setup === "try" ? qsTr("Try it") : qsTr("Set up a controller")
 
