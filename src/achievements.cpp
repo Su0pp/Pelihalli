@@ -756,6 +756,8 @@ int Achievements::retroConsole(const QString &console)
         { u"segacd"_s, 9 }, { u"32x"_s, 10 }, { u"sms"_s, 11 }, { u"psx"_s, 12 }, { u"lynx"_s, 13 }, { u"ngpc"_s, 14 }, { u"gg"_s, 15 },
         { u"gc"_s, 16 }, { u"nds"_s, 18 }, { u"wii"_s, 19 }, { u"ps2"_s, 21 }, { u"a2600"_s, 25 }, { u"vb"_s, 28 }, { u"saturn"_s, 39 },
         { u"dreamcast"_s, 40 }, { u"psp"_s, 41 }, { u"a7800"_s, 51 }, { u"wswan"_s, 53 },
+        { u"jaguar"_s, 17 }, { u"pokemini"_s, 24 }, { u"arcade"_s, 27 }, { u"neogeo"_s, 27 }, { u"msx"_s, 29 }, { u"sg1000"_s, 33 }, { u"3do"_s, 43 }, { u"coleco"_s, 44 },
+        { u"intv"_s, 45 }, { u"vectrex"_s, 46 }, { u"neocd"_s, 56 }, { u"pcecd"_s, 76 },
     };
     return numbers.value(console);
 }
@@ -764,7 +766,11 @@ int Achievements::retroConsole(const QString &console)
 // Discs and archives aren't looked into, and go by their names.
 QString Achievements::romHash(const QString &file, const QString &console)
 {
-    static const QSet<QString> plain{ u"md"_s, u"gb"_s, u"gba"_s, u"gbc"_s, u"32x"_s, u"sms"_s, u"gg"_s, u"vb"_s, u"ngpc"_s, u"wswan"_s, u"a2600"_s };
+    static const QSet<QString> plain{ u"md"_s, u"gb"_s, u"gba"_s, u"gbc"_s, u"32x"_s, u"sms"_s, u"gg"_s, u"vb"_s, u"ngpc"_s, u"wswan"_s, u"a2600"_s,
+                                      u"jaguar"_s, u"pokemini"_s, u"msx"_s, u"sg1000"_s, u"coleco"_s, u"intv"_s, u"vectrex"_s };
+    // An arcade game is known by its short name
+    if (console == "arcade"_L1 || console == "neogeo"_L1)
+        return QString::fromLatin1(QCryptographicHash::hash(QFileInfo(file).completeBaseName().toUtf8(), QCryptographicHash::Md5).toHex());
     static const QSet<QString> packed{ u"zip"_s, u"7z"_s, u"chd"_s, u"cue"_s, u"m3u"_s, u"gz"_s };
     const bool nes = console == "nes"_L1, snes = console == "snes"_L1, n64 = console == "n64"_L1;
     QFile f(file);
@@ -880,7 +886,7 @@ void Achievements::fetchRetro(const Game &g, const QString &known, const Finish 
         }
         QPointer<Achievements> me = this;
         QThreadPool::globalInstance()->start([me, g, games, list, done] {
-            const QString hash = romHash(g.path, g.platform), name = Online::plainName(g.name), file = Online::plainName(Emulators::cleanName(QFileInfo(g.path).completeBaseName()));
+            const QString hash = romHash(g.path, g.platform), name = Online::plainName(g.name), file = Online::plainName(Emulators::cleanName(QFileInfo(Emulators::titled(g.platform, g.path)).completeBaseName()));
             QString byName, ref;
             for (const QJsonValue &v : games) {
                 const QJsonObject o = v.toObject();

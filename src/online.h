@@ -181,8 +181,8 @@ private:
     static QJsonObject storeInfo(const Game &game);
     // For console games: SteamGridDB when there's a key, then RetroArch's covers, then IGDB's
     void consoleCover(const QString &id);
-    void boxCover(const QString &id);
-    void boxNames(const QString &console, const std::function<void(const Boxes &)> &done);
+    void boxCover(const QString &id, int list = 0);
+    void boxNames(const QString &console, const QString &called, const std::function<void(const Boxes &)> &done);
     void firstFromGrid(const QString &id, const QString &kind);
     void download(const QString &id, const QString &kind, const QString &url, bool chosen, bool box = false);
     void nextDownload();

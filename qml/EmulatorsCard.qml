@@ -40,7 +40,7 @@ Card {
     SettingRow {
         visible: root.missing.length > 0
         title: qsTr("Not found")
-        description: qsTr("%1. Install them as a regular program or a Flatpak, or choose the file, such as an AppImage.").arg(root.missing.map(e => e.name).join(", "))
+        description: qsTr("%1. Regular programs, Flatpaks, and AppImages in Applications or Downloads are found by themselves. Anything else can be chosen here.").arg(root.missing.map(e => e.name).join(", "))
         Picker {
             options: [{ label: qsTr("Choose a file"), value: "" }].concat(root.missing.map(e => ({ label: e.name, value: e.id })))
             current: ""

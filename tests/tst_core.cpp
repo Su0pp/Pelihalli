@@ -1628,7 +1628,7 @@ last: 'wrapped
         write(roms + "/WiiU/Ink (Update)/code/ink.rpx"_L1, "x");
         write(roms + "/WiiU/Ink (Update)/meta/meta.xml"_L1, meta("0005000E10101010"));
         write(roms + "/WiiU/Kart (USA).wua"_L1, "x");
-        // Xbox discs, the 360's not among them
+        // Xbox discs and the 360's, which only differ in their first program
         const auto xbox = [&](const QByteArray &program) {
             QByteArray d(0x11000, 0);
             d.replace(0x10000, 28, "MICROSOFT*XBOX*MEDIA" + le(33, 4) + le(2048, 4));
@@ -1650,7 +1650,7 @@ last: 'wrapped
             out.sort();
             return out;
         };
-        QCOMPARE(found(roms, u"several"_s), (QStringList{ u"ps4:Moth Season|CUSA00001/eboot.bin"_s, u"wiiu:Ink & Paper The Game|code/ink.rpx"_s, u"wiiu:Kart|WiiU/Kart (USA).wua"_s, u"xbox:Ferry|Loose/Ferry.xiso.iso"_s }));
+        QCOMPARE(found(roms, u"several"_s), (QStringList{ u"ps4:Moth Season|CUSA00001/eboot.bin"_s, u"wiiu:Ink & Paper The Game|code/ink.rpx"_s, u"wiiu:Kart|WiiU/Kart (USA).wua"_s, u"xbox360:Other|Loose/Other.iso"_s, u"xbox360:Third|Xbox 360/Third.iso"_s, u"xbox:Ferry|Loose/Ferry.xiso.iso"_s }));
         QCOMPARE(found(roms + "/WiiU"_L1, u"wiiu"_s).size(), 2);
         QCOMPARE(found(vita, u"vita"_s), QStringList{ u"vita:Tide|PCSB00001/eboot.bin"_s });
         QCOMPARE(found(scumm, u"scummvm"_s), QStringList{ u"scummvm:Salt Island|island/island.scummvm"_s });
@@ -1714,7 +1714,7 @@ last: 'wrapped
         for (const QVariant &v : e.suggestions())
             offered << v.toMap()[u"console"_s].toString() + v.toMap()[u"count"_s].toString();
         offered.sort();
-        QVERIFY2(offered.contains(u"ps41"_s) && offered.contains(u"scummvm1"_s) && offered.contains(u"wiiu2"_s) && offered.contains(u"several1"_s), qPrintable(offered.join(u' ')));
+        QVERIFY2(offered.contains(u"ps41"_s) && offered.contains(u"scummvm1"_s) && offered.contains(u"wiiu2"_s) && offered.contains(u"several2"_s), qPrintable(offered.join(u' ')));
         QVERIFY(e.report().contains("hard disk"_L1));
 
         // Those who had only RetroArch for a console go on with it
@@ -2363,6 +2363,10 @@ last: 'wrapped
         }
     }
 
+    void xenia();
+    void arcade();
+    void appImages();
+
     void retroAchievements()
     {
         QTemporaryDir dir;
@@ -2379,7 +2383,7 @@ last: 'wrapped
             QCOMPARE(Achievements::romHash(dir.path() + f, u"n64"_s), md5(QByteArray::fromHex("8037124001020304")));
         QVERIFY(Achievements::romHash(dir.path() + "/a.nes"_L1, u"ps2"_s).isEmpty());
         for (const Emulators::Console &c : Emulators::consoles())
-            QVERIFY2(Achievements::retroConsole(c.id) || QStringList({ u"switch"_s, u"3ds"_s, u"ps3"_s, u"ps4"_s, u"vita"_s, u"wiiu"_s, u"xbox"_s, u"scummvm"_s }).contains(c.id), qPrintable(c.id));
+            QVERIFY2(Achievements::retroConsole(c.id) || QStringList({ u"switch"_s, u"3ds"_s, u"ps3"_s, u"ps4"_s, u"vita"_s, u"wiiu"_s, u"xbox"_s, u"scummvm"_s, u"xbox360"_s, u"a5200"_s, u"naomi"_s, u"dos"_s, u"amiga"_s, u"cd32"_s, u"c64"_s }).contains(c.id), qPrintable(c.id));
 
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
@@ -5223,6 +5227,184 @@ void TestCore::otherSystems()
     qputenv("PATH", path);
     qunsetenv("PELIHALLI_PROGRAM");
     QCOMPARE(Trouble::look("NixOS cannot run dynamically linked executables intended for generic", {}).size(), 1);
+}
+
+static QStringList foundIn(const QString &folder, const QString &console)
+{
+    QStringList out;
+    for (const Game &g : Emulators::gamesIn({ folder, console }))
+        out << g.platform + u':' + g.name + u'|' + g.path.section(u'/', -1);
+    out.sort();
+    return out;
+}
+
+// A package as the Xbox 360 stores them: what it is, its name, and which disc of how many
+static QByteArray package360(quint32 kind, const QString &name, char disc = 0, char of = 0)
+{
+    QByteArray d(0x1800, 0);
+    d.replace(0, 4, "LIVE");
+    for (int i = 0; i < 4; ++i)
+        d[0x344 + i] = char(kind >> (24 - 8 * i));
+    d[0x366] = disc;
+    d[0x367] = of;
+    for (qsizetype i = 0; i < name.size(); ++i) {
+        d[0x411 + i * 2] = char(name.at(i).unicode() >> 8);
+        d[0x412 + i * 2] = char(name.at(i).unicode());
+    }
+    return d;
+}
+
+void TestCore::xenia()
+{
+    QTemporaryDir dir;
+    const QString roms = dir.path() + "/roms"_L1, x360 = roms + "/Xbox 360"_L1;
+    const auto le = [](quint32 v) { QByteArray b; for (int i = 0; i < 4; ++i) b += char(v >> (8 * i)); return b; };
+    // Unpacked, with other programs and files of its own
+    write(x360 + "/Lantern Road (USA)/default.xex"_L1, "XEX2x");
+    write(x360 + "/Lantern Road (USA)/extra/tool.xex"_L1, "XEX2x");
+    write(x360 + "/Lantern Road (USA)/extra/data.iso"_L1, "x");
+    // From a disc onto the hard disk, one from the store, an add-on, and what isn't a package at all
+    const QString first(40, u'A'), second(40, u'B'), store(40, u'C'), addon(40, u'D');
+    write(x360 + "/4D530001/00004000/"_L1 + first, package360(0x4000, u"Émile’s Deep Two"_s, 1, 2));
+    write(x360 + "/4D530001/00004000/"_L1 + first + ".data/Data0000"_L1, package360(0x4000, u"No"_s));
+    write(x360 + "/4D530001/00004000/"_L1 + second, package360(0x4000, u"Émile’s Deep Two"_s, 2, 2));
+    write(x360 + "/584108A1/000D0000/"_L1 + store, package360(0xD0000, u"Paper Kites"_s));
+    write(x360 + "/584108A1/00000002/"_L1 + addon, package360(2, u"More Kites"_s));
+    write(x360 + "/README"_L1, QByteArray(9000, 'x'));
+    write(x360 + "/Snow Atlas.zar"_L1, "x");
+    // A whole disc has something else in front
+    QByteArray disc(0x20600 + 0x11000, 0);
+    disc.replace(0x20600 + 0x10000, 28, "MICROSOFT*XBOX*MEDIA" + le(33) + le(2048));
+    disc.replace(0x20600 + 33 * 2048, 11, "Default.xex");
+    write(roms + "/xbox/Whole.iso"_L1, disc);
+    write(roms + "/atari/game.xex"_L1, QByteArray::fromHex("ffff0020"));
+
+    const QStringList all{ u"xbox360:Lantern Road|default.xex"_s, u"xbox360:Paper Kites|"_s + store, u"xbox360:Snow Atlas|Snow Atlas.zar"_s, u"xbox360:Émile’s Deep Two|"_s + first, u"xbox360:Émile’s Deep Two|"_s + second };
+    QCOMPARE(foundIn(x360, u"xbox360"_s), all);
+    QStringList mixed = all;
+    mixed << u"xbox360:Whole|Whole.iso"_s;
+    mixed.sort();
+    QCOMPARE(foundIn(roms, u"several"_s), mixed);
+    QCOMPARE(foundIn(roms + "/xbox"_L1, u"xbox"_s), QStringList{ u"xbox360:Whole|Whole.iso"_s }); // both are often kept together
+    QStringList rows;
+    for (const QVariant &v : Emulators::look(roms))
+        rows << v.toMap()[u"path"_s].toString().mid(roms.size()) + u'|' + v.toMap()[u"console"_s].toString() + u' ' + v.toMap()[u"count"_s].toString();
+    QVERIFY2(rows.contains(u"/Xbox 360|xbox360 5"_s), qPrintable(rows.join(u", "_s)));
+
+    // Two discs are one game with two versions
+    QList<Game> discs;
+    for (const Game &g : Emulators::gamesIn({ x360, u"xbox360"_s }))
+        if (g.name.startsWith(u"É"_s))
+            discs << g;
+    std::sort(discs.begin(), discs.end(), Emulators::before);
+    QCOMPARE(discs.size(), 2);
+    QCOMPARE(Emulators::setOf(discs[0]), Emulators::setOf(discs[1]));
+    QCOMPARE(Emulators::labels({ &discs[0], &discs[1] }), (QStringList{ u"Disc 1"_s, u"Disc 2"_s }));
+    QCOMPARE(discs[0].path.section(u'/', -1), first);
+
+    // Saves are in a folder for each profile
+    const QString content = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Xenia/content"_L1;
+    const auto back = qScopeGuard([&] { QDir(QFileInfo(content).path()).removeRecursively(); });
+    write(content + "/0000000000000000/4D530001/00000002/addon"_L1, "x");
+    QVERIFY(!Backups::sharedPlaces(u"xenia"_s, false).isEmpty() && !QFileInfo::exists(Backups::sharedPlaces(u"xenia"_s, false).first()));
+    write(content + "/E03000001234ABCD/4D530001/00000001/save"_L1, "x");
+    QCOMPARE(Backups::sharedPlaces(u"xenia"_s, false), QStringList{ content + "/E03000001234ABCD"_L1 });
+}
+
+void TestCore::arcade()
+{
+    QCOMPARE(Emulators::gameName(u"arcade"_s, u"/x/sf2.zip"_s), u"Street Fighter II: The World Warrior"_s);
+    QCOMPARE(Emulators::gameName(u"arcade"_s, u"/x/005.zip"_s), u"005"_s); // the first of the list
+    QCOMPARE(Emulators::gameName(u"neogeo"_s, u"/x/sonicwi2.zip"_s), u"Aero Fighters 2"_s);
+    QCOMPARE(Emulators::gameName(u"arcade"_s, u"/x/tekken3.7z"_s), u"Tekken 3"_s); // from MAME's list
+    QCOMPARE(Emulators::gameName(u"arcade"_s, u"/x/zzzzzz.zip"_s), u"zzzzzz"_s);
+    QCOMPARE(Emulators::gameName(u"snes"_s, u"/x/sf2.zip"_s), u"sf2"_s);
+    { // every line can be found
+        QFile f(u":/data/arcade.txt"_s);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        int n = 0, bad = 0;
+        for (const QByteArray &line : f.readAll().split('\n'))
+            if (const qsizetype tab = line.indexOf('\t'); tab > 0 && ++n % 7 == 0)
+                bad += Emulators::titled(u"arcade"_s, QString::fromUtf8(line.first(tab)) + ".zip"_L1) != QString::fromUtf8(line.mid(tab + 1)).replace(u'/', u'_') + u'.';
+        QVERIFY(n > 30000);
+        QCOMPARE(bad, 0);
+    }
+
+    QTemporaryDir dir;
+    const QString roms = dir.path() + "/roms"_L1;
+    for (const char *f : { "arcade/sf2.zip", "arcade/sf2ce.zip", "arcade/neogeo.zip", "arcade/samples/dkong.zip", "arcade/dkong.zip", "arcade/kinst.7z", "arcade/kinst/kinst.chd", "neogeo/mslug3.zip",
+                           "Neo Geo CD/Sky Orchard (Japan).chd", "PC Engine/Hill.pce", "PC Engine/Moon Tide (Japan).chd", "amiga/Turtle (Disk 1).adf", "amiga/Rift (Europe).chd", "c64/Boulder Bay.d64", "dos/Harbor.zip", "naomi/18wheelr.zip" })
+        write(roms + u'/' + QLatin1String(f), "x");
+    write(roms + "/amiga/Turtle.m3u"_L1, "Turtle (Disk 1).adf\n");
+    QCOMPARE(foundIn(roms + "/arcade"_L1, u"arcade"_s), (QStringList{ u"arcade:Donkey Kong|dkong.zip"_s, u"arcade:Killer Instinct|kinst.7z"_s, u"arcade:Street Fighter II': Champion Edition|sf2ce.zip"_s, u"arcade:Street Fighter II: The World Warrior|sf2.zip"_s }));
+    const QStringList each = foundIn(roms, u"several"_s);
+    for (const QString &want : { u"neogeo:Metal Slug 3|mslug3.zip"_s, u"neocd:Sky Orchard|Sky Orchard (Japan).chd"_s, u"pce:Hill|Hill.pce"_s, u"pcecd:Moon Tide|Moon Tide (Japan).chd"_s, u"amiga:Turtle|Turtle.m3u"_s,
+                                 u"cd32:Rift|Rift (Europe).chd"_s, u"c64:Boulder Bay|Boulder Bay.d64"_s, u"dos:Harbor|Harbor.zip"_s, u"naomi:18 Wheeler|18wheelr.zip"_s })
+        QVERIFY2(each.contains(want), qPrintable(want + u" in "_s + each.join(u", "_s)));
+    QCOMPARE(each.size(), 13);
+    // Names of folders that begin like another console's
+    for (const auto &[folder, console] : { std::pair("Xbox 360 games", "xbox360"), std::pair("SNK - Neo Geo CD", "neocd"), std::pair("SNK - Neo Geo", "neogeo"), std::pair("NEC - PC Engine CD - TurboGrafx-CD", "pcecd"), std::pair("MAME", "arcade") }) {
+        const QString at = dir.path() + "/named/"_L1 + QLatin1String(folder);
+        write(at + "/thing."_L1 + Emulators::console(QLatin1String(console))->extensions.first(), "x");
+        QCOMPARE(Emulators::look(at).first().toMap()[u"console"_s].toString(), QLatin1String(console));
+    }
+
+    // Sets of one game are its versions, told apart by what their titles say
+    const auto rom = [](const QString &file) { Game g; g.source = u"rom"_s; g.platform = u"arcade"_s; g.path = "/x/"_L1 + file; g.name = Emulators::gameName(g.platform, file); return g; };
+    const Game a = rom(u"sf2.zip"_s), b = rom(u"sf2ua.zip"_s);
+    QCOMPARE(Emulators::setOf(a), Emulators::setOf(b));
+    QVERIFY(Emulators::tags(a).first().startsWith("World"_L1) && Emulators::tags(b).first().startsWith("US"_L1));
+    // Known by their short names there
+    QCOMPARE(Achievements::romHash(u"/nowhere/sf2.zip"_s, u"arcade"_s), QString::fromLatin1(QCryptographicHash::hash("sf2", QCryptographicHash::Md5).toHex()));
+    const auto boxes = Online::boxes({ u"Aero Fighters 2 _ Sonic Wings 2"_s, u"Street Fighter II_ The World Warrior (World 910522)"_s });
+    QCOMPARE(Online::boxName(boxes, Emulators::titled(u"neogeo"_s, u"/x/sonicwi2.zip"_s)), u"Aero Fighters 2 _ Sonic Wings 2"_s);
+    QCOMPARE(Online::boxName(boxes, Emulators::titled(u"arcade"_s, u"/x/sf2.zip"_s)), u"Street Fighter II_ The World Warrior (World 910522)"_s);
+
+    // MAME by itself gets the name, and the folders to look in
+    const auto back = qScopeGuard([&] { QSettings().clear(); QDir(QDir::homePath() + "/.mame"_L1).removeRecursively(); });
+    write(QDir::homePath() + "/.mame/mame.ini"_L1, "# x\nrompath                   \"$HOME/mame/roms;/srv/my roms\"\nhashpath hash\n");
+    const QString mame = dir.path() + "/mame-bin"_L1;
+    write(mame, "x");
+    Emulators e;
+    e.setWay(u"mame"_s, mame);
+    QCOMPARE(e.start(u"arcade"_s, roms + "/arcade/sf2.zip"_L1, {}).command,
+             (QStringList{ mame, u"-rompath"_s, roms + "/arcade;"_L1 + roms + u';' + QDir::homePath() + "/mame/roms;/srv/my roms"_L1, u"-nowindow"_s, u"-skip_gameinfo"_s, u"sf2"_s }));
+}
+
+void TestCore::appImages()
+{
+    const QString apps = QDir::homePath() + "/Applications"_L1;
+    QSettings().clear();
+    const auto back = qScopeGuard([&] { QDir(apps).removeRecursively(); QSettings().clear(); });
+    const auto put = [&](const QString &name, int daysOld, bool program = true) {
+        write(apps + u'/' + name, "x");
+        QFile f(apps + u'/' + name);
+        QVERIFY(f.open(QIODevice::ReadWrite) && f.setFileTime(QDateTime::currentDateTime().addDays(-daysOld), QFileDevice::FileModificationTime));
+        f.close();
+        if (program)
+            f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
+    };
+    const QString game = apps + "/roms/Snow.zar"_L1;
+    write(game, "x");
+    Emulators e;
+    QVERIFY(e.missing(u"xbox360"_s).contains("Xenia"_L1));
+    put(u"xenia_edge_20261201.0_linux.AppImage"_s, 20);
+    put(u"Xenia/xenia_edge_20261230.0_linux.AppImage"_s, 1);
+    put(u"xenia_edge_20261231.0_linux.AppImage"_s, 0, false); // not allowed to run
+    put(u"Edenrock-notes.AppImage"_s, 0); // not Eden
+    QTRY_COMPARE_WITH_TIMEOUT(e.start(u"xbox360"_s, game, {}).command, (QStringList{ apps + "/Xenia/xenia_edge_20261230.0_linux.AppImage"_L1, u"--fullscreen=true"_s, game }), 5000);
+    QVERIFY(!e.start(u"switch"_s, game, {}).error.isEmpty());
+    // One that was chosen counts until it's gone; then the newest does
+    const QString old = apps + "/xenia_edge_20261201.0_linux.AppImage"_L1;
+    e.setWay(u"xenia"_s, old);
+    QCOMPARE(e.start(u"xbox360"_s, game, {}).command.first(), old);
+    QVERIFY(QFile::remove(old));
+    QCOMPARE(e.start(u"xbox360"_s, game, {}).command.first(), apps + "/Xenia/xenia_edge_20261230.0_linux.AppImage"_L1);
+    for (const QVariant &v : e.list())
+        if (v.toMap()[u"id"_s] == u"xenia"_s) {
+            QCOMPARE(v.toMap()[u"way"_s].toString(), u"appimage"_s);
+            QCOMPARE(v.toMap()[u"consoles"_s].toString(), u"Xbox 360"_s);
+        }
 }
 #endif
 

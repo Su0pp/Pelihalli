@@ -206,7 +206,7 @@ QStringList Backups::sharedPlaces(const QString &emulator, bool sandboxed)
     static const QHash<QString, QString> apps{ { u"pcsx2"_s, u"net.pcsx2.PCSX2"_s }, { u"ppsspp"_s, u"org.ppsspp.PPSSPP"_s }, { u"rpcs3"_s, u"net.rpcs3.RPCS3"_s },
                                                { u"dolphin"_s, u"org.DolphinEmu.dolphin-emu"_s }, { u"eden"_s, u"dev.eden_emu.eden"_s },
                                                { u"duckstation"_s, u"org.duckstation.DuckStation"_s }, { u"cemu"_s, u"info.cemu.Cemu"_s }, { u"azahar"_s, u"org.azahar_emu.Azahar"_s }, { u"scummvm"_s, u"org.scummvm.ScummVM"_s },
-                                               { u"shadps4"_s, u"net.shadps4.shadPS4"_s }, { u"vita3k"_s, {} } };
+                                               { u"shadps4"_s, u"net.shadps4.shadPS4"_s }, { u"vita3k"_s, {} }, { u"xenia"_s, {} } };
     if (!apps.contains(emulator))
         return {};
     const QString app = QDir::homePath() + "/.var/app/"_L1 + apps.value(emulator);
@@ -224,6 +224,15 @@ QStringList Backups::sharedPlaces(const QString &emulator, bool sandboxed)
         return { config + "/duckstation/memcards"_L1, data + "/duckstation/memcards"_L1 };
     if (emulator == "cemu"_L1)
         return { data + "/Cemu/mlc01/usr/save/00050000"_L1 };
+    if (emulator == "xenia"_L1) { // a folder for each profile; the one of zeros has the games' add-ons and updates
+        const QString content = data + "/Xenia/content"_L1;
+        static const QRegularExpression profile(u"^(?!0+$)[0-9A-Fa-f]{16}$"_s);
+        QStringList out;
+        for (const QString &d : QDir(content).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            if (profile.match(d).hasMatch())
+                out << content + u'/' + d;
+        return out.isEmpty() ? QStringList{ content + "/E000000000000000"_L1 } : out;
+    }
     if (emulator == "azahar"_L1)
         return { data + "/azahar-emu/sdmc/Nintendo 3DS"_L1 };
     if (emulator == "scummvm"_L1)

@@ -1160,12 +1160,13 @@ private slots:
         qputenv("PELIHALLI_LAUNCHERS_API", "http:/""/127.0.0.1:" + QByteArray::number(web.serverPort()));
 
         // EA's installer leaves its program in a folder named after the version. Told to start a game, it
-        // stays open and the game runs beside it, under its Windows name.
+        // stays open and the game runs beside it, under its Windows name. That's a shell, as NixOS' sleep goes
+        // by the name it's called with, and there's no such program in it.
         write(home("/bin/umu-run"), "#!" + QStandardPaths::findExecutable(u"bash"_s).toUtf8() + R"(
 echo "$PROTON_VERB|$PROTONPATH|$WINEPREFIX|$*" >> "$HOME/umu.log"
 case "$*" in
 *EAappInstaller.exe*) d="$WINEPREFIX/drive_c/Program Files/Electronic Arts/EA Desktop/13.5/EA Desktop"; mkdir -p "$d"; touch "$d/EALauncher.exe"; exit;;
-*launch*) (unset PELIHALLI_SESSION; exec -a 'C:\Program Files\EA Games\Star Harbour\bin\Star.exe' sleep 60) & ;;
+*launch*) (unset PELIHALLI_SESSION; exec -a 'C:\Program Files\EA Games\Star Harbour\bin\Star.exe' "$BASH" -c 'sleep 60; :') & ;;
 esac
 sleep 60
 )");

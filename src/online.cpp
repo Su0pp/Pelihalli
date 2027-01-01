@@ -1048,10 +1048,10 @@ QString Online::boxName(const Boxes &boxes, const QString &file)
     return best;
 }
 
-void Online::boxNames(const QString &console, const std::function<void(const Boxes &)> &done)
+// `console` is one of them for the files here, `called` its name there
+void Online::boxNames(const QString &console, const QString &called, const std::function<void(const Boxes &)> &done)
 {
-    const Emulators::Console *c = Emulators::console(console);
-    if (!c || c->covers.isEmpty() || m_boxes.contains(console)) {
+    if (m_boxes.contains(console)) {
         done(m_boxes.value(console));
         return;
     }
@@ -1068,7 +1068,7 @@ void Online::boxNames(const QString &console, const std::function<void(const Box
     m_boxesAsked[console] << done;
     if (m_boxesAsked.value(console).size() > 1)
         return;
-    get(QUrl(address(u"boxes"_s, u'/' + QString::fromLatin1(QUrl::toPercentEncoding(c->covers)) + "/Named_Boxarts/"_L1)), [this, console, file, read](int status, const QByteArray &body) {
+    get(QUrl(address(u"boxes"_s, u'/' + QString::fromLatin1(QUrl::toPercentEncoding(called)) + "/Named_Boxarts/"_L1)), [this, console, file, read](int status, const QByteArray &body) {
         QStringList names;
         static const QRegularExpression link(u"href=\"([^\"/?]+)\\.png\""_s);
         for (auto it = link.globalMatch(QString::fromUtf8(body)); it.hasNext();)
@@ -1090,25 +1090,35 @@ void Online::boxNames(const QString &console, const std::function<void(const Box
     });
 }
 
-void Online::boxCover(const QString &id)
+void Online::boxCover(const QString &id, int list)
 {
     const Game *g = m_games->find(id);
-    if (!g || !g->art(u"cover"_s).isEmpty())
+    const Emulators::Console *c = g ? Emulators::console(g->platform) : nullptr;
+    if (!c || !g->art(u"cover"_s).isEmpty())
         return;
-    boxNames(g->platform, [this, id](const Boxes &names) {
+    // Arcade games are on more than one list
+    const QStringList lists = c->covers.split(u'|', Qt::SkipEmptyParts);
+    const auto otherwise = [this, id] {
+        if (const Entry e = m_info.value(id); !e.json.isEmpty())
+            igdbPictures(id, e.json.get());
+    };
+    if (list >= lists.size()) {
+        otherwise();
+        return;
+    }
+    boxNames(list ? c->id + u'-' + QString::number(list) : c->id, lists.at(list), [this, id, list, called = lists.at(list)](const Boxes &names) {
         const Game *g = m_games->find(id);
-        const Emulators::Console *c = g ? Emulators::console(g->platform) : nullptr;
-        if (!c || !g->art(u"cover"_s).isEmpty())
+        if (!g || !g->art(u"cover"_s).isEmpty())
             return;
         // A PlayStation 3 game's file is called the same in all of them
-        QString name = boxName(names, g->platform == "ps3"_L1 ? g->name + u'.' : g->path);
+        QString name = boxName(names, g->platform == "ps3"_L1 ? g->name + u'.' : Emulators::titled(g->platform, g->path));
         if (name.isEmpty())
             name = boxName(names, g->name + u'.');
         if (!name.isEmpty())
-            download(id, u"cover"_s, address(u"boxes"_s, u'/' + QString::fromLatin1(QUrl::toPercentEncoding(c->covers)) + "/Named_Boxarts/"_L1
+            download(id, u"cover"_s, address(u"boxes"_s, u'/' + QString::fromLatin1(QUrl::toPercentEncoding(called)) + "/Named_Boxarts/"_L1
                                                              + QString::fromLatin1(QUrl::toPercentEncoding(name)) + ".png"_L1), false, true);
-        else if (const Entry e = m_info.value(id); !e.json.isEmpty())
-            igdbPictures(id, e.json.get());
+        else
+            boxCover(id, list + 1);
     });
 }
 

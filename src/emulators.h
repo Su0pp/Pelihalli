@@ -19,7 +19,7 @@ class Emulators : public QObject
     Q_OBJECT
     QML_ANONYMOUS
     // [{ id, name, found, way, ways: [{ id, name }], consoles, needs }]. `way` is how it's started:
-    // "native", "flatpak", or the file chosen for it.
+    // "native", "flatpak", "appimage" for the newest one there is, or the file chosen for it.
     Q_PROPERTY(QVariantList list READ list NOTIFY changed)
     // [{ path, console, name, there }]
     Q_PROPERTY(QVariantList folders READ folders NOTIFY changed)
@@ -32,7 +32,7 @@ public:
         QStringList extensions;
         QStringList emulators;   // best first, without RetroArch
         QStringList cores;       // RetroArch's, best first
-        QString covers;          // its name on RetroArch's server of covers; "" when it has none
+        QString covers;          // its names on RetroArch's server of covers, "a|b"; "" when it has none
         QByteArray igdb;         // its numbers on IGDB
     };
     // The console of a folder with games for more than one: each file is judged by itself
@@ -93,6 +93,10 @@ public:
     // Public for the tests
     static QList<Game> gamesIn(const Folder &folder, const QStringList &except = {}, QStringList *unknown = nullptr);
     QString report() const; // what was found and where, for `pelihalli --emulators`
+    // The same from an arcade game's short name: ("arcade", "sf2.zip") → "Street Fighter II: The World Warrior"
+    static QString gameName(const QString &console, const QString &file);
+    // A name for the file as the usual lists of games write it, where its own is a short one
+    static QString titled(const QString &console, const QString &file);
     Q_INVOKABLE static QString cleanName(const QString &file);  // "Zelda, The (USA) (Rev 1).gba" → "The Zelda"
     static QString discConsole(const QString &file); // from the disc itself, or ""
     static QHash<QString, QString> readSfo(const QByteArray &data);
@@ -110,6 +114,7 @@ private:
     static const QList<Program> &programs();
     static const Program *program(const QString &id);
     QString resolve(const QString &console, const QString &wanted) const; // the choice that counts
+    static QString fileOf(const Program &p, const QString &way); // the program itself
     QString wayOf(const Program &p) const; // "" when it isn't there
     QStringList cores() const;             // that RetroArch has, without "_libretro.so"
     void save();

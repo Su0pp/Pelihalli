@@ -2603,7 +2603,7 @@ QString Library::saveOwn(const QString &id, const QVariantMap &fields)
         g.platform = console;
     }
     if (g.name.isEmpty())
-        g.name = g.emulated() ? Emulators::cleanName(g.path) : nameFromPath(g.path);
+        g.name = g.emulated() ? Emulators::gameName(g.platform, g.path) : nameFromPath(g.path);
     g.options = fields.value(u"options"_s).toString().trimmed();
     QString cover = fields.value(u"cover"_s).toString().trimmed();
     if (cover.startsWith("file://"_L1))

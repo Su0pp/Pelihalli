@@ -773,7 +773,7 @@ folder for each console; the consoles are recognised by the folders' names or by
 corrected before adding. A folder with games for *Several consoles* works too: each file is judged by itself.
 The folders your emulators already use, or last opened a game from, are offered right away, and so are
 folders next to them that are named after an emulator or a console. Some files, such
-as `.chd`, don't say which console they're for, unless they're in a folder named after it.
+as `.chd` and arcade games' `.zip`, don't say which console they're for, unless they're in a folder named after it.
 The files are only read, and new ones show up by themselves. A single game can also be added with *A
 game's file…*. Pelihalli doesn't come with games, or with the system files that some consoles need.
 
@@ -784,7 +784,8 @@ game's file…*. Pelihalli doesn't come with games, or with the system files tha
 | Dolphin | GameCube, Wii | `org.DolphinEmu.dolphin-emu` |
 | DuckStation | PlayStation | `org.duckstation.DuckStation` |
 | Eden | Nintendo Switch | `dev.eden_emu.eden` |
-| Flycast | Dreamcast | `org.flycast.Flycast` |
+| Flycast | Dreamcast, NAOMI and Atomiswave | `org.flycast.Flycast` |
+| MAME | Arcade, Neo Geo | `org.mamedev.MAME` |
 | melonDS | Nintendo DS | `net.kuribo64.melonDS` |
 | mGBA | Game Boy, Game Boy Color, Game Boy Advance | `io.mgba.mGBA` |
 | PCSX2 | PlayStation 2 | `net.pcsx2.PCSX2` |
@@ -794,10 +795,25 @@ game's file…*. Pelihalli doesn't come with games, or with the system files tha
 | shadPS4 | PlayStation 4 | `net.shadps4.shadPS4` |
 | Vita3K | PlayStation Vita, the games installed in it | none; use its AppImage or a package |
 | xemu | Xbox, as `.xiso` images | `app.xemu.xemu` |
-| RetroArch | NES, Super Nintendo, Nintendo 64, Nintendo 3DS, Virtual Boy, PlayStation, Mega Drive, Mega-CD, 32X, Master System, Game Gear, Saturn, Dreamcast, PC Engine, Neo Geo Pocket, WonderSwan, Atari 2600, 7800 and Lynx, and some of the above | `org.libretro.RetroArch` |
+| Xenia | Xbox 360 | none; use the AppImage of [Xenia Edge](https://github.com/has207/xenia-edge/releases) |
+| RetroArch | see below | `org.libretro.RetroArch` |
 
-- Each works as a regular program, a Flatpak, or a file you choose, such as an AppImage. Settings, under
-  *Emulators*, says which were found and lets you choose. When both are installed the regular one is used.
+RetroArch runs these with its cores, and most of the above as well:
+
+| | |
+| --- | --- |
+| Nintendo | NES, Super Nintendo, Nintendo 64, Virtual Boy, Pokémon Mini |
+| Sega | SG-1000, Master System, Game Gear, Mega Drive, Mega-CD, 32X, Saturn |
+| Atari | 2600, 5200, 7800, Jaguar, Lynx |
+| Others | PC Engine and its CDs, Neo Geo CD, Neo Geo Pocket, WonderSwan, 3DO, ColecoVision, Intellivision, Vectrex |
+| Arcade | FinalBurn Neo and MAME, Neo Geo, NAOMI and Atomiswave |
+| Computers | Amiga, Amiga CD32, Commodore 64, MSX, and DOS with DOSBox-pure |
+
+- Each works as a regular program, a Flatpak, an AppImage, or any other file you choose. Settings, under
+  *Emulators*, says which were found and lets you choose. The regular one is used first, then the Flatpak.
+- **AppImages** are found in `~/Applications`, `~/AppImages`, `~/Games`, `~/Emulators`, in folders in those, in
+  `~/.local/bin`, `~/bin`, the desktop and the downloads folder, once they're allowed to run. Of several versions
+  the newest file is used, also when the one you chose has been replaced by an update.
 - **Open** in Settings, or in *Emulator…* in a game's menu, starts the emulator by itself, for its settings.
 - **RetroArch** runs a console with a core that you've downloaded in it, under *Online Updater*.
 - **When several can run a console**, choose the usual one in Settings, or one for a single game with
@@ -813,6 +829,14 @@ game's file…*. Pelihalli doesn't come with games, or with the system files tha
   the emulator can change them.
 - **System files** that DuckStation, PCSX2, xemu, RPCS3, Eden, Vita3K or RetroArch still need are named on the game's
   page and in Settings, along with where they belong. Pelihalli only looks whether they're there.
+- **Xbox 360** games are found as `.iso` and `.zar` files, unpacked with their `default.xex`, and as the packages
+  without an ending that the console's store and hard disk use, which go by the name written in them. Add-ons and
+  updates aren't listed; install those in Xenia. A folder with games for both Xboxes works too.
+- **Arcade games** stay in the zips they come in, under their short names such as `sf2.zip`, as the emulators
+  go by those. Pelihalli knows the titles of about 34,000 of them, and leaves out BIOS files, devices and samples. Which
+  set works depends on the version of the emulator; choose another in *Emulator…* when one doesn't. Neo Geo
+  needs `neogeo.zip`, next to the games or among RetroArch's system files.
+- **DOS** games are zips, one for each game, as DOSBox-pure takes them.
 - **PlayStation 4 and Wii U** games can be unpacked folders. Updates and add-ons next to them aren't listed as games.
 - **PlayStation, Dreamcast and Nintendo 3DS** had only RetroArch before 0.18. If you used it for them, it stays chosen,
   as your saves are there; Settings can change that.
@@ -1140,3 +1164,7 @@ The icons in `qml/Icons.qml` come from [Material Design Icons](https://pictogram
 by Pictogrammers, under the Apache License 2.0, and the Epic Games one from
 [Simple Icons](https://simpleicons.org) (CC0), as do those of itch.io, Humble Bundle, EA, Ubisoft and Battle.net. Pelihalli isn't
 affiliated with Valve, Epic Games, GOG, itch.io, Humble Bundle, EA, Ubisoft, Blizzard, SteamGridDB or IGDB.
+
+The titles of arcade games in `data/arcade.txt` come from the lists for FBNeo and MAME in
+[libretro-database](https://github.com/libretro/libretro-database), under the
+[Creative Commons Attribution-ShareAlike 4.0](https://creativecommons.org/licenses/by-sa/4.0/) licence.
