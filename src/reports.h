@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QObject>
 #include <QQmlEngine>
+#include <QSize>
 #include <QThreadPool>
 #include <QTimer>
 #include <QVariantList>
@@ -29,10 +30,19 @@ public:
     // A game's sessions, newest first: [{ token, started, seconds, fps, low, cpu, cpuTemp, gpu, gpuTemp,
     // memory, memoryTotal, vram, vramTotal, points: { fps, cpuTemp, gpuTemp } }]. What isn't known isn't there.
     // cpu and gpu are percent on average, the temperatures and memory (GiB) the highest there were.
+    // setup: { by, with: [] } is what it ran with: Proton or an emulator, and the rest, in words.
     Q_INVOKABLE QVariantList of(const QString &id, int revision = 0) const;
     Q_INVOKABLE void remove(const QString &id, const QString &token);
 
-    struct Running { QString token; qint64 started = 0, seconds = 0; };
+    // The same sessions by what they ran with, best first: { verdict: "best" | "same" | "", common: [],
+    // setups: [{ by, with: [], sessions, seconds, fps, low, gpuTemp }] }. Only those with a frame rate.
+    Q_INVOKABLE QVariantMap compare(const QString &id, int revision = 0) const;
+    static QVariantMap compared(const QVariantList &reports);
+
+    // `by` is the emulator, when there's one; `screen` what it was set to
+    struct Running { QString token; qint64 started = 0, seconds = 0; QList<qint64> pids = {}; QString by = {}; QSize screen = {}; };
+    // What a game runs with, from its own processes: that's right for Steam's games as well, whatever set it
+    static QVariantMap setupOf(const Running &game, const QString &proc = QStringLiteral("/proc"));
     void follow(const QHash<QString, Running> &games); // those that are on, by id
 
     // Numbers as they come in, kept as at most `most` averages over equal times. Public for the tests.
@@ -57,7 +67,7 @@ signals:
     void made(const QString &id, const QVariantMap &report);
 
 private:
-    struct Record { Running now; QHash<QString, Series> series; double memoryTotal = 0, vramTotal = 0; };
+    struct Record { Running now; QHash<QString, Series> series; double memoryTotal = 0, vramTotal = 0; QVariantMap setup = {}; };
     void look();
     void finish(const QString &id, const Record &record);
 

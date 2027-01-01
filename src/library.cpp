@@ -528,6 +528,7 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
         if (const Game *g = m_model.find(s.gameId)) {
             session.base = g->playtime; // as of when it was last seen
             m_sessions.insert(s.gameId, session);
+            m_states.resume(s.gameId, s.token);
         } else {
             m_db.endSession(s.token, s.seen, s.before);
         }
@@ -632,6 +633,7 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     QTimer::singleShot(0, &m_pace, &Pace::look);
     connect(&m_captures, &Captures::message, this, &Library::message);
     connect(&m_captures, &Captures::failed, this, &Library::failed);
+    connect(&m_states, &States::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_captures, [this] { m_captures.setSteam(m_steam.root, m_user.accountId); });
     connect(&m_display, &GameDisplay::failed, this, &Library::failed);
     connect(&m_deals, &Deals::message, this, &Library::message);
@@ -1735,9 +1737,13 @@ QString Library::play(const QString &id)
     const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QProcessEnvironment env = gameEnvironment(token);
     if (g.emulated()) {
-        const Emulators::Start how = m_emulators.start(g.platform, g.path, g.proton);
+        Emulators::Start how = m_emulators.start(g.platform, g.path, g.proton);
         if (!how.error.isEmpty())
             return fail(how.error);
+        m_emulatorsOn.insert(id, how.name);
+        if (how.retro && !once.plain)
+            for (const QString &a : m_states.prepare(id, token, g.platform, g.path, how.about))
+                how.command.insert(how.command.indexOf("-L"_L1), a);
         return start(g, token, how.command, file.absolutePath(), env, how.flatpak) ? QString() : u"error"_s;
     }
     QStringList cmd;
@@ -1958,7 +1964,8 @@ bool Library::run(const Game &g, const QStringList &command, const QString &work
     p.setArguments({ u"-c"_s, Processes::shellCommand(once.plain ? QString() : g.options, cmd) + (flatpak ? "\nexit $?"_L1 : ""_L1) });
     p.setWorkingDirectory(workdir);
     p.setProcessEnvironment(env);
-    p.setStandardInputFile(QProcess::nullDevice());
+    const QString commands = m_states.input(id);
+    p.setStandardInputFile(commands.isEmpty() ? QProcess::nullDevice() : commands);
     p.setStandardOutputFile(logPath(id));
     p.setProcessChannelMode(QProcess::MergedChannels);
     if (!p.startDetached()) {
@@ -2281,8 +2288,9 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
         QHash<QString, Reports::Running> reported;
         for (auto it = playing.cbegin(); it != playing.cend(); ++it)
             if (const Session &s = m_sessions[it.key()]; true)
-                reported.insert(it.key(), { s.token, s.started, s.seconds });
+                reported.insert(it.key(), { s.token, s.started, s.seconds, *it, m_emulatorsOn.value(it.key()), m_display.size().isValid() ? m_display.size() : screenSize() });
         m_reports.follow(reported);
+        m_states.follow(QSet<QString>(m_sessions.keyBegin(), m_sessions.keyEnd()));
     }
 
     for (auto it = m_starting.begin(); it != m_starting.end();) {

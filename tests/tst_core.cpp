@@ -2364,6 +2364,10 @@ last: 'wrapped
     }
 
     void xenia();
+    void retroSettings();
+    void retroStates();
+    void setups();
+    void setupsCompared();
     void arcade();
     void appImages();
 
@@ -5405,6 +5409,155 @@ void TestCore::appImages()
             QCOMPARE(v.toMap()[u"way"_s].toString(), u"appimage"_s);
             QCOMPARE(v.toMap()[u"consoles"_s].toString(), u"Xbox 360"_s);
         }
+}
+
+static QByteArray contents(const QString &path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+void TestCore::retroSettings()
+{
+    const QString cfg = u"audio = \"x\"\nstdin_cmd_enable = \"true\"\nrewind_enable = \"true\"\nstate_slot = \"14\"\nsavestate_auto_index = \"false\"\nlast = \"$1 \\\\ y\"\n"_s;
+    const QHash<QString, QString> ours{ { u"stdin_cmd_enable"_s, u"true"_s }, { u"rewind_enable"_s, u"true"_s }, { u"state_slot"_s, QString() }, { u"savestate_auto_index"_s, u"true"_s }, { u"nowhere"_s, u"1"_s } };
+    const QHash<QString, QString> before{ { u"stdin_cmd_enable"_s, u"false"_s }, { u"state_slot"_s, u"2"_s }, { u"savestate_auto_index"_s, u"false"_s } };
+    // What had no line loses it, the slot goes back whatever it is, and what was changed meanwhile stays
+    QCOMPARE(States::restored(cfg, ours, before), u"audio = \"x\"\nstdin_cmd_enable = \"false\"\nstate_slot = \"2\"\nsavestate_auto_index = \"false\"\nlast = \"$1 \\\\ y\"\n"_s);
+}
+
+void TestCore::retroStates()
+{
+    QSettings().clear();
+    QTemporaryDir dir;
+    const QString config = dir.path() + "/retroarch"_L1, folder = dir.path() + "/states"_L1, game = dir.path() + "/roms/Kite (USA).sfc"_L1, cfg = config + "/retroarch.cfg"_L1;
+    const QByteArray own = "video = \"gl\"\nstate_slot = \"3\"\nsavestate_auto_index = \"false\"\n";
+    write(cfg, own);
+    for (const char *f : { "Snes9x/Kite (USA).state", "Snes9x/Kite (USA).state4", "Snes9x/Kite (USA).state4.png", "Snes9x/Kite (USA).state.auto", "Snes9x/Kite.state9", "bsnes/Kite (USA).state7" })
+        write(folder + u'/' + QLatin1String(f), "x");
+    const States::Retro retro{ config, folder, false, u"Snes9x"_s };
+    States s;
+    QVERIFY(!s.of(u"a"_s)[u"works"_s].toBool());
+    QCOMPARE(s.prepare(u"a"_s, u"tok"_s, u"snes"_s, game, retro), QStringList{ "--appendconfig="_L1 + config + "/pelihalli.cfg"_L1 });
+    const QString extra = contents(config + "/pelihalli.cfg"_L1);
+    for (const char *line : { "stdin_cmd_enable = \"true\"", "savestate_auto_index = \"true\"", "rewind_enable = \"true\"", "rewind_granularity = \"3\"" })
+        QVERIFY2(extra.contains(QLatin1String(line)), line);
+    QCOMPARE(contents(cfg), own); // only RetroArch itself writes there while it's on
+
+    const auto slots_ = [&s] { QList<int> out; for (const QVariant &v : s.of(u"a"_s)[u"states"_s].toList()) out << v.toMap()[u"slot"_s].toInt(); std::sort(out.begin(), out.end()); return out; };
+    QCOMPARE(slots_(), (QList<int>{ 0, 4 }));
+    for (const QVariant &v : s.of(u"a"_s)[u"states"_s].toList())
+        QCOMPARE(v.toMap()[u"picture"_s].toString().isEmpty(), v.toMap()[u"slot"_s].toInt() != 4);
+
+    // A stand-in for RetroArch: writes down what it's told, and a state when it's told to
+    const QString told = dir.path() + "/told"_L1;
+    QProcess p;
+    p.setStandardInputFile(s.input(u"a"_s));
+    p.start(u"/bin/sh"_s, { u"-c"_s, u"while read -r l; do echo \"$l\" >> \"$0\"; [ \"$l\" = SAVE_STATE ] && echo new > \"$1\"; done"_s, told, folder + "/Snes9x/Kite (USA).state5"_L1 });
+    QVERIFY(p.waitForStarted());
+    QSignalSpy failed(&s, &States::failed);
+    s.save(u"a"_s);
+    QTRY_COMPARE(slots_(), (QList<int>{ 0, 4, 5 }));
+    s.load(u"a"_s, 4);
+    QTRY_VERIFY(contents(told).contains("LOAD_STATE_SLOT 4\n"));
+    s.rewind(u"a"_s, 1);
+    QTest::qWait(1400); // a third of the time it goes back by, after the wait
+    const qsizetype steps = contents(told).count("REWIND\n");
+    QVERIFY2(steps > 15 && steps <= 43, qPrintable(QString::number(steps)));
+    s.fastForward(u"a"_s);
+    QTRY_VERIFY(contents(told).endsWith("FAST_FORWARD\n"));
+    QCOMPARE(failed.size(), 0);
+
+    // Pelihalli was closed in between
+    {
+        States later;
+        later.resume(u"a"_s, u"tok"_s);
+        QVERIFY(later.of(u"a"_s)[u"works"_s].toBool() && later.of(u"a"_s)[u"rewinds"_s].toBool());
+        later.load(u"a"_s, 0);
+        QTRY_VERIFY(contents(told).endsWith("LOAD_STATE_SLOT 0\n"));
+        later.resume(u"b"_s, u"none"_s);
+        QVERIFY(!later.of(u"b"_s)[u"works"_s].toBool());
+    }
+    // A save that doesn't come is said
+    p.kill();
+    p.waitForFinished();
+    s.save(u"a"_s);
+    QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 12000);
+
+    // It closes, and has written everything down
+    write(cfg, "video = \"vulkan\"\nstate_slot = \"5\"\nsavestate_auto_index = \"true\"\nstdin_cmd_enable = \"true\"\nrewind_enable = \"true\"\nrewind_granularity = \"3\"\n");
+    const QString pipe = s.input(u"a"_s);
+    s.follow({ u"a"_s });
+    QVERIFY(QFileInfo::exists(pipe));
+    s.follow({});
+    QVERIFY(!QFileInfo::exists(pipe) && s.input(u"a"_s).isEmpty());
+    QCOMPARE(contents(cfg), QByteArray("video = \"vulkan\"\nstate_slot = \"3\"\nsavestate_auto_index = \"false\"\n"));
+    QVERIFY(!QFileInfo::exists(config + "/pelihalli-before.json"_L1) && !QFileInfo::exists(config + "/pelihalli.cfg"_L1));
+
+    // Rewinding is for the light ones, or as the user has it
+    s.prepare(u"n"_s, u"t2"_s, u"n64"_s, game, retro);
+    QVERIFY(!s.of(u"n"_s)[u"rewinds"_s].toBool() && !contents(config + "/pelihalli.cfg"_L1).contains("rewind"));
+    s.follow({});
+    write(cfg, "rewind_enable = \"true\"\nrewind_granularity = \"2\"\n");
+    s.prepare(u"n"_s, u"t3"_s, u"n64"_s, game, retro);
+    QVERIFY(s.of(u"n"_s)[u"rewinds"_s].toBool() && !contents(config + "/pelihalli.cfg"_L1).contains("rewind"));
+    s.follow({});
+    s.setOn(false);
+    QVERIFY(s.prepare(u"n"_s, u"t4"_s, u"n64"_s, game, retro).isEmpty());
+    QSettings().clear();
+}
+
+void TestCore::setups()
+{
+    QTemporaryDir dir;
+    const auto process = [&](int pid, int parent, const QByteArray &line, const QByteArray &env) {
+        const QString at = dir.path() + u"/proc/%1"_s.arg(pid);
+        write(at + "/cmdline"_L1, line);
+        write(at + "/environ"_L1, env);
+        write(at + "/stat"_L1, QByteArray::number(pid) + " (x) S " + QByteArray::number(parent) + " 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 1 1");
+        write(at + "/status"_L1, "Name:\tx\nPPid:\t" + QByteArray::number(parent) + "\n");
+    };
+    const QString proc = dir.path() + "/proc"_L1, tools = dir.path() + "/common/"_L1;
+    write(tools + "Proton - Experimental/version"_L1, "1767000000 experimental-10.0-20261229\n");
+    write(tools + "GE-Proton10-30/version"_L1, "1767000000 GE-Proton10-30\n");
+    process(10, 1, QByteArray("gamescope\0-w\0001280\0-h\000720\0-F\0fsr\0--\0wine\0", 45), "A=1");
+    process(11, 10, "game.exe", QByteArray("STEAM_COMPAT_TOOL_PATHS=" + tools.toUtf8() + "Proton - Experimental:/x/SteamLinuxRuntime_sniper") + '\0' + "LD_PRELOAD=:libgamemodeauto.so.0" + '\0' + "MANGOHUD_CONFIG=output_folder=/tmp,fps_limit=60" + '\0'
+                            + "PROTON_LOG=1" + '\0' + "PROTON_USE_WINED3D=1" + '\0' + "DXVK_STATE_CACHE_PATH=/x" + '\0' + "WINEFSYNC=1" + '\0');
+    const QVariantMap a = Reports::setupOf({ u"t"_s, 0, 0, { 11 }, {}, QSize(2560, 1440) }, proc);
+    QCOMPARE(a[u"by"_s].toString(), u"Proton - Experimental (10.0-20261229)"_s);
+    QCOMPARE(a[u"with"_s].toStringList(), (QStringList{ u"GameMode"_s, u"Gamescope 1280 × 720 FSR"_s, u"Limit of 60 fps"_s, u"PROTON_USE_WINED3D=1"_s, u"Screen at 2560 × 1440"_s }));
+    process(12, 1, "game", "PROTONPATH=" + tools.toUtf8() + "GE-Proton10-30/");
+    QCOMPARE(Reports::setupOf({ u"t"_s, 0, 0, { 12 } }, proc)[u"by"_s].toString(), u"GE-Proton10-30"_s);
+    process(13, 1, "game", "STEAM_COMPAT_TOOL_PATHS=/x/SteamLinuxRuntime_sniper");
+    QCOMPARE(Reports::setupOf({ u"t"_s, 0, 0, { 13 } }, proc)[u"by"_s].toString(), QString());
+    QCOMPARE(Reports::setupOf({ u"t"_s, 0, 0, { 13 }, u"RetroArch · Snes9x"_s }, proc)[u"by"_s].toString(), u"RetroArch · Snes9x"_s);
+    QVERIFY(Reports::setupOf({ u"t"_s, 0, 0, { 99 } }, proc).isEmpty());
+}
+
+void TestCore::setupsCompared()
+{
+    const auto report = [](const QString &by, const QStringList &with, int seconds, int fps, int low) {
+        return QVariant(QVariantMap{ { u"setup"_s, QVariantMap{ { u"by"_s, by }, { u"with"_s, with } } }, { u"seconds"_s, seconds }, { u"fps"_s, fps }, { u"low"_s, low }, { u"gpuTemp"_s, 70 } });
+    };
+    const QString screen = u"Screen"_s;
+    QVariantMap c = Reports::compared({ report(u"A"_s, { screen }, 3000, 50, 30), report(u"B"_s, { u"GameMode"_s, screen }, 1000, 70, 30), report(u"A"_s, { screen }, 1000, 90, 30),
+                                        QVariantMap{ { u"fps"_s, 300 }, { u"seconds"_s, 10 } }, QVariantMap{ { u"setup"_s, QVariantMap{ { u"by"_s, u"C"_s } } }, { u"seconds"_s, 10 } } });
+    QCOMPARE(c[u"verdict"_s].toString(), u"best"_s);
+    QCOMPARE(c[u"common"_s].toStringList(), QStringList{ screen });
+    QVariantList s = c[u"setups"_s].toList();
+    QCOMPARE(s.size(), 2);
+    QCOMPARE(s[0].toMap()[u"by"_s].toString(), u"B"_s);
+    QCOMPARE(s[0].toMap()[u"with"_s].toStringList(), QStringList{ u"GameMode"_s });
+    QCOMPARE(s[1].toMap()[u"fps"_s].toInt(), 60); // the long session counts three times as much
+    QCOMPARE(s[1].toMap()[u"sessions"_s].toInt(), 2);
+    // All at the screen's rate: the slow moments tell
+    c = Reports::compared({ report(u"A"_s, {}, 100, 60, 40), report(u"B"_s, {}, 100, 59, 55) });
+    QCOMPARE(c[u"setups"_s].toList()[0].toMap()[u"by"_s].toString(), u"B"_s);
+    QCOMPARE(c[u"verdict"_s].toString(), u"best"_s);
+    c = Reports::compared({ report(u"A"_s, {}, 100, 60, 54), report(u"B"_s, {}, 100, 59, 55) });
+    QCOMPARE(c[u"verdict"_s].toString(), u"same"_s);
+    QVERIFY(Reports::compared({ report(u"A"_s, { screen }, 1, 1, 1) })[u"verdict"_s].toString().isEmpty());
+    QVERIFY(Reports::compared({})[u"setups"_s].toList().isEmpty());
 }
 #endif
 

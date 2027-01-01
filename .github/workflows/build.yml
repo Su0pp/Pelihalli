@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+# None at all: the repository is cloned like anybody could, and nothing uses GitHub's token.
+permissions: {}
+
 jobs:
   arch:
     name: Arch Linux (latest Qt)

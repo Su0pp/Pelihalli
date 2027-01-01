@@ -7,7 +7,7 @@ Window {
     id: win
     property string gameId: ""
     property bool open: false     // also while it steps aside for a screenshot
-    property string panel: ""     // "", "achievements", "notes", "sound" or "close"
+    property string panel: ""     // "", "achievements", "notes", "states", "sound" or "close"
     property alias keyboard: osk  // used by NotePad
     readonly property var recorder: Library.recorder
     property string note: ""
@@ -60,9 +60,10 @@ Window {
         panel = panel === p ? "" : p
         if (panel === "achievements") { list.currentIndex = 0; list.positionViewAtBeginning(); list.forceActiveFocus() }
         else if (panel === "notes") pad.focusNote()
+        else if (panel === "states") saved.start()
         else if (panel === "sound") Nav.first(sounds)
         else if (panel === "close") stay.forceActiveFocus(Qt.TabFocusReason)
-        else (p === "close" ? quit : p === "notes" ? scribble : p === "sound" ? tuner : trophies).forceActiveFocus(Qt.TabFocusReason)
+        else (p === "close" ? quit : p === "notes" ? scribble : p === "sound" ? tuner : p === "states" ? bank : trophies).forceActiveFocus(Qt.TabFocusReason)
     }
     readonly property var busy: Library.performance.now
     function degrees(t) { return t > 0 ? qsTr("%1 °C").arg(t) : "" }
@@ -242,6 +243,16 @@ Window {
         }
 
         Rectangle {
+            anchors { fill: sheet; leftMargin: -80; rightMargin: -80 }
+            radius: Theme.radiusXL
+            color: Theme.surface
+            border { width: 1; color: Theme.outline }
+            visible: win.panel === "states"
+            MouseArea { anchors.fill: parent }
+            StatesPanel { id: saved; gameId: win.gameId; anchors { fill: parent; margins: 24 } onDone: win.leave() }
+        }
+
+        Rectangle {
             anchors { horizontalCenter: parent.horizontalCenter; bottom: cards.top; bottomMargin: 24 }
             width: 560
             height: sounds.implicitHeight + 110
@@ -368,6 +379,7 @@ Window {
                 onClicked: win.replay()
             }
             IconButton { id: tuner; anchors.verticalCenter: parent.verticalCenter; visible: win.recorder.works; size: 48; iconSize: 22; checked: win.panel === "sound"; icon: Icons.tune; tip: qsTr("What's heard in recordings"); onClicked: win.show("sound") }
+            Button { id: bank; visible: !!Library.states.of(win.gameId, Library.states.revision).works; large: true; icon: Icons.saveBackup; text: qsTr("Save states"); onClicked: win.show("states") }
             Button { id: scribble; large: true; icon: Icons.note; text: qsTr("Notes"); onClicked: win.show("notes") }
             Button { id: trophies; visible: win.hasEarned; large: true; icon: Icons.trophy; text: qsTr("%1 of %2").arg(win.earned.done ?? 0).arg(win.earned.total ?? 0); onClicked: win.show("achievements") }
             Button { id: quit; large: true; icon: Icons.power; text: win.game.state === "stopping" ? qsTr("Force it to close") : qsTr("Close the game"); onClicked: win.show("close") }

@@ -276,7 +276,7 @@ QVariantList Emulators::list() const
                     lacks = needs(c.id, p.id);
             }
         out << QVariantMap{ { u"id"_s, p.id }, { u"name"_s, p.name }, { u"found"_s, !way.isEmpty() }, { u"way"_s, way }, { u"ways"_s, ways }, { u"needs"_s, lacks },
-                            { u"consoles"_s, p.id == "retroarch"_L1 && !way.isEmpty() ? tr("%1 cores").arg(cores().size()) : names.join(u", "_s) } };
+                            { u"consoles"_s, p.id == "retroarch"_L1 && !way.isEmpty() ? (cores().size() == 1 ? tr("1 core") : tr("%1 cores").arg(cores().size())) : names.join(u", "_s) } };
     }
     return out;
 }
@@ -619,6 +619,13 @@ Emulators::Start Emulators::start(const QString &id, const QString &file, const 
     const Program &p = *program(use.section(u':', 0, 0));
     const QString way = wayOf(p), core = use.section(u':', 1);
     out.flatpak = way == "flatpak"_L1;
+    out.name = p.name;
+    if (!core.isEmpty()) {
+        const QString at = configOf(p.flatpak, out.flatpak) + "/retroarch"_L1, states = retroFolder(u"savestate_directory"_s, out.flatpak);
+        out.name += " · "_L1 + (coreInfo(core, out.flatpak).name.isEmpty() ? coreName(core) : coreInfo(core, out.flatpak).name);
+        out.retro = true;
+        out.about = { at, states.isEmpty() ? at + "/states"_L1 : states, setting(textOf(at + "/retroarch.cfg"_L1), u"savestates_in_content_dir"_s) == "true"_L1, coreInfo(core, out.flatpak).name };
+    }
     // The real place: a link may lead somewhere the sandbox isn't let into
     const QString folder = QFileInfo(QFileInfo(file).path()).canonicalFilePath(), real = QFileInfo::exists(file) ? QFileInfo(file).canonicalFilePath() : folder + u'/' + QFileInfo(file).fileName();
     if (out.flatpak) {

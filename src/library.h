@@ -208,6 +208,7 @@ class Library : public QObject
     Q_PROPERTY(QVariantMap extras READ extras NOTIFY extrasChanged)
     Q_PROPERTY(SteamLines *steamLines READ steamLines CONSTANT)
     Q_PROPERTY(Reports *reports READ reports CONSTANT)
+    Q_PROPERTY(States *states READ states CONSTANT)
     // Whether instances of Minecraft launchers are in the library, and those there are: [{ name, flatpak, count }]
     Q_PROPERTY(bool minecraft READ minecraft WRITE setMinecraft NOTIFY minecraftChanged)
     Q_PROPERTY(QVariantList minecraftLaunchers READ minecraftLaunchers NOTIFY minecraftChanged)
@@ -279,6 +280,7 @@ public:
     Q_INVOKABLE void setExtra(const QString &id, const QString &key, const QVariant &value);
     SteamLines *steamLines() { return &m_steamLines; }
     Reports *reports() { return &m_reports; }
+    States *states() { return &m_states; }
     bool minecraft() const { return m_minecraftOn; }
     void setMinecraft(bool on);
     QVariantList minecraftLaunchers() const;
@@ -475,6 +477,8 @@ private:
     Performance m_performance;
     SteamLines m_steamLines{ &m_model };
     Reports m_reports{ &m_db };
+    States m_states;
+    QHash<QString, QString> m_emulatorsOn; // what runs the emulated games that are on, in words
     Batteries m_batteries;
     Specs m_specs;
     Archive m_archive;

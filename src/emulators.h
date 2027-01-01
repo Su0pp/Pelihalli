@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game.h"
+#include "states.h"
 
 #include <QFileSystemWatcher>
 #include <QObject>
@@ -38,7 +39,7 @@ public:
     // The console of a folder with games for more than one: each file is judged by itself
     static constexpr QLatin1StringView several{ "several" };
     struct Folder { QString path, console; };
-    struct Start { QStringList command; bool flatpak = false; QString error; };
+    struct Start { QStringList command; bool flatpak = false; QString error, name; bool retro = false; States::Retro about = {}; }; // `name` of what runs it; `about` for RetroArch
 
     explicit Emulators(QObject *parent = nullptr);
 

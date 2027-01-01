@@ -47,6 +47,18 @@ Card {
             onPicked: v => { const e = root.missing.find(m => m.id === v); if (e) root.chooseFile(e) }
         }
     }
+    SettingRow {
+        visible: root.found.some(e => e.id === "retroarch")
+        title: qsTr("Save states in the overlay")
+        description: qsTr("For games in RetroArch: save, go back and fast-forward from the overlay. New states don't replace older ones. RetroArch's own settings are put back when it closes.")
+        Switch { checked: Library.states.on; onToggled: Library.states.on = !Library.states.on }
+    }
+    SettingRow {
+        visible: root.found.some(e => e.id === "retroarch") && Library.states.on
+        title: qsTr("Rewinding")
+        description: qsTr("For consoles up to the Super Nintendo and Mega Drive, and the handhelds of their time. Uses a little more of the processor. For others it can be turned on in RetroArch itself.")
+        Switch { checked: Library.states.rewinds; onToggled: Library.states.rewinds = !Library.states.rewinds }
+    }
     Rectangle { Layout.fillWidth: true; height: 1; color: Theme.outline }
     Repeater {
         model: root.emulators.folders

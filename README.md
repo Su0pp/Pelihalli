@@ -49,6 +49,7 @@ controller, a keyboard or a mouse.
 - Copies of saves after playing, with the last few of each game to go back to
 - Stats of what you played by day, week, month and year, and a year in review that can be saved as a picture
 - A report of each session: the frame rate, temperatures, and how much of the computer the game used
+- Those reports compared by Proton version, switches and screen, to see what a game runs best with
 - What games, their Proton folders, mods and backups take up on each drive, what removed games left behind, and
   moving games from the stores to another folder or drive
 
@@ -70,6 +71,7 @@ controller, a keyboard or a mouse.
 - What's playing in your music player or browser, with its progress, and its buttons
 - The volume of everything, the game and the music, each by itself; the game's is remembered for each game
 - The game's achievements and your notes about it
+- Save states of RetroArch's games with a picture of each, going back a few seconds, and fast-forward
 - A screenshot, a recording, and closing the game
 
 **Notes and recordings**
@@ -408,6 +410,11 @@ processor and graphics card, how busy both were, and the most memory in use, wit
 - **A graphics card that's switched off**, as in a laptop using its other one, isn't asked, since that would wake it up.
 - Sessions shorter than a minute have no report. The newest 50 of each game are kept, on this computer only.
 - *Session reports* in Settings, under *Playing and saves*, switches them off.
+- *Settings compared*, next to the sessions, puts them together by what the game ran with: the Proton version or
+  emulator, GameMode, Gamescope, a frame limit, switches such as `DXVK_ASYNC=1`, and the screen's resolution. That's
+  read from the running game, so it's also right for what was set in Steam. Long sessions count for more. When the
+  averages are the same, as with a limit, the slowest moments decide. It starts with sessions from 0.37, and needs the
+  frame rate. What's set in a game's own menus isn't seen.
 
 ### Time to beat
 
@@ -818,6 +825,14 @@ RetroArch runs these with its cores, and most of the above as well:
 - **RetroArch** runs a console with a core that you've downloaded in it, under *Online Updater*.
 - **When several can run a console**, choose the usual one in Settings, or one for a single game with
   *Emulator…* in its menu.
+- **Save states** of games in RetroArch are in the overlay, under *Save states*. *Save here* makes a new one each time
+  instead of replacing the last. Choose one twice to go back to it, and press X or Delete twice to put it in the trash.
+  *Back 5 s* and the others rewind, for consoles up to the Super Nintendo and Mega Drive and the handhelds of their time,
+  or for all when rewinding is on in RetroArch itself. The overlay closes first, as RetroArch only listens while it has
+  the focus. Not every core has save states, and RetroAchievements' hardcore mode doesn't allow them.
+  - For this RetroArch is started with a few more settings, which let it take commands from Pelihalli and no one else;
+    nothing is opened to the network. It writes its settings down when it closes, and Pelihalli then puts those lines
+    back as they were. Both parts can be switched off in Settings, under *Emulators*.
 - **Flatpaks** are let into the folder of the game for as long as it runs. mGBA, melonDS and RetroArch may
   write there, as they keep saves next to games; the others may only read. Their permissions aren't changed.
 - **Set up controllers** in the emulator itself.
@@ -997,6 +1012,7 @@ All of them are free and are added in Settings.
 | `~/.cache/pelihalli/fps/` | The frame rates that MangoHud writes down for the overlay |
 | `~/.local/state/pelihalli/hotkey` | The key for the overlay, while it's set in Hyprland |
 | `~/.local/state/pelihalli/display.json` | How the screen was, while a game has changed it |
+| `pelihalli.cfg`, `pelihalli-before.json` next to `retroarch.cfg` | What RetroArch is started with, and what those settings were, while a game is on |
 | `~/.local/state/pelihalli/logs/` | Output of the last run of each game not from Steam, and of its first set-up |
 
 Proton downloads go to `compatibilitytools.d` in Steam's folder. Apart from mods, nothing

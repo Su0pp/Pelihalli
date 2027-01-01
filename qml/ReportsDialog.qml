@@ -11,11 +11,26 @@ Dialog {
     readonly property var points: report.points ?? ({})
     width: 920
     title: qsTr("Sessions of %1").arg(gameId === "" ? "" : Library.get(gameId, Library.revision).name ?? "")
-    function show(id) { gameId = id; token = ""; scroller.contentY = 0; list.contentY = 0; open() }
+    property string view: "sessions"
+    readonly property var versus: gameId === "" ? ({ setups: [], common: [], verdict: "" }) : Library.reports.compare(gameId, Library.reports.revision)
+    readonly property var ran: report.setup ?? ({ by: "", with: [] })
+    function show(id) { view = "sessions"; gameId = id; token = ""; scroller.contentY = 0; list.contentY = 0; open() }
 
-    Item {
+    Segmented {
+        options: [{ label: qsTr("Sessions"), value: "sessions" }, { label: qsTr("Settings compared"), value: "compare" }]
+        current: root.view
+        onPicked: v => root.view = v
+    }
+    SetupsCompared {
+        visible: root.view === "compare"
         width: parent.width
-        height: Math.min(560, root.maxHeight - 170)
+        height: Math.min(500, root.maxHeight - 230)
+        versus: root.versus
+    }
+    Item {
+        visible: root.view === "sessions"
+        width: parent.width
+        height: Math.min(500, root.maxHeight - 230)
         Flickable {
             id: list
             width: 224
@@ -71,6 +86,7 @@ Dialog {
                 width: parent.width - 8
                 spacing: 18
                 ReportNumbers { width: parent.width; report: root.report; others: root.all.filter((r, i) => i !== root.at) }
+                Text { visible: text !== ""; width: parent.width; wrapMode: Text.Wrap; text: (root.ran.by ? [root.ran.by] : []).concat(root.ran.with ?? []).join("  ·  "); color: Theme.textDim; font { family: Theme.font; pixelSize: Theme.textSmall } }
                 Text { visible: root.all.length > 1; width: parent.width; wrapMode: Text.Wrap; text: qsTr("The small numbers compare it with the average of the other sessions."); color: Theme.textFaint; font { family: Theme.font; pixelSize: Theme.textSmall } }
                 Text { visible: rate.visible; text: qsTr("Frames a second"); color: Theme.textDim; font { family: Theme.font; pixelSize: Theme.textBody; weight: Font.Medium } }
                 LineChart { id: rate; width: parent.width; fromZero: true; seconds: root.report.seconds ?? 0; lines: root.points.fps ? [{ name: "", color: Theme.blue, points: root.points.fps }] : [] }
@@ -97,7 +113,7 @@ Dialog {
     Item {
         width: parent.width
         height: done.height
-        Button { visible: root.all.length > 0; kind: "text"; icon: Icons.trash; text: qsTr("Delete this report"); onClicked: { const last = root.all.length === 1; Library.reports.remove(root.gameId, root.report.token); root.token = ""; if (last) root.close() } }
+        Button { visible: root.all.length > 0 && root.view === "sessions"; kind: "text"; icon: Icons.trash; text: qsTr("Delete this report"); onClicked: { const last = root.all.length === 1; Library.reports.remove(root.gameId, root.report.token); root.token = ""; if (last) root.close() } }
         Button { id: done; anchors.right: parent.right; kind: "filled"; text: qsTr("Done"); onClicked: root.close() }
     }
 }
