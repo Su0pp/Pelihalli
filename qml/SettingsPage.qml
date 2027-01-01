@@ -647,7 +647,7 @@ Item {
             ExtrasRows { Layout.fillWidth: true }
             SettingRow {
                 title: qsTr("Session reports")
-                description: qsTr("How busy and warm the computer was while you played, on the game's page. With the frame rate too when “Frame rate while playing” is on.")
+                description: qsTr("How busy and warm the computer was while you played, on the game's page. With the frame rate too when “Frame rate” is on, under Overlay and recording.")
                 Switch { checked: Library.reports.on; onToggled: Library.reports.on = !Library.reports.on }
             }
             SettingRow {

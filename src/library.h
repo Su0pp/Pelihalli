@@ -37,6 +37,7 @@
 #include "steamlines.h"
 #include "minecraft.h"
 #include "reports.h"
+#include "layouts.h"
 #include "stores.h"
 #include "volume.h"
 
@@ -209,6 +210,7 @@ class Library : public QObject
     Q_PROPERTY(SteamLines *steamLines READ steamLines CONSTANT)
     Q_PROPERTY(Reports *reports READ reports CONSTANT)
     Q_PROPERTY(States *states READ states CONSTANT)
+    Q_PROPERTY(Layouts *layouts READ layouts CONSTANT)
     // Whether instances of Minecraft launchers are in the library, and those there are: [{ name, flatpak, count }]
     Q_PROPERTY(bool minecraft READ minecraft WRITE setMinecraft NOTIFY minecraftChanged)
     Q_PROPERTY(QVariantList minecraftLaunchers READ minecraftLaunchers NOTIFY minecraftChanged)
@@ -281,6 +283,7 @@ public:
     SteamLines *steamLines() { return &m_steamLines; }
     Reports *reports() { return &m_reports; }
     States *states() { return &m_states; }
+    Layouts *layouts() { return &m_layouts; }
     bool minecraft() const { return m_minecraftOn; }
     void setMinecraft(bool on);
     QVariantList minecraftLaunchers() const;
@@ -478,6 +481,7 @@ private:
     SteamLines m_steamLines{ &m_model };
     Reports m_reports{ &m_db };
     States m_states;
+    Layouts m_layouts;
     QHash<QString, QString> m_emulatorsOn; // what runs the emulated games that are on, in words
     Batteries m_batteries;
     Specs m_specs;

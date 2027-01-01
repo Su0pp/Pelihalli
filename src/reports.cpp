@@ -278,7 +278,7 @@ QVariantMap Reports::setupOf(const Running &game, const QString &proc)
     with << set;
     if (game.screen.isValid())
         with << tr("Screen at %1 × %2").arg(game.screen.width()).arg(game.screen.height());
-    return { { u"by"_s, by }, { u"with"_s, with } };
+    return { { u"by"_s, by }, { u"with"_s, with }, { u"measured"_s, env.value(u"MANGOHUD_CONFIG"_s).contains("output_folder="_L1) } };
 }
 
 QVariantMap Reports::compare(const QString &id, int revision) const { return compared(of(id, revision)); }

@@ -4,6 +4,9 @@ import QtQuick
 Flickable {
     id: root
     property var versus: ({ setups: [], common: [], verdict: "" })
+    property string gameId
+    property var report: ({})
+    signal copied()
     readonly property var setups: versus.setups ?? []
     readonly property real most: Math.max(1, ...setups.map(s => s.fps))
     contentHeight: column.height + 8
@@ -21,14 +24,14 @@ Flickable {
         Text {
             width: parent.width
             wrapMode: Text.Wrap
-            text: root.setups.length === 0 ? (Library.performance.canMeasure ? qsTr("Nothing to compare yet. Play with “Frame rate while playing” on, in Settings under Overlay and recording, then try another Proton version or switch and play again. Each session counts for what it ran with.")
-                                                                              : qsTr("There's nothing to compare, as MangoHud isn't installed. It measures the frame rate."))
+            text: root.setups.length === 0 ? (root.report.fps !== undefined ? qsTr("Nothing to compare yet. It starts with sessions from now on.") : qsTr("Nothing to compare yet, as that goes by the frame rate."))
                 : root.setups.length === 1 ? qsTr("Only one way was played so far. Change the Proton version or a switch and play again to see which one runs better.")
                 : root.versus.verdict === "best" ? qsTr("%1 ran best so far.").arg(root.rest(root.setups[0]).length ? qsTr("%1 with %2").arg(root.title(root.setups[0])).arg(root.rest(root.setups[0]).join(", ")) : root.title(root.setups[0]))
                 : qsTr("The best ones are about the same.")
             color: root.setups.length > 1 ? Theme.text : Theme.textMuted
             font { family: Theme.font; pixelSize: root.setups.length > 1 ? Theme.textTitle : Theme.textBody; weight: root.setups.length > 1 ? Font.Medium : Font.Normal }
         }
+        RateMissing { visible: root.report.fps === undefined; width: parent.width; gameId: root.gameId; report: root.report; onCopied: root.copied() }
         Repeater {
             model: root.setups.length
             Rectangle {

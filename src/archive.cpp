@@ -28,7 +28,7 @@ namespace {
 constexpr int layout = 1; // of the file
 
 // In ~/.config/pelihalli
-const QStringList plainConfig{ u"pelihalli.conf"_s, u"controllers.txt"_s };
+const QStringList plainConfig{ u"pelihalli.conf"_s, u"controllers.txt"_s, u"layouts.json"_s };
 const QStringList secretConfig{ u"steam-api-key"_s, u"steamgriddb-key"_s, u"igdb-keys"_s, u"retroachievements"_s, u"mod-io"_s, u"gg-deals-key"_s, u"epic"_s, u"gog"_s, u"itch"_s, u"humble"_s };
 // In ~/.local/share/pelihalli, besides library.db and art
 const QStringList plainData{ u"notes"_s, u"achievements"_s, u"deals.json"_s, u"humble.json"_s };

@@ -8,6 +8,7 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QSettings>
 #include <QWindow>
 
 #include <SDL3/SDL.h>
@@ -44,6 +45,11 @@ Input::Input(QObject *parent) : QObject(parent)
         for (const QString &m : Calibration::saved())
             SDL_AddGamepadMapping(m.toUtf8().constData());
 
+    Layouts::maker = this;
+    connect(&m_remapper, &Remapper::special, this, [this](int button, bool down) {
+        if (m_remapper.isOn())
+            special(button == PadState::Back ? SDL_GAMEPAD_BUTTON_BACK : button == PadState::Start ? SDL_GAMEPAD_BUTTON_START : SDL_GAMEPAD_BUTTON_MISC1, down, qint64(SDL_GetTicks()));
+    });
     connect(&m_poll, &QTimer::timeout, this, &Input::poll);
     connect(&m_repeat, &QTimer::timeout, this, [this] {
         if (!m_held || !target()) {
@@ -58,6 +64,7 @@ Input::Input(QObject *parent) : QObject(parent)
     connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, [this] {
         m_held = m_stickX = m_stickY = 0;
         m_repeat.stop();
+        yield();
         if (m_sdl)
             m_poll.setInterval(pace());
     });
@@ -68,6 +75,8 @@ Input::Input(QObject *parent) : QObject(parent)
 
 Input::~Input()
 {
+    Layouts::maker = nullptr;
+    m_remapper.end();
     grab(false);
     closeSticks();
     for (SDL_Gamepad *p : std::as_const(m_pads))
@@ -85,6 +94,7 @@ void Input::setAlone(bool on)
         return;
     m_alone = on;
     m_aloneSince = SDL_GetTicks();
+    yield();
     if (m_sdl)
         m_poll.setInterval(pace());
     emit alertChanged();
@@ -97,6 +107,7 @@ void Input::setWindow(QWindow *window)
     if (window == m_window)
         return;
     m_window = window;
+    yield();
     if (m_sdl)
         m_poll.setInterval(pace());
     emit alertChanged();
@@ -113,6 +124,13 @@ bool Input::resting() const
                 return false;
     }
     return true;
+}
+
+// The one made for a game with a layout. SDL calls it by its numbers, so the name comes from the system.
+static bool isOurs(const char *path)
+{
+    QFile f("/sys/class/input/"_L1 + QString::fromUtf8(path).section(u'/', -1) + "/device/name"_L1);
+    return f.open(QIODevice::ReadOnly) && f.readAll().trimmed() == Remapper::name;
 }
 
 void Input::grab(bool on)
@@ -137,7 +155,7 @@ void Input::grab(bool on)
     if (SDL_JoystickID *ids = SDL_GetGamepads(&count)) {
         for (int i = 0; i < count; ++i) {
             const QString path = QString::fromUtf8(SDL_GetJoystickPathForID(ids[i]));
-            if (!path.startsWith("/dev/input/event"_L1))
+            if (!path.startsWith("/dev/input/event"_L1) || isOurs(path.toUtf8().constData()))
                 continue;
             const bool own = !open.contains(path);
             const int fd = own ? ::open(path.toUtf8().constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC) : open.value(path);
@@ -315,6 +333,8 @@ void Input::openPads()
     int count = 0;
     if (SDL_JoystickID *ids = SDL_GetGamepads(&count)) {
         for (int i = 0; i < count; ++i) {
+            if (isOurs(SDL_GetJoystickPathForID(ids[i])))
+                continue;
             // Steam's virtual copy of a controller would press every button twice
             if (count > 1 && SDL_GetGamepadVendorForID(ids[i]) == 0x28de && SDL_GetGamepadProductForID(ids[i]) == 0x11ff)
                 continue;
@@ -336,10 +356,12 @@ void Input::openPads()
     QStringList unknown;
     if (SDL_JoystickID *ids = SDL_GetJoysticks(&count)) {
         for (int i = 0; i < count; ++i)
-            if (!SDL_IsGamepad(ids[i]))
+            if (!SDL_IsGamepad(ids[i]) && !isOurs(SDL_GetJoystickPathForID(ids[i])))
                 unknown << QString::fromUtf8(SDL_GetJoystickNameForID(ids[i]));
         SDL_free(ids);
     }
+    if (m_remapper.isOn())
+        m_remapper.setSources(sources());
     m_poll.setInterval(pace());
     if (name != m_padName || style != m_padStyle || unknown != m_unknown) {
         m_unknown = unknown;
@@ -389,6 +411,154 @@ static bool steamRunning()
             if (QFile f("/proc/"_L1 + pid + "/comm"_L1); f.open(QIODevice::ReadOnly) && f.readAll() == "steam\n")
                 return true;
     return false;
+}
+
+void Input::special(int button, bool down, qint64 now)
+{
+    if (button == SDL_GAMEPAD_BUTTON_START)
+        m_startDown = down;
+    if (button == SDL_GAMEPAD_BUTTON_BACK) {
+        m_backDown = down ? now : 0;
+        m_backAsked = target(); // held on after closing the overlay with it
+    }
+    if (button == SDL_GAMEPAD_BUTTON_MISC1) {
+        if (down && m_holdCapture)
+            m_captureDown = now;
+        else if (down || std::exchange(m_captureDown, 0))
+            emit captureAsked();
+    }
+}
+
+// ---- A game's layout
+
+// What SDL knows about each controller, in the kernel's own numbers: it counts a device's buttons, axes and hats in the order of
+// their codes, buttons from BTN_JOYSTICK on first
+QList<Remapper::Source> Input::sources() const
+{
+    QList<Remapper::Source> out;
+    for (SDL_Gamepad *p : m_pads) {
+        Remapper::Source s;
+        s.path = QString::fromUtf8(SDL_GetGamepadPath(p));
+        s.vendor = SDL_GetGamepadVendor(p);
+        s.product = SDL_GetGamepadProduct(p);
+        if (!s.path.startsWith("/dev/input/event"_L1) || (s.vendor == 0x28de && s.product == 0x11ff))
+            continue;
+        const int fd = ::open(s.path.toUtf8().constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        unsigned char keys[KEY_MAX / 8 + 1] = {}, axes[ABS_MAX / 8 + 1] = {};
+        ::ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys);
+        ::ioctl(fd, EVIOCGBIT(EV_ABS, sizeof axes), axes);
+        const auto has = [](const unsigned char *bits, int code) { return bits[code / 8] >> (code % 8) & 1; };
+        QList<int> buttons, sticks, hats;
+        for (int c = BTN_JOYSTICK; c < KEY_MAX; ++c)
+            if (has(keys, c))
+                buttons << c;
+        for (int c = 0; c < BTN_JOYSTICK; ++c)
+            if (has(keys, c))
+                buttons << c;
+        for (int c = 0; c < ABS_MAX; ++c) {
+            input_absinfo a{};
+            if (!has(axes, c) || ::ioctl(fd, EVIOCGABS(c), &a) < 0)
+                continue;
+            s.ranges.insert(c, { a.minimum, a.maximum });
+            if (c < ABS_HAT0X || c > ABS_HAT3Y)
+                sticks << c;
+            else if (const int hat = (c - ABS_HAT0X) / 2 * 2 + ABS_HAT0X; !hats.contains(hat))
+                hats << hat;
+        }
+        ::close(fd);
+        int count = 0;
+        SDL_GamepadBinding **all = SDL_GetGamepadBindings(p, &count);
+        for (int i = 0; all && i < count; ++i) {
+            const SDL_GamepadBinding &b = *all[i];
+            Remapper::Bind to;
+            if (b.input_type == SDL_GAMEPAD_BINDTYPE_BUTTON && b.input.button < buttons.size()) {
+                to.type = EV_KEY;
+                to.code = buttons.at(b.input.button);
+            } else if (b.input_type == SDL_GAMEPAD_BINDTYPE_AXIS && b.input.axis.axis < sticks.size()) {
+                to.type = EV_ABS;
+                to.code = sticks.at(b.input.axis.axis);
+                to.from = std::max(-1.f, float(b.input.axis.axis_min) / 32767);
+                to.to = std::max(-1.f, float(b.input.axis.axis_max) / 32767);
+            } else if (b.input_type == SDL_GAMEPAD_BINDTYPE_HAT && b.input.hat.hat < hats.size()) {
+                const int mask = b.input.hat.hat_mask;
+                to.type = EV_ABS;
+                to.code = hats.at(b.input.hat.hat) + (mask & (SDL_HAT_UP | SDL_HAT_DOWN) ? 1 : 0);
+                to.to = mask & (SDL_HAT_UP | SDL_HAT_LEFT) ? -1 : 1;
+            } else {
+                continue;
+            }
+            if (b.output_type == SDL_GAMEPAD_BINDTYPE_BUTTON) {
+                static const QHash<int, int> known{ { SDL_GAMEPAD_BUTTON_SOUTH, PadState::A }, { SDL_GAMEPAD_BUTTON_EAST, PadState::B }, { SDL_GAMEPAD_BUTTON_WEST, PadState::X }, { SDL_GAMEPAD_BUTTON_NORTH, PadState::Y },
+                    { SDL_GAMEPAD_BUTTON_BACK, PadState::Back }, { SDL_GAMEPAD_BUTTON_GUIDE, PadState::Guide }, { SDL_GAMEPAD_BUTTON_START, PadState::Start }, { SDL_GAMEPAD_BUTTON_LEFT_STICK, PadState::LeftStick },
+                    { SDL_GAMEPAD_BUTTON_RIGHT_STICK, PadState::RightStick }, { SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, PadState::LeftShoulder }, { SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, PadState::RightShoulder },
+                    { SDL_GAMEPAD_BUTTON_DPAD_UP, PadState::Up }, { SDL_GAMEPAD_BUTTON_DPAD_DOWN, PadState::Down }, { SDL_GAMEPAD_BUTTON_DPAD_LEFT, PadState::Left }, { SDL_GAMEPAD_BUTTON_DPAD_RIGHT, PadState::Right },
+                    { SDL_GAMEPAD_BUTTON_MISC1, PadState::Misc }, { SDL_GAMEPAD_BUTTON_TOUCHPAD, PadState::Touchpad }, { SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, PadState::Paddle1 }, { SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, PadState::Paddle2 },
+                    { SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, PadState::Paddle3 }, { SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, PadState::Paddle4 } };
+                to.button = known.value(b.output.button, -1);
+                if (to.button < 0)
+                    continue;
+            } else if (b.output_type == SDL_GAMEPAD_BINDTYPE_AXIS) {
+                to.axis = b.output.axis.axis; // the same order
+                to.outFrom = std::max(-1.f, float(b.output.axis.axis_min) / 32767);
+                to.outTo = std::max(-1.f, float(b.output.axis.axis_max) / 32767);
+                if (to.axis < 0 || to.axis >= PadState::AxisCount)
+                    continue;
+            } else {
+                continue;
+            }
+            s.binds << to;
+        }
+        SDL_free(all);
+        if (!s.binds.isEmpty())
+            out << s;
+    }
+    return out;
+}
+
+static_assert(int(SDL_GAMEPAD_AXIS_LEFTX) == PadState::LeftX && int(SDL_GAMEPAD_AXIS_RIGHTY) == PadState::RightY && int(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) == PadState::RightTrigger);
+
+QStringList Input::beginLayout(const PadLayout &layout)
+{
+    if (!m_sdl)
+        return {};
+    const QList<Remapper::Source> all = sources();
+    QStringList numbers;
+    for (const Remapper::Source &s : all)
+        if (const QString n = u"0x%1/0x%2"_s.arg(s.vendor, 4, 16, QLatin1Char('0')).arg(s.product, 4, 16, QLatin1Char('0')); s.vendor && !numbers.contains(n))
+            numbers << n;
+    // One that's switched on later has to be known already when the game starts
+    QSettings settings;
+    if (numbers.isEmpty())
+        numbers = settings.value(u"lastPads"_s).toStringList();
+    else
+        settings.setValue(u"lastPads"_s, numbers);
+    if (numbers.isEmpty() || !m_remapper.begin(layout, all))
+        return {};
+    m_yielded = false;
+    yield();
+    return numbers;
+}
+
+void Input::endLayout()
+{
+    m_remapper.end();
+    m_backDown = m_captureDown = 0;
+    m_startDown = false;
+}
+
+void Input::yield()
+{
+    if (!m_remapper.isOn())
+        return;
+    const bool want = m_alone || m_grabbed || target();
+    if (want == m_yielded)
+        return;
+    m_yielded = want;
+    m_remapper.pause(want);
+    if (want) // SDL didn't hear anything meanwhile, and looks at how the buttons are when it opens them
+        openPads();
 }
 
 void Input::poll()
@@ -460,18 +630,7 @@ void Input::poll()
                 break; // these presses are answers, not commands
             m_quiet.restart();
             setPressed(QString::fromLatin1(SDL_GetGamepadStringForButton(SDL_GamepadButton(e.gbutton.button))), e.gbutton.down);
-            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_START)
-                m_startDown = e.gbutton.down;
-            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) {
-                m_backDown = e.gbutton.down ? now : 0;
-                m_backAsked = target(); // held on after closing the overlay with it
-            }
-            if (e.gbutton.button == SDL_GAMEPAD_BUTTON_MISC1) {
-                if (e.gbutton.down && m_holdCapture)
-                    m_captureDown = now;
-                else if (e.gbutton.down || std::exchange(m_captureDown, 0))
-                    emit captureAsked();
-            }
+            special(e.gbutton.button, e.gbutton.down, now);
             if (const int key = keyFor(e.gbutton.button)) {
                 if (!e.gbutton.down)
                     release(key);
@@ -506,6 +665,7 @@ void Input::poll()
     // A stick that never quite rests doesn't keep them from the game for good
     if (m_alone != m_grabbed && (resting() || (!m_alone && now - m_aloneSince > 3000))) {
         grab(m_alone);
+        yield();
         m_poll.setInterval(pace());
     }
     if (rescan) {

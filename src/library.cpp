@@ -634,6 +634,7 @@ Library::Library(QObject *parent) : QObject(parent), m_launchers([this](const QS
     connect(&m_captures, &Captures::message, this, &Library::message);
     connect(&m_captures, &Captures::failed, this, &Library::failed);
     connect(&m_states, &States::failed, this, &Library::failed);
+    connect(&m_layouts, &Layouts::failed, this, &Library::failed);
     connect(this, &Library::steamChanged, &m_captures, [this] { m_captures.setSteam(m_steam.root, m_user.accountId); });
     connect(&m_display, &GameDisplay::failed, this, &Library::failed);
     connect(&m_deals, &Deals::message, this, &Library::message);
@@ -1949,6 +1950,8 @@ bool Library::run(const Game &g, const QStringList &command, const QString &work
     const Extras::Wrap extras = g.isLauncher() ? Extras::Wrap()
         : Extras::wrap(switches, Extras::tools(), screen, isWindowsGame(g) || flatpak);
     QProcessEnvironment env = environment;
+    if (!once.plain)
+        m_layouts.begin(g, env);
     const QStringList cmd = extras.before + Host::fit(command, env);
     for (const auto &[key, value] : extras.env)
         env.insert(key, value);
@@ -2291,6 +2294,11 @@ void Library::track(const Processes::Running &running, qint64 now, qint64 elapse
                 reported.insert(it.key(), { s.token, s.started, s.seconds, *it, m_emulatorsOn.value(it.key()), m_display.size().isValid() ? m_display.size() : screenSize() });
         m_reports.follow(reported);
         m_states.follow(QSet<QString>(m_sessions.keyBegin(), m_sessions.keyEnd()));
+        QList<Game> on;
+        for (const QString &id : m_sessions.keys() + m_starting.keys())
+            if (const Game *g = m_model.find(id))
+                on << *g;
+        m_layouts.follow(on);
     }
 
     for (auto it = m_starting.begin(); it != m_starting.end();) {

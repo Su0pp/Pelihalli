@@ -1,3 +1,5 @@
+#include "../src/remapper.h"
+#include "../src/layouts.h"
 #include "../src/secrets.h"
 #include "../src/desktop.h"
 #include "../src/portal.h"
@@ -19,6 +21,9 @@
 #include "../src/steamlines.h"
 #include "../src/trouble.h"
 #include "../src/windows.h"
+#include <linux/input.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <QQuickWindow>
 #include "../src/appinfo.h"
 #include "../src/calibration.h"
@@ -2368,6 +2373,9 @@ last: 'wrapped
     void retroStates();
     void setups();
     void setupsCompared();
+    void padLayout();
+    void remapper();
+    void layouts();
     void arcade();
     void appImages();
 
@@ -5558,6 +5566,227 @@ void TestCore::setupsCompared()
     QCOMPARE(c[u"verdict"_s].toString(), u"same"_s);
     QVERIFY(Reports::compared({ report(u"A"_s, { screen }, 1, 1, 1) })[u"verdict"_s].toString().isEmpty());
     QVERIFY(Reports::compared({})[u"setups"_s].toList().isEmpty());
+}
+
+void TestCore::padLayout()
+{
+    PadState s;
+    s.set(PadState::A);
+    s.axes[PadState::LeftTrigger] = 0.3f;
+    s.axes[PadState::LeftX] = 0.5f;
+    // As it is
+    PadLayout l;
+    QVERIFY(l.isPlain());
+    QVERIFY(l.apply(s).pad == s && l.apply(s).keys.isEmpty());
+    // Other buttons, a trigger as one and one as a trigger
+    l = PadLayout::parse({ { u"on"_s, true }, { u"buttons"_s, QVariantMap{ { u"a"_s, u"righttrigger"_s }, { u"lefttrigger"_s, u"b"_s }, { u"b"_s, u"b"_s }, { u"x"_s, u"key:nonsense"_s }, { u"nothing"_s, u"a"_s } } } });
+    QCOMPARE(l.buttons.size(), 2);
+    PadLayout::Out o = l.apply(s);
+    QVERIFY(!o.pad.has(PadState::A) && !o.pad.has(PadState::B));
+    QCOMPARE(o.pad.axes[PadState::RightTrigger], 1.f);
+    QCOMPARE(o.pad.axes[PadState::LeftTrigger], 0.f);
+    s.axes[PadState::LeftTrigger] = 0.9f;
+    QVERIFY(l.apply(s).pad.has(PadState::B));
+    // There and back
+    QCOMPARE(PadLayout::parse(l.toMap()).toMap(), l.toMap());
+    QCOMPARE(PadLayout::parse(QJsonDocument::fromJson(QJsonDocument(QJsonObject::fromVariantMap(l.toMap())).toJson()).object().toVariantMap()).toMap(), l.toMap());
+
+    // Around the middle nothing counts, and the edge is still the edge
+    l = {};
+    l.left.dead = 20;
+    s = {};
+    s.axes[PadState::LeftX] = 0.15f;
+    s.axes[PadState::LeftY] = 0.1f;
+    QCOMPARE(l.apply(s).pad.axes[PadState::LeftX], 0.f);
+    s.axes[PadState::LeftY] = 0;
+    s.axes[PadState::LeftX] = 0.6f;
+    QVERIFY(std::abs(l.apply(s).pad.axes[PadState::LeftX] - 0.5f) < 0.001f);
+    s.axes[PadState::LeftX] = -1;
+    QVERIFY(std::abs(l.apply(s).pad.axes[PadState::LeftX] + 1) < 0.001f);
+
+    l = PadLayout::preset(u"mouse"_s);
+    QCOMPARE(PadLayout::parse(l.toMap()).toMap(), l.toMap()); // all of it is known
+    s = {};
+    s.axes[PadState::LeftY] = -1; // up
+    s.axes[PadState::RightX] = 1;
+    s.axes[PadState::RightTrigger] = 1;
+    s.set(PadState::RightShoulder);
+    o = l.apply(s);
+    QCOMPARE(o.keys, (QSet<int>{ KEY_W, BTN_LEFT }));
+    QCOMPARE(o.mouseX, 1.f);
+    QCOMPARE(o.wheel, 1);
+    QVERIFY(o.pad == PadState());
+    for (const QString &name : { u"swapped"_s, u"arrows"_s })
+        QCOMPARE(PadLayout::parse(PadLayout::preset(name).toMap()).toMap(), PadLayout::preset(name).toMap());
+    QSet<int> codes;
+    for (const PadLayout::Key &k : PadLayout::keys())
+        codes << k.code;
+    QCOMPARE(codes.size(), PadLayout::keys().size());
+    QCOMPARE(PadLayout::codeOf(u"key:f12"_s), KEY_F12);
+}
+
+// The devices are sockets here: what's written to one end is what the other would see
+class FakeRemapper : public Remapper
+{
+public:
+    QHash<QString, int> real; // the test's ends
+    QList<int> pads, taken;
+    int keys = -1;
+    ~FakeRemapper() override { end(); }
+    static std::pair<int, int> pair() { int fd[2]; if (::socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, fd) != 0) return { -1, -1 }; return { fd[0], fd[1] }; }
+    int openSource(const QString &path) override { const auto [a, b] = pair(); real[path] = a; return b; }
+    int makePad(int, int) override { const auto [a, b] = pair(); pads << a; return b; }
+    int makeKeys() override { const auto [a, b] = pair(); keys = a; return b; }
+    bool take(int, bool on) override { const QMutexLocker l(&lock); taken << on; return true; }
+    QMutex lock;
+    static void send(int fd, const QList<std::array<int, 3>> &events)
+    {
+        QList<input_event> out;
+        for (const auto &[type, code, value] : events) {
+            input_event e{};
+            e.type = type; e.code = code; e.value = value;
+            out << e;
+        }
+        input_event end{};
+        out << end;
+        QVERIFY(::write(fd, out.constData(), out.size() * sizeof(input_event)) > 0);
+    }
+    // Everything that came, as "type:code=value"
+    static QStringList got(int fd)
+    {
+        QStringList out;
+        input_event e[64];
+        for (ssize_t n; (n = ::read(fd, e, sizeof e)) > 0;)
+            for (size_t i = 0; i < n / sizeof(input_event); ++i)
+                if (e[i].type != EV_SYN)
+                    out << u"%1:%2=%3"_s.arg(e[i].type).arg(e[i].code).arg(e[i].value);
+        return out;
+    }
+};
+
+static QString told(int type, int code, int value) { return u"%1:%2=%3"_s.arg(type).arg(code).arg(value); }
+
+void TestCore::remapper()
+{
+    // A DualShock 4, as the kernel and SDL have it
+    Remapper::Source ds4{ u"/dev/input/event7"_s, {}, { { ABS_X, { 0, 255 } }, { ABS_Y, { 0, 255 } }, { ABS_RX, { 0, 255 } }, { ABS_RY, { 0, 255 } }, { ABS_Z, { 0, 255 } }, { ABS_RZ, { 0, 255 } }, { ABS_HAT0X, { -1, 1 } }, { ABS_HAT0Y, { -1, 1 } } }, 0x054c, 0x09cc };
+    for (const auto &[code, button] : { std::pair(BTN_SOUTH, int(PadState::A)), std::pair(BTN_EAST, int(PadState::B)), std::pair(BTN_SELECT, int(PadState::Back)) })
+        ds4.binds << Remapper::Bind{ EV_KEY, code, 0, 1, button };
+    ds4.binds << Remapper::Bind{ EV_ABS, ABS_HAT0Y, 0, -1, PadState::Up } << Remapper::Bind{ EV_ABS, ABS_HAT0Y, 0, 1, PadState::Down }
+              << Remapper::Bind{ EV_ABS, ABS_X, -1, 1, -1, PadState::LeftX, -1, 1 } << Remapper::Bind{ EV_ABS, ABS_RX, -1, 1, -1, PadState::RightX, -1, 1 } << Remapper::Bind{ EV_ABS, ABS_Z, -1, 1, -1, PadState::LeftTrigger, 0, 1 };
+    PadLayout swap = PadLayout::preset(u"swapped"_s);
+    FakeRemapper r;
+    QSignalSpy special(&r, &Remapper::special);
+    QVERIFY(r.begin(swap, { ds4 }));
+    QCOMPARE(r.pads.size(), 1);
+    const int in = r.real[ds4.path], out = r.pads[0];
+    const auto after = [](int fd, int count) { QStringList all; QElapsedTimer t; t.start(); while (all.size() < count && t.elapsed() < 2000) { all += FakeRemapper::got(fd); QTest::qWait(2); } QTest::qWait(40); return all + FakeRemapper::got(fd); };
+
+    // The press that started the game isn't for it
+    FakeRemapper::send(in, { { EV_KEY, BTN_SOUTH, 1 } });
+    QTest::qWait(30);
+    FakeRemapper::send(in, { { EV_KEY, BTN_SOUTH, 0 } });
+    QCOMPARE(after(out, 0), QStringList());
+    FakeRemapper::send(in, { { EV_KEY, BTN_SOUTH, 1 }, { EV_ABS, ABS_HAT0Y, -1 } });
+    QCOMPARE(after(out, 2), (QStringList{ told(EV_KEY, BTN_EAST, 1), told(EV_ABS, ABS_HAT0Y, -1) }));
+    FakeRemapper::send(in, { { EV_KEY, BTN_SOUTH, 0 }, { EV_ABS, ABS_HAT0Y, 0 }, { EV_ABS, ABS_X, 255 }, { EV_ABS, ABS_Z, 255 } });
+    QCOMPARE(after(out, 4), (QStringList{ told(EV_KEY, BTN_EAST, 0), told(EV_ABS, ABS_HAT0Y, 0), told(EV_ABS, ABS_X, 32767), told(EV_ABS, ABS_Z, 255) }));
+    FakeRemapper::send(in, { { EV_ABS, ABS_X, 0 }, { EV_ABS, ABS_Z, 0 }, { EV_KEY, BTN_SELECT, 1 } });
+    QCOMPARE(after(out, 3), (QStringList{ told(EV_KEY, BTN_SELECT, 1), told(EV_ABS, ABS_X, -32767), told(EV_ABS, ABS_Z, 0) }));
+    QTRY_COMPARE(special.size(), 1); // opens the overlay when it's held
+
+    // Paused: everything is let go, and the controller too. What's pressed meanwhile isn't for the game, until all is let go once.
+    r.pause(true);
+    QCOMPARE(r.taken, (QList<int>{ 1, 0 }));
+    QCOMPARE(after(out, 2), (QStringList{ told(EV_KEY, BTN_SELECT, 0), told(EV_ABS, ABS_X, 0) }));
+    FakeRemapper::send(in, { { EV_KEY, BTN_SELECT, 0 }, { EV_ABS, ABS_X, 128 }, { EV_KEY, BTN_EAST, 1 } });
+    r.pause(false);
+    QCOMPARE(after(out, 0), QStringList());
+    FakeRemapper::send(in, { { EV_KEY, BTN_EAST, 0 } });
+    QTest::qWait(30);
+    after(out, 0);
+    FakeRemapper::send(in, { { EV_KEY, BTN_EAST, 1 } });
+    QCOMPARE(after(out, 1), (QStringList{ told(EV_KEY, BTN_SOUTH, 1) }));
+    FakeRemapper::send(in, { { EV_KEY, BTN_EAST, 0 } });
+    after(out, 1);
+
+    // Another layout in the middle of the game: a key, and the mouse goes on by itself
+    PadLayout keys = PadLayout::preset(u"mouse"_s);
+    r.change(keys);
+    FakeRemapper::send(in, { { EV_KEY, BTN_SOUTH, 1 }, { EV_ABS, ABS_RX, 255 } });
+    QTest::qWait(300);
+    const QStringList moved = FakeRemapper::got(r.keys);
+    QCOMPARE(moved.value(0), told(EV_KEY, KEY_SPACE, 1));
+    int way = 0;
+    for (const QString &m : moved)
+        if (m.startsWith(u"%1:%2="_s.arg(EV_REL).arg(REL_X)))
+            way += m.section(u'=', 1).toInt();
+    QVERIFY2(way > 200 && way < 1100, qPrintable(QString::number(way))); // 1900 pixels a second
+    // Unplugged: nothing stays held, and the game's controller is still there when it's back
+    ::close(in);
+    r.setSources({});
+    QVERIFY(after(r.keys, 0).contains(told(EV_KEY, KEY_SPACE, 0)));
+    ds4.path = u"/dev/input/event9"_s;
+    r.change(swap);
+    r.setSources({ ds4 });
+    QTRY_VERIFY(r.real.contains(ds4.path));
+    QCOMPARE(r.pads.size(), 1);
+    after(out, 0);
+    QTest::qWait(150); // it's resting
+    FakeRemapper::send(r.real[ds4.path], { { EV_KEY, BTN_SOUTH, 1 } });
+    QCOMPARE(after(out, 1), (QStringList{ told(EV_KEY, BTN_EAST, 1) }));
+    r.end();
+    QVERIFY(!r.isOn());
+}
+
+void TestCore::layouts()
+{
+    struct Maker : PadMaker {
+        QStringList done;
+        QStringList beginLayout(const PadLayout &l) override { done << u"begin"_s + QString::number(l.buttons.size()); return { u"0x054c/0x09cc"_s }; }
+        void changeLayout(const PadLayout &l) override { done << u"change"_s + QString::number(l.buttons.size()); }
+        void endLayout() override { done << u"end"_s; }
+    } maker;
+    QFile::remove(Layouts::file());
+    Game own, steam, rom;
+    own.id = u"own:1"_s; own.source = u"own"_s;
+    steam.id = u"steam:1"_s; steam.source = u"steam"_s;
+    rom.id = u"rom:1"_s; rom.source = u"rom"_s; rom.platform = u"snes"_s;
+    QVERIFY(Layouts::covers(own) && !Layouts::covers(steam) && !Layouts::covers(rom));
+    {
+        Layouts l;
+        l.set(own.id, Layouts::preset(u"swapped"_s));
+        l.set(u"own:2"_s, Layouts::preset(u""_s));
+        l.set(u"own:3"_s, { { u"on"_s, false } });
+    }
+    Layouts l;
+    QCOMPARE(l.of(own.id)[u"buttons"_s].toMap().size(), 4);
+    QVERIFY(!l.of(u"own:3"_s)[u"on"_s].toBool());
+    QVERIFY(Layouts::command().contains("70-pelihalli.rules"_L1));
+    QProcessEnvironment env;
+    env.insert(u"SDL_GAMECONTROLLER_IGNORE_DEVICES"_s, u"0x1/0x2"_s);
+    l.begin(own, env); // nobody makes controllers in the tests
+    QCOMPARE(env.value(u"SDL_GAMECONTROLLER_IGNORE_DEVICES"_s), u"0x1/0x2"_s);
+    Layouts::maker = &maker;
+    const auto back = qScopeGuard([] { Layouts::maker = nullptr; QFile::remove(Layouts::file()); });
+    l.begin(steam, env);
+    QVERIFY(maker.done.isEmpty());
+    if (!l.allowed()) {
+        QSignalSpy failed(&l, &Layouts::failed);
+        l.begin(own, env);
+        QCOMPARE(failed.size(), 1);
+        QVERIFY(maker.done.isEmpty());
+        return;
+    }
+    l.begin(own, env);
+    QCOMPARE(env.value(u"SDL_GAMECONTROLLER_IGNORE_DEVICES"_s), u"0x1/0x2,0x054c/0x09cc"_s);
+    l.follow({ own });
+    l.set(own.id, Layouts::preset(u"mouse"_s));
+    l.follow({});
+    l.follow({ steam, own });
+    l.follow({});
+    QCOMPARE(maker.done.first(), u"begin4"_s);
+    QCOMPARE(maker.done.size(), 5);
 }
 #endif
 

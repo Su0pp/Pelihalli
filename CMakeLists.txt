@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(pelihalli VERSION 0.37.0 LANGUAGES CXX)
+project(pelihalli VERSION 0.38.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,6 +17,9 @@ set(core_sources
     src/windows.h src/windows.cpp
     src/reports.h src/reports.cpp
     src/states.h src/states.cpp
+    src/padlayout.h src/padlayout.cpp
+    src/remapper.h src/remapper.cpp
+    src/layouts.h src/layouts.cpp
     src/trouble.h src/trouble.cpp
     src/appinfo.h src/appinfo.cpp
     src/calibration.h src/calibration.cpp
@@ -125,7 +128,7 @@ if(BUILD_TESTING)
     qt_add_resources(tst_core "core_arcade" PREFIX "/" FILES data/arcade.txt)
     target_link_libraries(tst_core PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Sql Qt6::Network Qt6::DBus Qt6::Test ${CMAKE_DL_LIBS})
     add_test(NAME core COMMAND tst_core)
-    qt_add_executable(tst_input tests/tst_input.cpp src/input.h src/input.cpp src/calibration.h src/calibration.cpp)
+    qt_add_executable(tst_input tests/tst_input.cpp src/input.h src/input.cpp src/calibration.h src/calibration.cpp src/padlayout.h src/padlayout.cpp src/remapper.h src/remapper.cpp src/layouts.h src/layouts.cpp)
     target_link_libraries(tst_input PRIVATE Qt6::Gui Qt6::Qml Qt6::Test SDL3::SDL3)
     add_test(NAME input COMMAND tst_input)
     qt_add_executable(tst_stores tests/tst_stores.cpp ${core_sources})

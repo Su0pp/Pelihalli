@@ -358,6 +358,7 @@ Window {
             , { text: qsTr("Move to…"), icon: Icons.move, action: "kinds" }
             , { text: qsTr("Shortcuts…"), icon: Icons.shortcut, action: "shortcuts" }
         ]).concat(Library.mods.covers(id) ? [{ text: qsTr("Mods…"), icon: Icons.puzzle, action: "mods" }] : [])
+          .concat(g.kind === "game" && !g.launcher ? [{ text: qsTr("Controller layout…"), icon: Icons.controller, action: "layout" }] : [])
           .concat(Library.backups.covers(id) ? [{ text: qsTr("Save backups…"), icon: Icons.saveBackup, action: "backups" }] : [])
           .concat(g.kind !== "game" ? [] : [g.copies.length > 1 ? { text: g.versions ? qsTr("Versions…") : qsTr("Copies…"), icon: Icons.copies, action: "copies" } : { text: qsTr("Merge with…"), icon: Icons.merge, action: "merge" }],
                  store ? (g.windows ? [{ text: qsTr("Proton and Windows…"), icon: Icons.proton, action: "windows" }] : []).concat([
@@ -754,6 +755,7 @@ Window {
             case "update": Library.stores.update(id); break
             case "repair": Library.stores.repair(id); break
             case "options": optionsDialog.get().edit(id); break
+            case "layout": layoutDialog.get().edit(id); break
             case "saves": savesDialog.get().show(id); break
             case "backups": backupsDialog.get().show(id); break
             case "mods": modsDialog.get().show(id); break
@@ -951,7 +953,8 @@ Window {
     }
     Later { id: matchDialog; into: win; MatchDialog {} }
     Later { id: achievementsDialog; into: win; AchievementsDialog {} }
-    Later { id: reportsDialog; into: win; ReportsDialog {} }
+    Later { id: reportsDialog; into: win; ReportsDialog { onCopied: snackbar.show(qsTr("Copied. Paste it in the game's properties in Steam.")) } }
+    Later { id: layoutDialog; into: win; LayoutDialog { onCopied: snackbar.show(qsTr("Copied")) } }
     Later { id: newsDialog; into: win; NewsDialog {} }
     Later { id: viewer; into: win; ScreenshotViewer { onMenu: (shot, item) => win.openShot(shot, item) } }
     ContextMenu {

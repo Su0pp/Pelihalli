@@ -5,6 +5,7 @@ Dialog {
     id: root
     property string gameId
     property string token
+    signal copied()
     readonly property var all: gameId === "" ? [] : Library.reports.of(gameId, Library.reports.revision)
     readonly property int at: Math.max(0, all.findIndex(r => r.token === token))
     readonly property var report: all[at] ?? ({})
@@ -26,6 +27,9 @@ Dialog {
         width: parent.width
         height: Math.min(500, root.maxHeight - 230)
         versus: root.versus
+        gameId: root.gameId
+        report: root.all[0] ?? ({})
+        onCopied: root.copied()
     }
     Item {
         visible: root.view === "sessions"
@@ -98,15 +102,7 @@ Dialog {
                     seconds: root.report.seconds ?? 0
                     lines: [{ name: qsTr("Processor"), color: Theme.orange, points: root.points.cpuTemp ?? [] }, { name: qsTr("Graphics"), color: Theme.purple, points: root.points.gpuTemp ?? [] }].filter(l => l.points.length > 1)
                 }
-                Text {
-                    width: parent.width
-                    visible: root.report.fps === undefined
-                    wrapMode: Text.Wrap
-                    text: Library.performance.canMeasure ? qsTr("There's no frame rate for this session. It's written down when “Frame rate while playing” is on, in Settings under Overlay and recording.")
-                                                         : qsTr("There's no frame rate, as MangoHud isn't installed.")
-                    color: Theme.textMuted
-                    font { family: Theme.font; pixelSize: Theme.textSmall }
-                }
+                RateMissing { visible: root.report.fps === undefined && root.report.token !== undefined; width: parent.width; gameId: root.gameId; report: root.all[0] ?? ({}); onCopied: root.copied() }
             }
         }
     }

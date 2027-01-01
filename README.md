@@ -163,6 +163,7 @@ controller, a keyboard or a mouse.
 - Downloads are placed where Steam finds them too
 
 **Controller**
+- A controller layout for each game that isn't Steam's: other buttons, keys, the mouse, and dead zones
 - Set up the buttons by pressing each one when it's asked for. The layout also counts in your own
   games when they use SDL or run with Proton
 - D-pad or left stick to move, with button hints for Xbox, PlayStation and Nintendo controllers
@@ -398,14 +399,32 @@ Legendary and gogdl have no speed limit of their own. With one set, their connec
 only this computer can reach, with a password made anew at every start. They stay encrypted all the way to the store. A proxy that's
 set in `https_proxy` is still used.
 
+### Controller layouts
+
+*Controller layout…* in a game's menu changes what the controller does in that game. Each button can be another button, a key, a
+mouse button or the wheel, and each stick the other stick, the d-pad, WASD, the arrow keys or the mouse. Start from one of the
+ready ones, such as *WASD and mouse* for games without support for controllers. Changes count at once, also in the middle of a game.
+
+- **How it works:** while the game is on, Pelihalli takes the controller for itself and gives the game another one, with a
+  keyboard and mouse. The game is told to ignore the real one. Vibration is passed on. Motion and the touchpad's pointer aren't, and
+  the game sees an Xbox controller, so it shows Xbox buttons.
+- **The overlay** opens as before, whatever the button for it does in the game. In the overlay and in Pelihalli itself the
+  controller works as it always does.
+- **Pelihalli has to stay open** while such a game is on, in the tray is enough. Without it the game has no controller.
+- **The system has to allow it**, through `/dev/uinput`. Steam's package for Arch Linux and the module for NixOS do. Otherwise the
+  window shows a command that does.
+- **Steam's games** have Steam's own layouts, **emulators** their own settings, and games of the EA app, Ubisoft Connect and
+  Battle.net are started by those, so they aren't covered.
+
 ### Session reports
 
 While a game runs, Pelihalli looks at the computer every five seconds. Afterwards the game's page shows how the last session
 went, and opens the ones before it: the frame rate on average and in its slowest hundredth, the highest temperatures of the
 processor and graphics card, how busy both were, and the most memory in use, with lines over the time of the session.
 
-- **The frame rate** is read from MangoHud, so it's only there with *Frame rate while playing* switched on in Settings, under
-  *Overlay and recording*. For Steam's games it has to be in their launch options as well.
+- **The frame rate** is read from MangoHud, so it's only there with *Frame rate* switched on in Settings, under
+  *Overlay and recording*. Steam's games need it in their launch options as well. When it's missing, the sessions say why, with
+  a button that puts it there.
 - **Temperatures and memory** are the whole computer's, with everything else that was open.
 - **A graphics card that's switched off**, as in a laptop using its other one, isn't asked, since that would wake it up.
 - Sessions shorter than a minute have no report. The newest 50 of each game are kept, on this computer only.
@@ -987,6 +1006,7 @@ All of them are free and are added in Settings.
 | `~/.config/pelihalli/itch/`, `humble/` | Your key for itch.io and your sign-in at Humble Bundle, readable only by you |
 | `~/.local/share/pelihalli/before-restore/` | What a backup of Pelihalli replaced the last time, with sign-ins if they were in it, readable only by you |
 | `~/.config/pelihalli/controllers.txt` | Controllers you've set up, as SDL mappings |
+| `~/.config/pelihalli/layouts.json` | Controller layouts of games |
 | `~/.local/share/pelihalli/library.db` | Library, playtime and session reports |
 | `~/.local/share/pelihalli/achievements/` | Achievements of each game |
 | `~/.local/share/pelihalli/retroachievements/` | RetroAchievements' lists of games |

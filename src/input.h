@@ -1,6 +1,8 @@
 #pragma once
 
 #include "calibration.h"
+#include "layouts.h"
+#include "remapper.h"
 
 #include <QElapsedTimer>
 #include <QEvent>
@@ -31,7 +33,7 @@ struct SDL_Joystick;
 //   Guide (the logo)      the same, while Steam isn't running
 // Positions, not letters: on Nintendo controllers confirm is still the button marked A.
 // While another window has the focus, such as a game, nothing is sent.
-class Input : public QObject
+class Input : public QObject, public PadMaker
 {
     Q_OBJECT
     QML_ELEMENT
@@ -116,6 +118,10 @@ public:
     static constexpr int holdFor = 650; // ms
     Q_INVOKABLE void rumble(); // a short one, as an answer
 
+    QStringList beginLayout(const PadLayout &layout) override;
+    void changeLayout(const PadLayout &layout) override { m_remapper.change(layout); }
+    void endLayout() override;
+
     // For tests: acts like a controller button being pressed and let go.
     Q_INVOKABLE void press(int key);
 
@@ -138,6 +144,11 @@ protected:
 
 private:
     void grab(bool on);
+    void special(int sdlButton, bool down, qint64 now); // the ones that do something while a game has the focus
+    QList<Remapper::Source> sources() const;
+    void yield(); // a layout's controller is only a game's while nothing here wants it
+    Remapper m_remapper;
+    bool m_yielded = false;
     QWindow *target() const;
     QPointer<QWindow> m_window;
     bool resting() const; // nothing is pressed

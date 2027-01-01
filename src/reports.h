@@ -30,7 +30,7 @@ public:
     // A game's sessions, newest first: [{ token, started, seconds, fps, low, cpu, cpuTemp, gpu, gpuTemp,
     // memory, memoryTotal, vram, vramTotal, points: { fps, cpuTemp, gpuTemp } }]. What isn't known isn't there.
     // cpu and gpu are percent on average, the temperatures and memory (GiB) the highest there were.
-    // setup: { by, with: [] } is what it ran with: Proton or an emulator, and the rest, in words.
+    // setup: { by, with: [], measured } is what it ran with: Proton or an emulator, and the rest, in words.
     Q_INVOKABLE QVariantList of(const QString &id, int revision = 0) const;
     Q_INVOKABLE void remove(const QString &id, const QString &token);
 
